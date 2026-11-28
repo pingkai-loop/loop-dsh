@@ -44,6 +44,12 @@ npm test
 
 When `/tmp/loop-headless` (or `LOOP_HEADLESS_BIN`) is present on the host, `npm test` also executes a full end-to-end integration test covering SHA-256 headless archive auto-download, real `loop daemon` startup, WebSocket `/api/internal/runtimes/deepseek-harness/attach`, and session binding / local-turn sync.
 
+## Architecture & Specifications
+
+- [`SPECS.md`](./SPECS.md) — canonical architecture, daemon bridge protocol, and product specifications.
+- [`docs/architecture.md`](./docs/architecture.md) — system topology, source module map, and local state layout.
+- [`AGENTS.md`](./AGENTS.md) — contributor and coding-agent working rules and anti-regression guardrails.
+
 ## License
 
 Apache License 2.0 — see [LICENSE](LICENSE).
