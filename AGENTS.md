@@ -1,13 +1,37 @@
 # AGENTS.md
 
-- DSH 不改源码，只通过插件扩展；做不到时先讨论替代方案。
-- 保持 Loop 主分支原有业务行为和用户流程不变；`codex/loop-super-agent` 未合入的改动可修改、简化或重构。
-- 优先简单、鲁棒的设计，复用现有机制，避免重复实现和多套状态源。
-- 从流程、架构和通用接入层解决问题，不为单个 case 堆叠业务补丁。Agent 自主选择行动及顺序；引导保持克制，不用自然语言关键词、任务标题或历史失败推断身份、改写参数或锁住后续操作。
-- 通用接入层负责能力发现、公开 schema、显式参数、精确授权、结构化错误、幂等回执和恢复机制；业务规则由 Loop 对应领域负责。保留必要的权限、隔离、取消和结果不确定性边界，不把业务流程限制伪装成安全机制。
-- 已公开的便捷工具保留兼容，边界内只做明确的参数映射和协议校验；新能力优先走通用契约。新增故障用于补充可复用机制的回归用例，不在运行时代码中识别该 case。
-- 客户端通过公开协议访问 Loop，独立构建，保持已有对外接口兼容。
-- 保护凭据和安全边界；使用隔离环境测试，不影响日常环境。
-- 按改动验证，真实报告结果，不把未执行的测试标为通过。
+Cross-runtime entry point for coding agents working in `loop-dsh`. Durable architectural decisions and protocol contracts live in [`SPECS.md`](SPECS.md); read them before changing behavior.
 
-开发、构建与验收细节见 [README](README.md)。
+## Read Before Editing
+
+1. [`SPECS.md`](SPECS.md): top-level specification index.
+2. [`specs/architecture/unified-machine-runtime.md`](specs/architecture/unified-machine-runtime.md): architectural decision comparing unified `Machine` + `loop daemon` + attached `deepseek-harness` `Runtime` + standard `Agent` against direct host-to-server protocols, plus ownership boundaries.
+3. [`specs/architecture/daemon-runtime-protocol.md`](specs/architecture/daemon-runtime-protocol.md): exact wire contracts for `/api/v1/auth/oauth/*` and `/api/internal/runtimes/deepseek-harness/{attach,status,bindings,local-turns}`.
+4. [`specs/product/README.md`](specs/product/README.md): user setup journey, configuration schema, CLI commands, and `synced` / `local_only` session modes.
+5. [`docs/architecture.md`](docs/architecture.md): module ownership map (`plugins/loop-dsh/src/*`), `~/.loop/*` file layout, and verification workflow.
+6. When changing cross-repo contracts, align with the primary `pingkai/loop` repository specs (`specs/architecture/host-attached-runtimes.md`, `specs/identity/external-oauth-bootstrap.md`, `specs/agent/deepseek-harness-runtime.md`, and `specs/daemon/daemon.md`).
+
+## Architectural Decision Summary
+
+`@pingkai/loop-dsh` is designed as a **thin local host-runtime bridge** behind `loop daemon` rather than a direct host-to-server Loop API client:
+- Installing `@pingkai/loop-dsh` authenticates via OAuth 2.1 + S256 PKCE, provisions or reuses a single local `loop daemon` (`~/.loop/run/daemon.json` / `~/.loop/bin/loop`), joins the computer as a workspace `Machine` (`loop connect`), attaches DSH to `/api/internal/runtimes/deepseek-harness/attach`, and operates as a standard Loop `Agent` (including native `isSuperAgent`).
+- `loop daemon` is the sole local owner of `servers.yaml` machine credentials, server WSS connectivity, `.daemon-state.json` delivery/recovery journals, `loop exec`, Loop MCP tools, and MaaS launch tokens, giving DSH sessions automatic parity with built-in Loop runtimes.
+
+## Hard Stops
+
+- **Never modify DeepSeek Harness host source**: all integration stays inside `@pingkai/loop-dsh` using public/Cordis plugin surfaces.
+- **Pure JS/TS package only**: keep `@pingkai/loop-dsh` free of native C/C++ addons (`node-gyp` / FFI) so plugin installation works out of the box across macOS, Linux, and Windows.
+- **Route all runtime operations through `loop daemon`**: OAuth tokens (`loop.machine.bootstrap`) are strictly for `/api/v1/auth/oauth/*` login and bootstrap. Never call Loop workspace, message, task, knowledge, or MCP APIs directly from this plugin.
+- **Daemon-internal `/api/internal/runtimes/deepseek-harness/*` contract**: always authenticate to the numeric loopback `baseUrl` from `daemon.json` with `X-Loop-Control-Token` and **no** `Origin` header. Keep local daemon bridge endpoints under `/api/internal/runtimes/deepseek-harness/*` (never `/api/v1/*`).
+- **Single-instance daemon & scrubbed child env**: always check and reuse a live daemon via `~/.loop/run/daemon.json` before spawning `loop daemon`, verify SHA-256 digests before installing downloaded headless CLI archives, and strip `LOOP_EXEC_*`, `LOOP_AGENT_*`, `LOOP_MCP_*`, and `LOOP_HARNESS_*` before spawning `loop daemon`, `loop connect`, or `loop upgrade`.
+- **Preserve bidirectional echo fencing**: keep `source.kind = "loop-runtime"` on Loop-dispatched turns so `local-turn-sync.ts` never re-uploads them to `/local-turns`, and strictly honor `syncMode === "local_only"`.
+- **Commits & PRs**: English commit messages and PR descriptions; never add `Co-Authored-By` or agent attribution trailers.
+
+## Verify Before Submitting
+
+```bash
+npm run check
+npm test
+# When a compiled headless loop binary is available locally:
+LOOP_HEADLESS_BIN=/tmp/loop-headless npm test
+```

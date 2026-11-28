@@ -1,8 +1,8 @@
-# 宿主架构
+# Architecture Specifications
 
-- [TypeScript 原生 Host](./ts-host-integration-plan.md)
-- [客户端接入设计](./super-agent-integration.md)
-- [本机宿主安全边界](./local-host-security.md)
-- [同步与模型运行](./host-runtime.md)
-- [技能输入框](./skill-composer.md)
-- [宿主协作执行](./host-collaboration.md)
+> Canonical path: `specs/architecture/README.md`
+
+This directory defines the canonical architectural boundaries and wire contracts for `@pingkai/loop-dsh`:
+
+1. [Unified Machine + Attached Runtime Architecture](./unified-machine-runtime.md) — architectural rationale, four-layer responsibility split, single-instance `loop daemon` discovery/provisioning, environment scrubbing, and anti-regression invariants.
+2. [OAuth Bootstrap & Daemon Runtime Bridge Protocol](./daemon-runtime-protocol.md) — OAuth 2.1 + PKCE `/api/v1/auth/oauth/*` flow, `~/.loop/run/daemon.json` receipt validation, WebSocket JSON-RPC 2.0 `/api/internal/runtimes/deepseek-harness/attach`, session bindings, and bidirectional turn sync.
