@@ -257,7 +257,7 @@ try {
       // A reference to a prior delivery is not another delivery. Identify
       // the fixture's stage heading, including a heading after introductory
       // prose, rather than counting every occurrence of its label.
-      const by = (who, marker) => messages.filter(m => m.authorProfile?.memberId === who &&
+      const by = (who, marker) => messages.filter(m => m.messageType !== "runtime_notice" && m.authorProfile?.memberId === who &&
         m.content.split("\n").some(line => {
           const heading = line.trim().replace(/^[#>*_`\s]+/, "");
           return heading.startsWith(marker) && !/[\w-]/.test(heading.charAt(marker.length));
