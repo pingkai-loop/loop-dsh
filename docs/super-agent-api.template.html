@@ -17,8 +17,8 @@
 <header><b>Loop</b><span>Super Agent API · 接入与使用指南</span></header>
 <div class="layout">
 <nav aria-label="文档目录"><button class="toc-mobile" aria-expanded="false" aria-controls="nav-links">目录与接口索引 ▾</button><div class="links" id="nav-links">
-<span class="label">开始使用</span><a href="#overview">连接方式与责任</a><a href="#quickstart">安装、登录与检查</a><a href="#authority">身份与可用权限</a><a href="#discovery">发现 API 与读懂结果</a>
-<span class="label">完整使用示例</span><a href="#collaboration">给 Agent 派工并取回结果</a><a href="#messages">消息、私聊与精确回复</a><a href="#knowledge">读写知识与文档</a><a href="#resources">项目与网盘文件</a><a href="#workflow">工作流、定时和扩展</a>
+<span class="label">开始使用</span><a href="#overview">连接方式与责任</a><a href="#capabilities">能力地图与选择建议</a><a href="#quickstart">安装、登录与检查</a><a href="#authority">身份与可用权限</a><a href="#discovery">发现 API 与读懂结果</a>
+<span class="label">能力用法与组合示例</span><a href="#collaboration">协作与任务交付</a><a href="#messages">消息、私聊与精确回复</a><a href="#knowledge">读写知识与文档</a><a href="#resources">项目与网盘文件</a><a href="#workflow">工作流、定时和扩展</a>
 <span class="label">API 参考</span><a href="#exec-reference">Exec · 全部动作</a><a href="#mcp-reference">MCP · 消息与记忆</a><a href="#bootstrap">OAuth · 登录与 Bootstrap</a><a href="#runtime">Runtime · 本机桥接协议</a>
 <span class="label">DSH 代码示范</span><a href="#dsh-code">代码入口与调用链</a><a href="#sessions">会话、同步与恢复</a><a href="#errors">错误处理与排障</a><a href="#verification">如何验证接入完成</a><a href="#sources">来源与再生成</a>
 </div></nav>
@@ -31,6 +31,23 @@
 <p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>@@LOOP_SHA@@</code>。包含 <strong>@@ACTION_COUNT@@ 个 Exec 动作 / @@DOMAIN_COUNT@@ 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
 <div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
 <p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
+</section>
+
+<section id="capabilities"><h2>能力地图与选择建议</h2>
+<p>Agent 可以按用户目标自行规划、拆分和组合能力。下表说明接口解决什么问题，以及什么时候适合使用；后文示例用于展示调用方式，并非每次请求都要执行的步骤。已知且仍有效的资源标识、接口和上下文可以直接复用，信息不足时再查询目录、帮助或 schema。</p>
+<table><thead><tr><th>能力</th><th>能够做什么</th><th>常见选择理由</th></tr></thead><tbody>
+<tr><td>频道、话题与消息</td><td>发现成员、管理频道成员、发送与读取消息、搜索、附件、表情、订阅精确目标的回复。</td><td>多人讨论通常适合将相关 Agent 加入频道，在同一话题中讨论，共享上下文并集中回复。成员关系和当前访问权限仍由 Loop 检查。</td></tr>
+<tr><td>Task 与 Agent</td><td>指定负责人、描述工作、启动或取消执行、读取进度与结果、管理依赖与生命周期。</td><td>给某个 Loop Agent 一项明确工作，通常用 Loop Task，便于跟踪负责人和交付。开放讨论可以使用话题，也可以在讨论后形成 Task。</td></tr>
+<tr><td>知识与文档</td><td>发现、检索、读取、问答、编辑文档、管理知识来源、提出和回应评审。</td><td>按目标选择检索、直接读取或编辑。引用、版本和提案状态说明结果来源及修改是否生效；它们不是额外的固定工作流。</td></tr>
+<tr><td>项目、团队与文件资源</td><td>组织成员与任务、关联资源、管理网盘文件、DataSpace、Dashboard、Skill 和 Role。</td><td>适合跨任务共享资料或组织长期工作；简单请求不必先创建项目或团队。</td></tr>
+<tr><td>工作流、定时与扩展</td><td>运行现有 Plan、查看执行、管理定时消息、调用动态 Extension。</td><td>适合已有业务流程、约定时间的操作或额外集成能力；具体输入与可用动作取决于当前目录。</td></tr>
+<tr><td>DSH 本地工具</td><td>本地文件、命令、DSH 自动化与本地 Agent 协作，具体能力取决于宿主。</td><td>可以配合 Loop 能力使用，但 DSH 本地任务与定时对象不等于 Loop Task 或 Loop 定时消息；同名工具无法据此操作另一系统的对象。</td></tr>
+</tbody></table>
+<h3>容易混淆的地方</h3>
+<p><strong>讨论、任务和本地委派是不同能力。</strong>频道话题保存共同讨论，Loop Task 保存明确的责任与交付，本地委派安排 DSH 内部工作。根据需要选择或组合；创建 Task 不会自动让 worker 继承 Super Agent 的权限，拉入频道也不等于已启动任务。</p>
+<p><strong>发现接口不等于重复走流程。</strong>不清楚可用动作时，help 和 schema 能提供当前契约；已知接口无需每次重新遍历目录。某个工具返回“未找到”只说明它所管理的资源范围，不能据此断定另一个系统没有该对象。</p>
+<p><strong>结果状态决定能够声称什么。</strong>受理、排队、执行完成和实际送达含义不同；按操作需要读取对应回执或状态。自己的读取成功不能证明别人也有权限；当前接口无法验证时，应说明已知事实和不确定之处，再考虑其他受支持的方法。</p>
+<p><strong>固定边界是身份、授权和接口契约。</strong>业务始终使用 Agent 自己的身份，Loop 服务端判定当前权限，凭据保持私密；其余工具组合、计划和执行顺序由 Agent 按目标决定。</p>
 </section>
 
 <section id="quickstart"><h2>安装、登录与检查</h2>
@@ -73,7 +90,7 @@
 <tr><td><code>workspaceId</code></td><td>业务与成员的工作区边界</td><td>不能跨工作区复用资源 ID 和授权</td></tr><tr><td><code>machineId</code></td><td>承载本机 Daemon 的工作区计算机</td><td>不是发消息的作者</td></tr><tr><td><code>agentId</code></td><td>标准 Agent，供配置、启动和 <code>/mentions/agent/...</code> 使用</td><td>不等同于 Task 的成员 ID</td></tr><tr><td><code>memberId</code></td><td>工作区中的 Human / Agent 成员身份，常用于指派</td><td>不根据显示名猜测；从目录回读</td></tr><tr><td><code>sessionId / streamId</code></td><td>宿主会话和一条当前桥接流</td><td>不是业务资源授权，也不是消息目标</td></tr><tr><td><code>target</code></td><td>准确频道、私聊、话题或 Task 地址</td><td>地址可解析不代表有权读写</td></tr>
 </tbody></table>
 <p><code>isSuperAgent=true</code> 的原生超级智能体按其活跃人类归属者的<strong>实时权限</strong>访问资源，执行结果始终记录 Agent 自己的身份。权限在 Loop 服务端决定；插件不再维护一套业务能力白名单。</p>
-<p>频道、任务、知识库等业务复用 Loop 已有的 CLI、API 和领域服务。先通过下方原生工具目录及 <code>loop_exec</code> 的 help 查看入口，再以当前 Agent 的运行凭证调用；服务端按主人对目标资源的当前权限判定。DSH 插件负责接入原有 Daemon 运行链路，登录所得 OAuth 凭证仅用于连接引导。</p>
+<p>频道、任务、知识库等业务复用 Loop 已有的 CLI、API 和领域服务。当前 Agent 的运行凭证用于业务调用，服务端按主人对目标资源的当前权限判定；下方目录和 <code>loop_exec</code> 的 help 可用于按需发现入口。DSH 插件负责接入原有 Daemon 运行链路，登录所得 OAuth 凭证仅用于连接引导。</p>
 <div class="row"><div class="card"><h3>可用能力</h3><p>归属者当前有权执行的频道成员管理、现有私人 DM 读写、任务、项目、知识、网盘、DataSpace、Dashboard、Skill、Role、Extension、团队和工作流业务。服务端逐次复核实际操作权限，权限改变会影响后续请求。</p></div><div class="card"><h3>身份与权限边界</h3><p>主人提供有效业务权限，Agent 主动执行业务操作的作者、操作者和审计仍是 Agent 自己。DM 使用精确已有目标，不把 Agent 加为人类 DM 的第三人。下游普通 Agent 仍使用自身权限。账户凭据、明文密钥、计费与组织根操作不由此开放。</p></div></div>
 <p>Super Agent 使用连续主会话（<code>sessionMode=agent</code>），频道、私聊和话题可以共用主上下文；独立 Task 执行保持独立会话。普通 Agent 的可见性和成员关系仍按普通 Agent 契约校核。</p>
 <p>业务归属和实际操作者分开保存：个人 Task 可以由 Human 拥有、由 Agent 创建；Team 可以由 Human 管理、由 Agent 创建和加成员。知识文件、文档、网盘和工作流的实际写入及审计保留 Agent。不要把 owner 字段当成消息作者，也不要为了使用主人权限切换成 Human 会话。</p>
@@ -98,14 +115,14 @@ loop exec workspace list - &lt;&lt;'JSON'
 JSON</code></pre>
 <p><code>-</code> 表示从标准输入读取一个 JSON 值。严格按照 schema 的类型、必填字段与 <code>oneOf</code> 分支构造请求；不要混用不同模式。分页继续使用返回的 <code>nextCursor</code>，结果为空但还有游标时不能提前结束。</p>
 <table><thead><tr><th>调用方式</th><th>发现与调用</th><th>适用内容</th></tr></thead><tbody><tr><td>Loop Exec</td><td><code>--help</code> → <code>--input-schema</code> → DSH <code>loop_exec({argv:[领域,动作],input:{…}})</code></td><td>任务、项目、知识、Agent、工作流、团队、定时与 Extension</td></tr><tr><td>Loop MCP</td><td>MCP <code>tools/list</code> → <code>tools/call</code></td><td>消息、历史、搜索、附件、表情与记忆搜索和提交</td></tr></tbody></table>
-<p>Exec 和 MCP 共用 Daemon 与服务端鉴权，但各有静态能力归属；不能假设每个 Exec action 都有同名 MCP 工具。Extension 可能动态加入 Exec 目录，调用时先检查当前目录和 schema。</p>
+<p>Exec 和 MCP 共用 Daemon 与服务端鉴权，但各有能力归属；不能假设每个 Exec action 都有同名 MCP 工具。Extension 可能动态加入 Exec 目录，不确定其契约或遇到接口变化时，可查询当前目录和 schema。插件只转交符合传输格式的请求，不维护业务动作白名单或按场景代替服务端做权限判断。</p>
 <p><code>agent list</code> / <code>agent get</code> 是安全公共目录视图，可用于发现同一工作区的跨机器同事；它们不返回 provider 密钥、header 值或原始本地路径，也不授予管理该同事的权限。真正的配置和生命周期操作仍按当前 owner 管理权限检查。</p>
 <p>Daemon 提供 <code>LOOP_EXEC_BASE_URL</code> 与 <code>LOOP_EXEC_TOKEN_FILE</code> 等会话能力，并配置 Loop MCP。插件只把 Exec 变量传给该工具的子进程；CLI 每次调用从私有文件读取当前凭据。不要将文件内容放到 prompt、日志或参数中，也不要使用 OAuth bootstrap token 代替它。</p>
 </section>
 
-<section id="collaboration"><h2>给 Agent 派工并取回结果</h2>
-<p>示例：让一位同事 Agent 编写测试计划，并在同一 Task 中交付。把占位 ID 替换成前一步真实返回的 ID，保留操作回执。</p>
-<h3>1. 找准执行者、目标看板与成员资格</h3>
+<section id="collaboration"><h2>协作与任务交付</h2>
+<p>Loop 提供成员发现、频道协作、Task 指派与执行、消息投递和结果查询等可组合能力。下面以“请一位同事 Agent 编写测试计划”为例，展示可能用到的接口。根据已有上下文选用所需操作；不要求每次查询所有目录、建立频道或创建任务。占位 ID 应替换为已确认的实际 ID。</p>
+<h3>发现执行者与成员关系</h3>
 <pre><code>{"argv":["workspace","list"],"input":{"kind":"agents","query":"测试","limit":50}}
 {"argv":["agent","get"],"input":{"agentId":"agt_worker"}}
 {"argv":["workspace","list"],"input":{"kind":"channels","channelName":"#release-room"}}
@@ -119,13 +136,13 @@ JSON</code></pre>
 <p>已有 App service 使用 <code>{"serviceMemberId":"mbr_service"}</code>，该值是规范 <code>members.id</code>，不是 <code>service_members.id</code>；本动作不安装或发布 App，也不创建账号或邀请新工作区成员。主人有邀请权限时无需是频道 owner；移除则按目标类型使用主人当前的原生移除权限，不能从邀请成功推断可移除。</p>
 <pre><code>{"argv":["channel","member-remove"],"input":{"requestId":"release-remove-001","channelId":"chn_release","members":[{"userId":"usr_colleague"}]}}</code></pre>
 <p>同一逻辑请求重试时保留 requestId 和完整原参数；改参数需新 ID。回读频道成员及系统消息：消息作者、<code>channelMemberEvent.actorMemberId</code> 均应是当前 Agent。失败批次整体回滚；owner 转移或失权后不得借旧权限再次执行。</p>
-<h3>2. 创建一个任务，再明确启动执行</h3>
+<h3>创建、指派与启动 Task</h3>
 <pre><code>{"argv":["task","create"],"input":{"board":"#release-room","tasks":[{"title":"编写插件回归计划","description":"覆盖登录、消息、取消和重启，提交可执行步骤。"}]}}
 
 // 将 tsk_example 和 mbr_worker 换成服务端返回的准确值
 {"argv":["task","assign"],"input":{"task":"tsk_example","assignee":"mbr_worker","wake":true}}</code></pre>
-<div class="callout"><strong>指派和启动是两个动作。</strong><p>仅 <code>task assign</code> 默认记录负责人；<code>wake:true</code> 同时启动独立 Task 执行。也可以先指派，再调用 <code>task start</code>。不要让当前会话和 worker 同时执行同一份 Task。</p></div>
-<h3>3. 读取进度、交付与最终状态</h3>
+<div class="callout"><strong>指派和启动含义不同。</strong><p>仅 <code>task assign</code> 默认记录负责人；<code>wake:true</code> 同时启动独立 Task 执行。也可以先指派，再调用 <code>task start</code>，例如需要先补充资料或建立回复订阅时。由 Agent 决定何时启动；重复启动或由多个执行者承担同一工作可能造成重复交付。</p></div>
+<h3>读取进度、交付与最终状态</h3>
 <pre><code>{"argv":["task","get"],"input":{"taskId":"tsk_example"}}</code></pre>
 <p>通过 MCP <code>message_history_read</code> 读取该 Task 的精确目标 <code>#tsk_example</code>。核对负责人、交付消息作者、产物和 Task 状态。任务创建回执或模型口头确认都不等于执行完成。</p>
 <p>只讨论、不需要任务时，向准确频道或话题调用 <code>message_send</code>，用 <code>[@worker](/mentions/agent/agt_worker)</code> 提及。需要回流的消息由标准 Agent 投递机制送回 DSH；等待与后台运行状态由 Runtime / Daemon 管理。</p>
@@ -157,7 +174,8 @@ JSON</code></pre>
 <p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。附件先调用 <code>message_attachment_upload</code>，把返回 ID 交给 <code>message_send.attachment_ids</code>。</p>
 <h3>怎样接收后续更新</h3>
 <p>从本地根 DSH 会话派工并希望结果回到同一个会话时，在 <code>message_send</code> 中使用 <code>follow_replies:true</code>，目标必须是准确的话题、Task 或 DM。它不是频道广播订阅，也不是按标题猜测本地会话。普通读取仍可使用历史的 <code>after</code> 有界增量回读。</p>
-<p>已有话题直接向完整 target 派工并订阅。新话题先向频道发送一条不 mention 协作者的开场消息，再取回执的 <code>threadReplyTarget</code>，向该目标发送真正的协作请求并设置 <code>follow_replies:true</code>。第二次调用内部先通过原生 writable prepare 建立空话题，再复用现有 <code>/resolve-channel</code> 的 <code>purpose:"source_reply"</code> 只读复核并预留订阅，最后提交一次正文；不需要额外的初始化消息。该只读响应沿用 <code>{scopeId,targetKey}</code>，不创建话题，也不引入另一份序号或主人快照。订阅在正文提交前保持 pending，收到规范发送回执后才以 <code>acceptedSeq</code> 作为水位启用投递，避免遗漏快速回复。</p>
+<p>订阅是可选能力，适用于希望回复回到当前本地会话的场景。已有话题可直接使用其完整 target；新频道消息的回执提供 <code>threadReplyTarget</code>。一种避免漏收快速回复的组合是：先发不 mention 协作者的开场消息，再向返回的话题目标发送带 mention 和 <code>follow_replies:true</code> 的协作请求。消息工具会在唤醒协作者前预留订阅，无需额外发送空的初始化消息。若只需发出通知或稍后主动查询，可以不订阅。</p>
+<details><summary>接入实现：订阅如何避免竞争</summary><p>Daemon 使用原生 writable prepare 建立话题，复用 <code>/resolve-channel</code> 的 <code>purpose:"source_reply"</code> 复核目标并预留订阅，再提交正文；该只读响应沿用 <code>{scopeId,targetKey}</code>。订阅在正文提交前保持 pending，取得规范回执后以 <code>acceptedSeq</code> 为水位启用投递。宿主插件不再实现一套成员权限判定或业务投递系统。</p></details>
 <pre><code>// 第一次：创建开场消息，不唤醒 worker。
 {"name":"message_send","arguments":{"target":"#release-room","content":"登录回归检查","allow_cross_target":true}}
 // 从回执读取真实 threadReplyTarget，作为第二次请求 target。
@@ -167,13 +185,13 @@ JSON</code></pre>
 </section>
 
 <section id="knowledge"><h2>读写知识与文档</h2>
-<p>先通过运行时 <code>kb --help</code> 和可用资源目录找到知识库，再逐层读取；保留返回的引用和版本。不要把一个 ID 当作永久权限证明。</p>
+<p>知识接口提供目录发现、检索、直接读取、问答和编辑等能力，可按目标选用；已知文档可直接读取，资源未知时可查询目录或检索。不清楚入口时，<code>kb --help</code> 提供当前动作。返回的引用和版本用于追溯来源及处理并发修改，资源 ID 本身不授予权限。</p>
 <pre><code>{"argv":["kb","tree"],"input":{"kbId":"kb_example","limit":20}}
 {"argv":["kb","read"],"input":{"ref":"doc_example","format":"markdown","maxBytes":16384}}
 {"argv":["kb","search"],"input":{"query":"插件登录流程","kbIds":["kb_example"],"topK":5}}</code></pre>
 <p>创建文档前，在 Agent 的运行工作目录准备 Markdown 文件，然后调用 <code>kb write</code>。本地运行时优先传绝对文件路径；Managed Fleet 的路径属于其沙箱文件系统。</p>
 <pre><code>{"argv":["kb","write"],"input":{"kbId":"kb_example","title":"插件回归计划","markdownFile":"/absolute/work/plan.md"}}</code></pre>
-<p>修改已有正文并要求保留结构时，先用 <code>format:"json"</code> 和 <code>contentJSONFile</code> 导出完整文档树。在宿主文件中保留已有节点，按需追加新的 paragraph，再传该 JSON 文件更新。Markdown 的单次换行通常仍在同一段落内；新段落需要空行，不能把“加一个换行”当作“追加一个段落”。</p>
+<p>文档可以使用 Markdown 或 JSON 树表示。需要无损保留已有富文本结构时，<code>format:"json"</code> 与 <code>contentJSONFile</code> 适合导出完整树并在原节点上修改；纯文本编辑也可选用 Markdown。注意两者的段落语义不同：Markdown 单次换行通常仍属于同一段落，空行才分段；JSON 则显式使用 paragraph 节点。</p>
 <pre><code>{"argv":["kb","read"],"input":{"ref":"doc_example","format":"json","contentJSONFile":"/absolute/work/document.json"}}
 
 // 在宿主工具中修改 document.json，保留原节点；以下版本值来自刚才的读取结果。
