@@ -172,7 +172,9 @@ try {
   const disabled = await policy(); assert.equal(disabled.agents.find(a => a.agentId === agent)?.wakeState, "no-wake"); assert.deepEqual(disabled.self, before.self);
   const silent = await send(`${runId}-UNWATCHED 普通更新，不包含 mention。`);
   const diagnostic = await api(`/messages/${silent.id}/delivery`);
-  assert.ok(!diagnostic.agents.some(a => a.agentId === agent && a.deliveryStatus === "targeted"));
+  // Scope eligibility and runtime wake are different native projections.
+  // Assert no wake, then verify absence in the original host inbox below.
+  assert.ok(!diagnostic.agents.some(a => a.agentId === agent && ["would_start_agent", "would_deliver_running_agent"].includes(a.wakeStatus)));
   const mentioned = await send(`${runId}-MENTION [@coordinator](/mentions/agent/${agent}) 请在本地确认此标记。`);
   const mentionProof = await callback(observer, mentioned);
   assert.equal(inputs(observer).filter(e => e.data.source.clientInputId === silent.id).length, 0);

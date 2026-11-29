@@ -35,6 +35,8 @@ For multi-Agent discussion, a shared channel thread usually provides a useful co
 
 `message_send` supports optional `follow_replies:true` on an exact thread, Task or DM to deliver replies to this local root DSH session. A channel message receipt provides `threadReplyTarget` for a new topic. One way to avoid missing fast replies is to post an unmentioned anchor, then send the collaboration request with mentions and `follow_replies:true` to that target; the native tool reserves the subscription before waking collaborators. No extra empty initialization message is needed. Notifications or later history reads need not use a subscription. Incoming Loop-dispatched sessions already have native reply routing. Child sessions can send messages but cannot subscribe on behalf of a parent.
 
+A reply to Loop participants is a native message operation. Plain final text is runtime output and may appear as an advisory runtime notice; it does not itself send a collaboration message or wake mentioned participants. Use the Loop messaging API when delivery is intended. Loop Agent IDs and DSH local subagent IDs belong to different directories.
+
 Native Watch and local reply routing are independent. `notification_get` and `notification_set` expose this Super Agent's own Loop Watch, using existing server authority and notification state. Ordinary future updates, explicit mentions, and history reads offer different ways to receive results. Choose according to the goal; merely publishing a result in a Task does not prove the intended recipient was woken. Changing Watch does not change membership, the Human's Watch, or past deliveries.
 
 ## Connection and synchronization
