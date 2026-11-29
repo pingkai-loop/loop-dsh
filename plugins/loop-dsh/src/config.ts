@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { isIP } from "node:net";
+
+export const DEFAULT_LOOP_SERVER_URL = "https://loop.pingcap.cn";
 
 export type HostSyncMode = "synced" | "local_only";
 
@@ -28,6 +31,8 @@ export interface LoopDshBinding {
   machineName: string;
   agentId: string;
   memberId?: string;
+  /** Human who granted bootstrap; distinct from the Agent's memberId. */
+  ownerMemberId?: string;
   agentName: string;
   displayName?: string;
   isSuperAgent: boolean;
@@ -35,12 +40,18 @@ export interface LoopDshBinding {
 
 export interface LoopDshConfig {
   schemaVersion: 2;
+  /** An explicit disconnect persists across host restarts and CLI processes. */
+  enabled?: boolean;
+  /** Fences pending authorization across CLI processes and host instances. */
+  connectionGeneration?: string;
   loopServerUrl?: string;
   loopConfigDir?: string;
   loopBinaryPath?: string;
   autoDownloadBinary: boolean;
   oauth?: LoopOAuthState;
   binding?: LoopDshBinding;
+  /** Last successfully connected identity, retained across sign-out without credentials. */
+  lastBinding?: LoopDshBinding;
   daemonArtifact?: LoopDaemonArtifact;
   sessionSyncModes: Record<string, HostSyncMode>;
 }
@@ -58,7 +69,7 @@ function isLoopbackHostname(hostname: string): boolean {
     normalized === "localhost" ||
     normalized === "127.0.0.1" ||
     normalized === "::1" ||
-    normalized.startsWith("127.")
+    (isIP(normalized) === 4 && normalized.startsWith("127."))
   );
 }
 
@@ -120,7 +131,13 @@ export function defaultPluginStateDir(override?: string, env: NodeJS.ProcessEnv 
   if (explicit) {
     return resolve(explicit);
   }
-  return join(defaultLoopConfigDir(undefined, env), "plugins", "loop-dsh");
+  const dshHome = env.DSH_HOME?.trim() || join(homedir(), ".dsh");
+  return join(resolve(dshHome.startsWith("~/") ? join(homedir(), dshHome.slice(2)) : dshHome), "loop-dsh");
+}
+
+/** Safe for status output, logs and UI. Tokens remain available only in ConfigStore. */
+export function publicLoopDshConfig(config: LoopDshConfig): LoopDshConfig {
+  return { ...config, oauth: config.oauth ? { ...config.oauth, refreshToken: undefined } : undefined };
 }
 
 function ensurePrivateDir(dirPath: string): void {
@@ -147,6 +164,8 @@ export class ConfigStore {
     if (!existsSync(this.configPath)) {
       return {
         schemaVersion: 2,
+        enabled: true,
+        loopServerUrl: DEFAULT_LOOP_SERVER_URL,
         autoDownloadBinary: true,
         sessionSyncModes: {},
       };
@@ -162,12 +181,15 @@ export class ConfigStore {
     }
     return {
       schemaVersion: 2,
-      loopServerUrl: raw.loopServerUrl ? normalizeLoopServerUrl(raw.loopServerUrl) : undefined,
+      enabled: raw.enabled !== false,
+      connectionGeneration: raw.connectionGeneration,
+      loopServerUrl: raw.loopServerUrl ? normalizeLoopServerUrl(raw.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
       loopConfigDir: raw.loopConfigDir?.trim() || undefined,
       loopBinaryPath: raw.loopBinaryPath?.trim() || undefined,
       autoDownloadBinary: raw.autoDownloadBinary !== false,
       oauth: raw.oauth,
       binding: raw.binding,
+      lastBinding: raw.lastBinding,
       daemonArtifact: raw.daemonArtifact,
       sessionSyncModes,
     };
@@ -177,12 +199,15 @@ export class ConfigStore {
     ensurePrivateDir(dirname(this.configPath));
     const normalized: LoopDshConfig = {
       schemaVersion: 2,
-      loopServerUrl: config.loopServerUrl ? normalizeLoopServerUrl(config.loopServerUrl) : undefined,
+      enabled: config.enabled !== false,
+      connectionGeneration: config.connectionGeneration,
+      loopServerUrl: config.loopServerUrl ? normalizeLoopServerUrl(config.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
       loopConfigDir: config.loopConfigDir?.trim() || undefined,
       loopBinaryPath: config.loopBinaryPath?.trim() || undefined,
       autoDownloadBinary: config.autoDownloadBinary !== false,
       oauth: config.oauth,
       binding: config.binding,
+      lastBinding: config.lastBinding,
       daemonArtifact: config.daemonArtifact,
       sessionSyncModes: { ...(config.sessionSyncModes ?? {}) },
     };
@@ -212,7 +237,16 @@ export class ConfigStore {
       const next: LoopDshConfig = { ...current };
       if (patch.loopServerUrl !== undefined) {
         const trimmed = patch.loopServerUrl.trim();
-        next.loopServerUrl = trimmed === "" ? undefined : normalizeLoopServerUrl(trimmed);
+        next.loopServerUrl = trimmed === "" ? DEFAULT_LOOP_SERVER_URL : normalizeLoopServerUrl(trimmed);
+        if (next.loopServerUrl !== current.loopServerUrl) {
+          // Bootstrap credentials and identities are bound to one server.
+          next.oauth = undefined;
+          next.binding = undefined;
+          next.lastBinding = undefined;
+          next.daemonArtifact = undefined;
+          next.enabled = false;
+          next.connectionGeneration = randomUUID();
+        }
       }
       if (patch.loopConfigDir !== undefined) {
         const trimmed = patch.loopConfigDir.trim();
@@ -220,6 +254,7 @@ export class ConfigStore {
           throw new Error("loopConfigDir must be an absolute path when set");
         }
         next.loopConfigDir = trimmed === "" ? undefined : trimmed;
+        if (next.loopConfigDir !== current.loopConfigDir) next.connectionGeneration = randomUUID();
       }
       if (patch.loopBinaryPath !== undefined) {
         const trimmed = patch.loopBinaryPath.trim();
@@ -227,6 +262,7 @@ export class ConfigStore {
           throw new Error("loopBinaryPath must be an absolute path when set");
         }
         next.loopBinaryPath = trimmed === "" ? undefined : trimmed;
+        if (next.loopBinaryPath !== current.loopBinaryPath) next.connectionGeneration = randomUUID();
       }
       if (patch.autoDownloadBinary !== undefined) {
         next.autoDownloadBinary = Boolean(patch.autoDownloadBinary);

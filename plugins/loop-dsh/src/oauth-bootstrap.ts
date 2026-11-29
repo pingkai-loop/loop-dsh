@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { unwatchFile, watchFile } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { hostname } from "node:os";
@@ -73,6 +74,8 @@ export interface LoginAndBootstrapOptions {
   openBrowser?: boolean;
   onAuthorizeUrl?: (authorizeUrl: string) => void | Promise<void>;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
+  onProgress?: (phase: "authorizing" | "connecting") => void;
 }
 
 export interface LoginAndBootstrapResult {
@@ -106,23 +109,23 @@ export function generatePkcePair(): { codeVerifier: string; codeChallenge: strin
   return { codeVerifier, codeChallenge };
 }
 
-export function openUrlInBrowser(url: string): void {
+export async function openUrlInBrowser(url: string): Promise<void> {
+  let child;
   if (process.platform === "darwin") {
-    const child = spawn("open", [url], { detached: true, stdio: "ignore" });
-    child.unref();
-    return;
-  }
-  if (process.platform === "win32") {
-    const child = spawn("cmd", ["/c", "start", "", url], {
+    child = spawn("open", [url], { detached: true, stdio: "ignore" });
+  } else if (process.platform === "win32") {
+    child = spawn("rundll32", ["url.dll,FileProtocolHandler", url], {
       detached: true,
       stdio: "ignore",
       windowsHide: true,
     });
-    child.unref();
-    return;
+  } else {
+    child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
   }
-  const child = spawn("xdg-open", [url], { detached: true, stdio: "ignore" });
-  child.unref();
+  await new Promise<void>((resolve, reject) => {
+    child.once("error", reject);
+    child.once("spawn", () => { child.unref(); resolve(); });
+  });
 }
 
 interface CallbackHandle {
@@ -134,7 +137,9 @@ interface CallbackHandle {
 async function startLoopbackCallbackServer(
   expectedState: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<CallbackHandle> {
+  signal?.throwIfAborted();
   let resolveCode!: (code: string) => void;
   let rejectCode!: (error: Error) => void;
   let settled = false;
@@ -143,6 +148,8 @@ async function startLoopbackCallbackServer(
     resolveCode = resolve;
     rejectCode = reject;
   });
+  // Registration / an async browser callback may still be pending when the timer fires.
+  void codePromise.catch(() => {});
 
   const server = createServer((req, res) => {
     try {
@@ -161,10 +168,7 @@ async function startLoopbackCallbackServer(
       if (returnedState !== expectedState) {
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
         res.end("<h1>Invalid OAuth state</h1><p>You may close this window.</p>");
-        if (!settled) {
-          settled = true;
-          rejectCode(new Error("OAuth callback state mismatch"));
-        }
+        // An unrelated stale browser tab must not cancel the current login.
         return;
       }
 
@@ -226,9 +230,15 @@ async function startLoopbackCallbackServer(
     }
   }, timeoutMs);
   timer.unref?.();
+  const onAbort = () => {
+    if (!settled) { settled = true; rejectCode(new Error("Loop authorization cancelled")); }
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+  if (signal?.aborted) onAbort();
 
   const close = async (): Promise<void> => {
     clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
     await new Promise<void>((resolve) => server.close(() => resolve()));
   };
 
@@ -248,19 +258,38 @@ async function startLoopbackCallbackServer(
 export async function loginAndBootstrap(
   options: LoginAndBootstrapOptions,
 ): Promise<LoginAndBootstrapResult> {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  const savedConfig = options.configStore.read();
-  const rawServerUrl = options.loopServerUrl ?? savedConfig.loopServerUrl;
+  options.signal?.throwIfAborted();
+  const rawServerUrl = options.loopServerUrl ?? options.configStore.read().loopServerUrl;
   if (!rawServerUrl) {
     throw new Error("loopServerUrl is required before starting OAuth login");
   }
   const serverUrl = normalizeLoopServerUrl(rawServerUrl);
-  options.configStore.configure({ loopServerUrl: serverUrl });
+  const savedConfig = options.configStore.configure({ loopServerUrl: serverUrl });
+  const savedBinding = savedConfig.lastBinding ?? savedConfig.binding;
+  const generation = randomUUID();
+  options.configStore.update(current => ({ ...current, connectionGeneration: generation }));
+  const superseded = new AbortController();
+  const signal = AbortSignal.any([superseded.signal, ...(options.signal ? [options.signal] : [])]);
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (options.configStore.read().connectionGeneration !== generation) throw new Error("Loop authorization cancelled by a newer connection operation");
+  };
+  const configChanged = () => {
+    try { assertCurrent(); } catch (error) { superseded.abort(error); }
+  };
+  const rawFetch = options.fetchImpl ?? fetch;
+  const fetchImpl: typeof fetch = (input, init) => {
+    assertCurrent();
+    return rawFetch(input, { ...init, redirect: "error", signal: AbortSignal.any([
+      signal, init?.signal ?? AbortSignal.timeout(30_000),
+    ]) });
+  };
 
   const state = randomBytes(24).toString("base64url");
   const { codeVerifier, codeChallenge } = generatePkcePair();
   const callbackTimeoutMs = options.callbackTimeoutMs ?? 180_000;
-  const callbackServer = await startLoopbackCallbackServer(state, callbackTimeoutMs);
+  const callbackServer = await startLoopbackCallbackServer(state, callbackTimeoutMs, signal);
+  watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
   const resource = `${serverUrl}/api/v1/auth/oauth/bootstrap`;
   const hostName = hostname() || "dsh-host";
 
@@ -276,6 +305,8 @@ export async function loginAndBootstrap(
         client_name: "Loop for DeepSeek Harness",
         redirect_uris: [callbackServer.redirectUri],
         token_endpoint_auth_method: "none",
+        grant_types: ["authorization_code", "refresh_token"],
+        response_types: ["code"],
       }),
     });
     if (!registerRes.ok) {
@@ -302,9 +333,10 @@ export async function loginAndBootstrap(
     authorizeUrl.searchParams.set("host_source", "dsh");
 
     if (options.onAuthorizeUrl) {
+      options.onProgress?.("authorizing");
       await options.onAuthorizeUrl(authorizeUrl.toString());
     } else if (options.openBrowser !== false) {
-      openUrlInBrowser(authorizeUrl.toString());
+      await openUrlInBrowser(authorizeUrl.toString());
     }
 
     // 3. Wait for authorization code from loopback redirect.
@@ -363,22 +395,22 @@ export async function loginAndBootstrap(
 
     const existingMachineId =
       options.existingMachineId ??
-      (savedConfig.binding &&
-      savedConfig.binding.workspaceId === bootCtx.workspaceId &&
-      bootCtx.machines.some((m) => m.id === savedConfig.binding?.machineId)
-        ? savedConfig.binding.machineId
+      (savedBinding && savedBinding.serverUrl === serverUrl &&
+      savedBinding.workspaceId === bootCtx.workspaceId &&
+      bootCtx.machines.some((m) => m.id === savedBinding.machineId)
+        ? savedBinding.machineId
         : undefined);
 
     const existingAgentId =
       options.existingAgentId ??
-      (savedConfig.binding &&
-      savedConfig.binding.workspaceId === bootCtx.workspaceId &&
-      bootCtx.agents.some((a) => a.id === savedConfig.binding?.agentId)
-        ? savedConfig.binding.agentId
+      (savedBinding && savedBinding.serverUrl === serverUrl &&
+      savedBinding.workspaceId === bootCtx.workspaceId &&
+      bootCtx.agents.some((a) => a.id === savedBinding.agentId)
+        ? savedBinding.agentId
         : undefined);
 
     // 6. Provision or reuse workspace Machine (connectToken) + native deepseek-harness Agent.
-    const isSuperAgent = options.isSuperAgent ?? savedConfig.binding?.isSuperAgent ?? true;
+    const isSuperAgent = options.isSuperAgent ?? savedBinding?.isSuperAgent ?? true;
     const bootRes = await fetchImpl(`${serverUrl}/api/v1/auth/oauth/bootstrap`, {
       method: "POST",
       headers: {
@@ -388,12 +420,12 @@ export async function loginAndBootstrap(
       },
       body: JSON.stringify({
         existingMachineId,
-        machineName: options.machineName ?? savedConfig.binding?.machineName ?? hostName,
+        machineName: options.machineName ?? savedBinding?.machineName ?? hostName,
         hostname: hostName,
         os: platformInfo.os,
         arch: platformInfo.arch,
         existingAgentId,
-        agentName: options.agentName ?? savedConfig.binding?.agentName ?? "DSH Assistant",
+        agentName: options.agentName ?? savedBinding?.agentName ?? "DSH Assistant",
         isSuperAgent,
         workDir: options.workDir,
       }),
@@ -414,13 +446,16 @@ export async function loginAndBootstrap(
       machineName: bootstrapped.machine.name,
       agentId: bootstrapped.agent.id,
       memberId: bootstrapped.agent.memberId,
+      ownerMemberId: bootCtx.memberId,
       agentName: bootstrapped.agent.name,
       displayName: bootstrapped.agent.displayName,
       isSuperAgent: bootstrapped.agent.isSuperAgent,
     };
 
+    assertCurrent();
     options.configStore.update((current) => ({
       ...current,
+      enabled: false,
       loopServerUrl: binding.serverUrl,
       oauth: {
         clientId,
@@ -430,18 +465,24 @@ export async function loginAndBootstrap(
         resource: tokenPayload.resource ?? resource,
       },
       binding,
+      lastBinding: current.lastBinding ?? (savedConfig.enabled !== false ? savedConfig.binding : undefined),
       daemonArtifact: daemonArtifact ?? current.daemonArtifact,
     }));
 
     // 7. Ensure local headless/desktop loop daemon is running (auto-downloading binary if needed)
     //    and connect this Machine via one-time connectToken.
+    assertCurrent();
+    options.onProgress?.("connecting");
     const daemon = await options.daemonManager.connectMachine(
       {
         serverUrl: binding.serverUrl,
         connectToken: bootstrapped.machine.connectToken,
       },
       daemonArtifact,
+      { signal, assertCurrent },
     );
+    assertCurrent();
+    options.configStore.update((current) => ({ ...current, enabled: true, lastBinding: binding }));
 
     return {
       binding,
@@ -449,6 +490,7 @@ export async function loginAndBootstrap(
       daemonArtifact,
     };
   } finally {
+    unwatchFile(options.configStore.configPath, configChanged);
     await callbackServer.close();
   }
 }

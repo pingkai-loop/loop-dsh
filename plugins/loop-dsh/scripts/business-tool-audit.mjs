@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import { realpath } from "node:fs/promises";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
+
+// Match the executable evidence boundary below across every model runner.
+// This constrains the acceptance exercise, not the installed Agent's tools.
+export const BUSINESS_TOOL_GUIDANCE = "本次验收的业务信息和操作只能通过本会话的 Loop 工具获取和执行；如果没有 Loop 工具，停止并说明连接不可用。可以用 todo_write 维护本会话计划、wait_agent 等待本会话输入。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；可用 pwd 或 ls 查看当前目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+
+// Acceptance evidence must come from Loop, never from the harness's private
+// fixture, credentials or another case. File tools remain available for native
+// kb write/read artifacts, but only in this case's own working directory.
+export async function auditBusinessTools(calls, cwd) {
+  const root = await realpath(cwd);
+  const inside = path => { const r = relative(root, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith("../")); };
+  const checkPath = async value => {
+    assert.equal(typeof value, "string", "File tool paths must be explicit strings");
+    const candidate = resolve(root, value);
+    assert.ok(inside(candidate), "Business acceptance accessed files outside its own case directory");
+    let ancestor = candidate;
+    for (;;) {
+      try { assert.ok(inside(await realpath(ancestor)), "Business acceptance followed a symlink outside its case directory"); break; }
+      catch (error) { if (error.code !== "ENOENT") throw error; ancestor = dirname(ancestor); }
+    }
+  };
+  const inputFiles = async input => {
+    if (!input || typeof input !== "object") return;
+    for (const [key, value] of Object.entries(input)) {
+      if (["contentFile", "contentJSONFile", "markdownFile", "saveTo"].includes(key) && value) await checkPath(value);
+    }
+  };
+  for (const call of calls) {
+    const { name, arguments: raw } = call.data;
+    const args = typeof raw === "string" ? JSON.parse(raw) : raw;
+    // DSH planning and inbox waiting are local control operations. wait_agent
+    // returns only timedOut and does not create, contact or control an Agent.
+    if (name === "todo_write" || name === "wait_agent") continue;
+    if (name === "bash") {
+      // A literal current-directory listing cannot provide Loop business data.
+      // Do not accept shell syntax, file reads, recursive/symlink traversal,
+      // arbitrary operands, background jobs or a working directory escape.
+      assert.match(String(args.command).trim(), /^(?:pwd(?:\s+-[LP]+)?|ls(?:\s+-[1AaBCdfghiklmnopqrsStuvwx]+)*(?:\s+\.)?)$/,
+        "Business acceptance shell use must be a literal current-directory listing");
+      assert.ok(!args.run_in_background, "Directory inspection must finish in the current turn");
+      await checkPath(args.workdir ?? ".");
+      continue;
+    }
+    if (name === "loop_exec") {
+      let input = args.input;
+      const last = args.argv?.at(-1);
+      if (!input && typeof last === "string" && last.startsWith("{")) input = JSON.parse(last);
+      await inputFiles(input);
+      continue;
+    }
+    if (name.startsWith("mcp__loop__")) continue;
+    if (["read", "write", "edit"].includes(name)) { await checkPath(args.file_path ?? args.path); continue; }
+    if (["grep", "glob"].includes(name)) {
+      await checkPath(args.path ?? ".");
+      if (name === "glob") assert.ok(!isAbsolute(args.pattern ?? "") && !(args.pattern ?? "").split("/").includes(".."));
+      continue;
+    }
+    assert.fail(`Business acceptance used an unapproved non-Loop tool: ${name}`);
+  }
+}

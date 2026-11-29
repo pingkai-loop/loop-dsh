@@ -1,6 +1,8 @@
 import WebSocket from "ws";
 
 import type { DaemonReceipt } from "./daemon-manager.js";
+import { configureHostSessionServices } from "./host-runtime-services.js";
+import type { ExecutionTurnChange, UpdateExecutionTurn } from "./local-execution-epochs.js";
 
 export const DSH_REQUIRED_CAPABILITIES = [
   "session.open",
@@ -22,6 +24,12 @@ export interface ContentBlock {
 }
 
 export interface SessionOpenRequest {
+  serverUrl?: string;
+  workspaceId?: string;
+  updateExecutionTurn?: UpdateExecutionTurn;
+  /** Public DSH lineage, assembled by this adapter, never by a model/tool argument. */
+  executionAncestors?: string[];
+  hostSessionOnly?: boolean;
   sessionId: string;
   mode: "create" | "resume" | string;
   agentId: string;
@@ -29,12 +37,24 @@ export interface SessionOpenRequest {
   workDir?: string;
   provider?: string;
   model?: string;
+  reasoningEffort?: string;
+  loopBinaryPath?: string;
   loopEnv: Record<string, string>;
   baseInstructions: string;
   developerInstructions: string;
+  onEvent?: (event: DshSessionEvent) => number;
+  onInputSurfaced?: (input: { clientInputId: string; messageId: string; eventSeq: number }) => void;
+  onStatus?: (status: "running" | "idle") => void;
+  onNotification?: (method: string, params: Record<string, unknown>) => void;
 }
 
 export interface SessionTurnRequest {
+  /** Wake only an already durable subscribed input; never create a new message. */
+  resumeQueued?: boolean;
+  /** Set only by an authenticated daemon dispatch for an exact subscribed source session. */
+  sourceSessionReply?: { scopeId: string; subscriptionGeneration: number };
+  /** Rechecks local privacy after an asynchronous host lookup, immediately before enqueue. */
+  assertCurrent?: () => void;
   sessionId: string;
   agentId: string;
   loopScopeKey: string;
@@ -49,11 +69,21 @@ export interface SessionTurnRequest {
   developerInstructions: string;
   onTextDelta: (delta: string) => void;
   onUsage?: (usage: { inputTokens?: number; outputTokens?: number; totalTokens?: number }) => void;
+  onAccepted?: () => void;
+  onInputSurfaced?: () => void;
+  onEvent?: (event: DshSessionEvent) => void;
+  onNotification?: (method: string, params: Record<string, unknown>) => void;
 }
 
 export interface HostSessionAdapter {
+  readonly emitsSessionEvents?: boolean;
+  readonly acceptsQueuedInputs?: boolean;
   openSession(req: SessionOpenRequest): Promise<void>;
   runTurn(req: SessionTurnRequest): Promise<void>;
+  getInputStatus?(sessionId: string, clientInputId: string, identity?: { agentId: string; loopScopeKey: string }): Promise<InputStatus>;
+  cancelSession?(sessionId: string, keepInbox: boolean): Promise<void>;
+  cancelSourceSessionInput?(sessionId: string, clientInputId: string, reply: NonNullable<SessionTurnRequest["sourceSessionReply"]>, identity: { agentId: string; loopScopeKey: string }): Promise<boolean>;
+  disableSourceSessionReplies?(sessionId: string): Promise<void>;
   closeSession?(sessionId: string): Promise<void>;
 }
 
@@ -80,9 +110,18 @@ interface WireFrame {
 interface SurfacedInputRecord {
   messageId: string;
   eventSeq: number;
+  content: string;
+  status: "queued" | "surfaced" | "terminal";
+  outcome?: Record<string, unknown>;
+  accepted: boolean;
+  replies: Array<string | number | undefined>;
+  canceled?: boolean;
 }
 
 interface StreamState {
+  serverUrl?: string;
+  workspaceId?: string;
+  hostSessionOnly?: boolean;
   streamId: string;
   agentId: string;
   loopScopeKey: string;
@@ -90,6 +129,7 @@ interface StreamState {
   workDir?: string;
   provider?: string;
   model?: string;
+  reasoningEffort?: string;
   loopEnv: Record<string, string>;
   baseInstructions: string;
   developerInstructions: string;
@@ -97,10 +137,30 @@ interface StreamState {
   nextTurn: number;
   surfacedInputs: Map<string, SurfacedInputRecord>;
   activeAbort: AbortController | null;
-  turnChain: Promise<void>;
+  turnQueue: Array<() => Promise<void>>;
+  draining: boolean;
+  operationChain: Promise<void>;
+  closed: boolean;
+  closeTask?: Promise<void>;
+  openingTask?: Promise<void>;
+}
+
+export interface InputStatus {
+  status: "absent" | "queued" | "surfaced" | "terminal";
+  messageId?: string;
+  outcome?: Record<string, unknown>;
+  content?: string;
+}
+
+export interface DshSessionEvent {
+  type: string;
+  seq?: number;
+  time?: number;
+  data: Record<string, unknown>;
 }
 
 export interface SessionRuntimeContext {
+  hostSessionOnly?: boolean;
   agentId: string;
   loopScopeKey: string;
   loopEnv: Record<string, string>;
@@ -114,8 +174,11 @@ export interface RuntimeBridgeOptions {
   hostAdapter: HostSessionAdapter;
   hostVersion?: string;
   dshHome?: string;
+  resolveLocalTurnSync?: () => { serverUrl: string; workspaceId: string; agentId: string; ownerMemberId?: string; localOnlySessions: string[] } | undefined;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
   onStateChange?: (state: { connected: boolean; daemonInstanceId?: string }) => void;
 }
 
@@ -130,9 +193,12 @@ export class RuntimeBridge {
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempt = 0;
   private daemonInstanceId: string | undefined;
+  private connectionGeneration = 0;
+  private stopHeartbeat?: () => void;
   private readonly streams = new Map<string, StreamState>();
   private readonly sessionContexts = new Map<string, SessionRuntimeContext>();
   private readonly activeLoopTurnCounts = new Map<string, number>();
+  private readonly closingStreams = new Set<Promise<void>>();
 
   constructor(options: RuntimeBridgeOptions) {
     this.options = options;
@@ -150,24 +216,46 @@ export class RuntimeBridge {
     return this.sessionContexts.get(sessionId);
   }
 
+  hasRuntimeSession(sessionId: string): boolean {
+    return [...this.streams.values()].some(stream => !stream.closed && stream.sessionId === sessionId);
+  }
+
+  async disableSourceSessionReplies(sessionId: string): Promise<void> {
+    if (![...this.streams.values()].some(stream => stream.hostSessionOnly && stream.sessionId === sessionId)) return;
+    this.activeLoopTurnCounts.delete(sessionId);
+    await this.options.hostAdapter.disableSourceSessionReplies?.(sessionId);
+  }
+
   isLoopTurnActive(sessionId: string): boolean {
     return (this.activeLoopTurnCounts.get(sessionId) ?? 0) > 0;
   }
 
   async connectOnce(): Promise<{ daemonInstanceId: string }> {
+    const generation = ++this.connectionGeneration;
     const receipt = await this.options.resolveReceipt();
+    if (generation !== this.connectionGeneration) {
+      throw new Error("Runtime attachment was stopped while discovering loop daemon");
+    }
     if (!receipt) {
       throw new Error("No healthy loop daemon receipt available to attach runtime bridge");
     }
-    if (this.ws) {
-      this.closeCurrentSocket();
+    await this.abortAllStreams();
+    if (generation !== this.connectionGeneration) {
+      throw new Error("Runtime attachment was stopped while closing old sessions");
     }
+    this.closeCurrentSocket();
 
     const wsUrl = receipt.baseUrl.replace(/^http:/i, "ws:") +
       "/api/internal/runtimes/deepseek-harness/attach";
 
     return await new Promise<{ daemonInstanceId: string }>((resolve, reject) => {
       let welcomed = false;
+      const welcomeTimeout = setTimeout(() => {
+        if (!welcomed) {
+          reject(new Error("Timed out waiting for runtime host.welcome"));
+          socket.terminate();
+        }
+      }, 10_000);
       const socket = new WebSocket(wsUrl, {
         headers: {
           "X-Loop-Control-Token": receipt.controlToken,
@@ -175,6 +263,31 @@ export class RuntimeBridge {
         handshakeTimeout: 10_000,
       });
       this.ws = socket;
+      const heartbeatInterval = Math.max(10, this.options.heartbeatIntervalMs ?? 10_000);
+      const heartbeatTimeout = Math.max(heartbeatInterval, this.options.heartbeatTimeoutMs ?? 30_000);
+      let heartbeatTimer: NodeJS.Timeout | undefined;
+      let probe: { startedAt: number; sent: boolean } | undefined;
+      const stopHeartbeat = () => {
+        if (heartbeatTimer) clearTimeout(heartbeatTimer);
+        heartbeatTimer = undefined;
+        if (this.stopHeartbeat === stopHeartbeat) this.stopHeartbeat = undefined;
+      };
+      const heartbeat = () => {
+        if (generation !== this.connectionGeneration || this.ws !== socket || socket.readyState !== WebSocket.OPEN) { stopHeartbeat(); return; }
+        // A single outstanding round trip detects one-way blackholes too.
+        // Business RPC traffic must not indefinitely renew a missing pong.
+        const now = performance.now();
+        if (probe && now - probe.startedAt >= heartbeatTimeout) { stopHeartbeat(); socket.terminate(); return; }
+        probe ??= { startedAt: now, sent: false };
+        // Backpressure cannot accumulate heartbeat frames. A persistently
+        // blocked writer uses the same bounded probe budget as a lost pong.
+        if (!probe.sent && socket.bufferedAmount <= 1024 * 1024) {
+          probe.sent = true;
+          socket.send(JSON.stringify({ type: "ping" }));
+        }
+        heartbeatTimer = setTimeout(heartbeat, heartbeatInterval);
+        heartbeatTimer.unref?.();
+      };
 
       socket.once("open", () => {
         const hello = {
@@ -183,11 +296,13 @@ export class RuntimeBridge {
           hostVersion: this.options.hostVersion ?? "2.0.0",
           dshHome: this.options.dshHome,
           capabilities: [...DSH_REQUIRED_CAPABILITIES],
+          localTurnSync: this.options.resolveLocalTurnSync?.(),
         };
         socket.send(JSON.stringify(hello));
       });
 
       socket.on("message", (rawData) => {
+        if (generation !== this.connectionGeneration || this.ws !== socket) return;
         const text = typeof rawData === "string" ? rawData : rawData.toString("utf8");
         let frame: WireFrame;
         try {
@@ -196,9 +311,23 @@ export class RuntimeBridge {
           return;
         }
 
+        if (frame.type === "pong") {
+          if (welcomed && probe?.sent) probe = undefined;
+          return;
+        }
+
         if (frame.type === "host.welcome") {
+          if (welcomed) return;
+          if (frame.protocolVersion !== 1 || !frame.daemonInstanceId) {
+            reject(new Error("Invalid runtime host.welcome"));
+            socket.terminate();
+            return;
+          }
           welcomed = true;
+          clearTimeout(welcomeTimeout);
           this.reconnectAttempt = 0;
+          this.stopHeartbeat = stopHeartbeat;
+          heartbeat();
           this.daemonInstanceId = frame.daemonInstanceId ?? "";
           this.options.onStateChange?.({
             connected: true,
@@ -213,6 +342,7 @@ export class RuntimeBridge {
           if (!welcomed) {
             reject(err);
           }
+          socket.close();
           return;
         }
 
@@ -227,16 +357,20 @@ export class RuntimeBridge {
       });
 
       socket.once("error", (err) => {
+        clearTimeout(welcomeTimeout);
+        stopHeartbeat();
         if (!welcomed) {
           reject(err);
         }
       });
 
       socket.once("close", () => {
+        clearTimeout(welcomeTimeout);
+        stopHeartbeat();
         if (this.ws === socket) {
           this.ws = null;
           this.daemonInstanceId = undefined;
-          this.abortAllStreams();
+          void this.abortAllStreams();
           this.options.onStateChange?.({ connected: false });
           if (!this.stopped) {
             this.scheduleReconnect();
@@ -266,12 +400,13 @@ export class RuntimeBridge {
 
   async stop(): Promise<void> {
     this.stopped = true;
+    this.connectionGeneration++;
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.abortAllStreams();
     this.closeCurrentSocket();
+    await this.abortAllStreams();
   }
 
   private scheduleReconnect(): void {
@@ -291,6 +426,7 @@ export class RuntimeBridge {
   }
 
   private closeCurrentSocket(): void {
+    this.stopHeartbeat?.();
     const socket = this.ws;
     this.ws = null;
     this.daemonInstanceId = undefined;
@@ -303,10 +439,10 @@ export class RuntimeBridge {
     }
   }
 
-  private abortAllStreams(): void {
-    for (const streamId of Array.from(this.streams.keys())) {
-      this.teardownStream(streamId);
-    }
+  private async abortAllStreams(): Promise<void> {
+    const streams = [...this.streams.values()];
+    for (const stream of streams) this.teardownStream(stream.streamId);
+    await Promise.allSettled([...this.closingStreams]);
   }
 
   private teardownStream(streamId: string): void {
@@ -315,7 +451,24 @@ export class RuntimeBridge {
       return;
     }
     this.streams.delete(streamId);
+    stream.closed = true;
+    stream.turnQueue.length = 0;
     stream.activeAbort?.abort(new Error("stream closed"));
+    this.sessionContexts.delete(stream.sessionId);
+    this.activeLoopTurnCounts.delete(stream.sessionId);
+    if (stream.sessionId && this.options.hostAdapter.closeSession) {
+      stream.closeTask = (async () => {
+        // A detached stream may still be configuring scoped host services.
+        // Join that setup before disposal so its late completion cannot leak them.
+        await stream.openingTask?.catch(() => {});
+        await this.options.hostAdapter.closeSession!(stream.sessionId);
+      })();
+      this.closingStreams.add(stream.closeTask);
+      void stream.closeTask.then(() => this.closingStreams.delete(stream.closeTask!), error => {
+        this.closingStreams.delete(stream.closeTask!);
+        console.warn(`[loop-dsh] Could not detach DSH session: ${String(error)}`);
+      });
+    }
   }
 
   private ensureStream(streamId: string, frame: WireFrame): StreamState {
@@ -333,7 +486,10 @@ export class RuntimeBridge {
         nextTurn: 0,
         surfacedInputs: new Map(),
         activeAbort: null,
-        turnChain: Promise.resolve(),
+        turnQueue: [],
+        draining: false,
+        operationChain: Promise.resolve(),
+        closed: false,
       };
       this.streams.set(streamId, stream);
     }
@@ -400,6 +556,7 @@ export class RuntimeBridge {
     type: string,
     data: Record<string, unknown>,
   ): number {
+    if (stream.closed) return -1;
     const seq = stream.nextEventSeq++;
     this.sendNotification(stream.streamId, "session.event", {
       sessionId,
@@ -417,6 +574,16 @@ export class RuntimeBridge {
     this.activeLoopTurnCounts.set(sessionId, (this.activeLoopTurnCounts.get(sessionId) ?? 0) + 1);
   }
 
+  private async drainTurns(stream: StreamState): Promise<void> {
+    if (stream.draining) return;
+    stream.draining = true;
+    try {
+      while (!stream.closed && stream.turnQueue.length) await stream.turnQueue.shift()!();
+    } finally {
+      stream.draining = false;
+    }
+  }
+
   private exitLoopTurn(sessionId: string): void {
     const next = (this.activeLoopTurnCounts.get(sessionId) ?? 1) - 1;
     if (next <= 0) {
@@ -432,25 +599,39 @@ export class RuntimeBridge {
       return;
     }
     const stream = this.ensureStream(streamId, frame);
+    const task = stream.operationChain.then(() => this.handleRpcRequest(stream, req));
+    stream.operationChain = task.catch(() => {});
+    await task;
+  }
+
+  private async handleRpcRequest(stream: StreamState, req: JsonRpcRequest): Promise<void> {
+    const streamId = stream.streamId;
+    if (stream.closed) return;
     const params = (req.params ?? {}) as Record<string, unknown>;
 
     try {
       switch (req.method) {
         case "initialize": {
+          if (typeof params.serverUrl === "string") stream.serverUrl = params.serverUrl;
+          if (typeof params.workspaceId === "string") stream.workspaceId = params.workspaceId;
+          stream.hostSessionOnly = params.hostSessionOnly === true;
           if (typeof params.agentId === "string" && params.agentId.trim()) {
             stream.agentId = params.agentId.trim();
           }
           if (typeof params.loopScopeKey === "string" && params.loopScopeKey.trim()) {
             stream.loopScopeKey = params.loopScopeKey.trim();
           }
-          if (typeof params.workDir === "string") {
-            stream.workDir = params.workDir;
+          if (typeof params.cwd === "string" || typeof params.workDir === "string") {
+            stream.workDir = (params.cwd ?? params.workDir) as string;
           }
           if (typeof params.provider === "string") {
             stream.provider = params.provider;
           }
           if (typeof params.model === "string") {
             stream.model = params.model;
+          }
+          if (typeof params.reasoningEffort === "string") {
+            stream.reasoningEffort = params.reasoningEffort;
           }
           if (typeof params.baseInstructions === "string") {
             stream.baseInstructions = params.baseInstructions;
@@ -487,8 +668,13 @@ export class RuntimeBridge {
             this.sendError(streamId, req.id, -32602, "sessionId is required");
             return;
           }
+          if ([...this.streams.values()].some(other => other !== stream && !other.closed && other.sessionId === sessionId)) {
+            this.sendError(streamId, req.id, -32602, "DSH session already belongs to a different runtime stream");
+            return;
+          }
           stream.sessionId = sessionId;
           const context: SessionRuntimeContext = {
+            hostSessionOnly: stream.hostSessionOnly,
             agentId: stream.agentId,
             loopScopeKey: stream.loopScopeKey,
             loopEnv: { ...stream.loopEnv },
@@ -496,9 +682,10 @@ export class RuntimeBridge {
             developerInstructions: stream.developerInstructions,
             workDir: stream.workDir,
           };
-          this.sessionContexts.set(sessionId, context);
-
-          await this.options.hostAdapter.openSession({
+          stream.openingTask = this.options.hostAdapter.openSession({
+            serverUrl: stream.serverUrl,
+            workspaceId: stream.workspaceId,
+            hostSessionOnly: stream.hostSessionOnly,
             sessionId,
             mode,
             agentId: stream.agentId,
@@ -506,16 +693,39 @@ export class RuntimeBridge {
             workDir: stream.workDir,
             provider: stream.provider,
             model: stream.model,
+            reasoningEffort: stream.reasoningEffort,
             loopEnv: context.loopEnv,
             baseInstructions: stream.baseInstructions,
             developerInstructions: stream.developerInstructions,
+            onEvent: (event) => {
+              if (stream.closed || (stream.hostSessionOnly && !this.isCurrentSyncedSourceSession(stream))) return -1;
+              if (event.type === "turn/start") this.enterLoopTurn(sessionId);
+              if (event.type === "turn/end") this.exitLoopTurn(sessionId);
+              return this.emitSessionEvent(stream, sessionId, event.type, event.data);
+            },
+            onInputSurfaced: (input) => {
+              if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, "session.input-surfaced", { sessionId, ...input });
+            },
+            onStatus: (status) => { if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, "session.status", { sessionId, status }); },
+            onNotification: (method, params) => { if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, method, params); },
           });
+          await stream.openingTask;
+          if (stream.closed) return;
+          this.sessionContexts.set(sessionId, context);
           this.sendResult(streamId, req.id, { sessionId, mode });
           return;
         }
 
         case "session/prompt":
         case "session/interrupt": {
+          const reply = params.sourceSessionReply as SessionTurnRequest["sourceSessionReply"];
+          const canAcceptSourceReply = () => {
+            return req.method === "session/prompt" && this.canAcceptSourceSessionReply(stream, reply);
+          };
+          if (stream.hostSessionOnly && !canAcceptSourceReply()) {
+            this.sendError(streamId, req.id, -32601, "Local host sessions accept only authorized subscribed replies while synchronization is enabled");
+            return;
+          }
           const sessionId =
             typeof params.sessionId === "string" ? params.sessionId.trim() : stream.sessionId;
           const clientInputId =
@@ -523,18 +733,72 @@ export class RuntimeBridge {
           const blocks = Array.isArray(params.contentBlocks)
             ? (params.contentBlocks as ContentBlock[])
             : [];
+          const resumeQueued = params.resumeQueued === true;
           if (!sessionId || !clientInputId) {
             this.sendError(streamId, req.id, -32602, "sessionId and clientInputId are required");
             return;
           }
 
+          if (sessionId !== stream.sessionId || !this.sessionContexts.has(sessionId)) {
+            this.sendError(streamId, req.id, -32602, "The requested session is not open on this stream");
+            return;
+          }
+          if (resumeQueued && (!stream.hostSessionOnly || !this.options.hostAdapter.acceptsQueuedInputs || req.method !== "session/prompt" || params.contentBlocks !== undefined || params.prompt !== undefined)) {
+            this.sendError(streamId, req.id, -32602, "resumeQueued requires an exact local subscribed input and no replacement content");
+            return;
+          }
+          if (!resumeQueued && (blocks.length === 0 || blocks.some((block) => block.type !== "text" || typeof block.text !== "string"))) {
+            this.sendError(streamId, req.id, -32602, "contentBlocks must contain supported text blocks");
+            return;
+          }
+          let text = blocks.map((block) => block.text).join("\n");
+
           const existing = stream.surfacedInputs.get(clientInputId);
-          if (existing) {
-            this.sendResult(streamId, req.id, {
+          const durable = existing ?? await this.options.hostAdapter.getInputStatus?.(sessionId, clientInputId, stream.hostSessionOnly ? stream : undefined);
+          if (resumeQueued) {
+            if (!durable || durable.status === "absent") {
+              this.sendError(streamId, req.id, -32602, "The exact subscribed input is not present in the durable inbox");
+              return;
+            }
+            text = durable.content ?? "";
+          }
+          if (durable && durable.status !== "absent") {
+            if (durable.content !== undefined && durable.content !== text) {
+              this.sendError(streamId, req.id, -32602, "clientInputId was already used with different content");
+              return;
+            }
+            if (existing?.canceled && !existing.accepted) {
+              this.sendError(streamId, req.id, -32800, "Queued input was cancelled before acceptance");
+              return;
+            }
+            if (existing && !existing.accepted) {
+              existing.replies.push(req.id);
+              return;
+            }
+            if (!(this.options.hostAdapter.acceptsQueuedInputs && (req.method === "session/interrupt" || stream.hostSessionOnly) && durable.status === "queued")) {
+              this.sendResult(streamId, req.id, {
               sessionId,
               clientInputId,
-              messageId: existing.messageId,
+              messageId: durable.messageId,
+              });
+              return;
+            }
+          }
+
+          if (this.options.hostAdapter.acceptsQueuedInputs) {
+            if (stream.closed || (stream.hostSessionOnly && !canAcceptSourceReply())) throw new Error("The source session reply authorization changed before acceptance");
+            const messageId = durable?.messageId ?? `dsh-${clientInputId}`;
+            await this.options.hostAdapter.runTurn({
+              resumeQueued,
+              sourceSessionReply: stream.hostSessionOnly ? reply : undefined,
+              assertCurrent: () => { if (stream.closed || (stream.hostSessionOnly && !canAcceptSourceReply())) throw new Error("Source session authorization changed"); },
+              sessionId, agentId: stream.agentId, loopScopeKey: stream.loopScopeKey,
+              clientInputId, messageId, text, interrupt: req.method === "session/interrupt",
+              signal: new AbortController().signal, workDir: stream.workDir,
+              loopEnv: { ...stream.loopEnv }, baseInstructions: stream.baseInstructions,
+              developerInstructions: stream.developerInstructions, onTextDelta() {},
             });
+            if (!stream.closed) this.sendResult(streamId, req.id, { sessionId, clientInputId, messageId });
             return;
           }
 
@@ -544,21 +808,17 @@ export class RuntimeBridge {
           }
 
           const messageId = `dsh-${clientInputId}`;
-          const text = blocks
-            .filter((block) => block && block.type === "text" && typeof block.text === "string")
-            .map((block) => block.text ?? "")
-            .join("\n");
+          const record: SurfacedInputRecord = { messageId, eventSeq: -1, content: text, status: "queued", accepted: false, replies: [req.id] };
+          stream.surfacedInputs.set(clientInputId, record);
+          const accept = () => {
+            if (record.accepted) return;
+            record.accepted = true;
+            if (stream.closed) return;
+            for (const id of record.replies.splice(0)) this.sendResult(streamId, id, { sessionId, clientInputId, messageId });
+          };
 
-          this.sendResult(streamId, req.id, {
-            sessionId,
-            clientInputId,
-            messageId,
-          });
-
-          stream.turnChain = stream.turnChain
-            .catch(() => {})
-            .then(async () => {
-              if (!this.streams.has(streamId)) {
+          const run = async () => {
+              if (stream.closed || record.canceled) {
                 return;
               }
               const abortController = new AbortController();
@@ -571,22 +831,13 @@ export class RuntimeBridge {
                   sessionId,
                   status: "running",
                 });
-                this.emitSessionEvent(stream, sessionId, "turn/start", { turn });
-                const userEventSeq = this.emitSessionEvent(stream, sessionId, "user/message", {
-                  id: messageId,
-                });
-                stream.surfacedInputs.set(clientInputId, {
-                  messageId,
-                  eventSeq: userEventSeq,
-                });
-                this.sendNotification(streamId, "session.input-surfaced", {
-                  sessionId,
-                  clientInputId,
-                  messageId,
-                  eventSeq: userEventSeq,
-                });
+                if (!this.options.hostAdapter.emitsSessionEvents) {
+                  this.emitSessionEvent(stream, sessionId, "turn/start", { turn });
+                }
 
                 await this.options.hostAdapter.runTurn({
+                  sourceSessionReply: stream.hostSessionOnly ? reply : undefined,
+                  assertCurrent: () => { if (stream.closed || (stream.hostSessionOnly && !canAcceptSourceReply())) throw new Error("Source session authorization changed"); },
                   sessionId,
                   agentId: stream.agentId,
                   loopScopeKey: stream.loopScopeKey,
@@ -599,6 +850,26 @@ export class RuntimeBridge {
                   loopEnv: { ...stream.loopEnv },
                   baseInstructions: stream.baseInstructions,
                   developerInstructions: stream.developerInstructions,
+                  onAccepted: accept,
+                  onInputSurfaced: () => {
+                    if (stream.closed) return;
+                    if (record.eventSeq < 0) {
+                      record.eventSeq = this.emitSessionEvent(stream, sessionId, "user/message", { id: messageId });
+                    }
+                    if (record.status !== "terminal") record.status = "surfaced";
+                    this.sendNotification(streamId, "session.input-surfaced", {
+                      sessionId, clientInputId, messageId, eventSeq: record.eventSeq,
+                    });
+                  },
+                  onEvent: (event) => {
+                    const seq = this.emitSessionEvent(stream, sessionId, event.type, event.data);
+                    if (event.type === "user/message" && event.data.id === messageId) record.eventSeq = seq;
+                    if (event.type === "turn/end") {
+                      record.status = "terminal";
+                      record.outcome = { kind: "turn", reason: event.data.reason };
+                    }
+                  },
+                  onNotification: (method, params) => { if (!stream.closed) this.sendNotification(streamId, method, params); },
                   onTextDelta: (delta: string) => {
                     if (delta) {
                       this.emitSessionEvent(stream, sessionId, "assistant/chunk", {
@@ -617,7 +888,14 @@ export class RuntimeBridge {
                     });
                   },
                 });
+                accept();
 
+                if (this.options.hostAdapter.emitsSessionEvents) return;
+                if (record.eventSeq < 0) {
+                  record.eventSeq = this.emitSessionEvent(stream, sessionId, "user/message", { id: messageId });
+                  record.status = "surfaced";
+                  this.sendNotification(streamId, "session.input-surfaced", { sessionId, clientInputId, messageId, eventSeq: record.eventSeq });
+                }
                 if (abortController.signal.aborted) {
                   const reasonText = String(abortController.signal.reason ?? "");
                   const kind = reasonText.includes("interrupted") ? "interrupted" : "aborted";
@@ -632,6 +910,11 @@ export class RuntimeBridge {
                   });
                 }
               } catch (turnErr) {
+                if (!record.accepted && !stream.closed) {
+                  const message = turnErr instanceof Error ? turnErr.message : String(turnErr);
+                  for (const id of record.replies.splice(0)) this.sendError(streamId, id, -32603, message);
+                }
+                if (record.eventSeq < 0) stream.surfacedInputs.delete(clientInputId);
                 if (abortController.signal.aborted) {
                   const reasonText = String(abortController.signal.reason ?? "");
                   const kind = reasonText.includes("interrupted") ? "interrupted" : "aborted";
@@ -657,12 +940,12 @@ export class RuntimeBridge {
                   stream.activeAbort = null;
                 }
                 this.exitLoopTurn(sessionId);
-                this.sendNotification(streamId, "session.status", {
-                  sessionId,
-                  status: "idle",
-                });
+                if (!stream.closed) this.sendNotification(streamId, "session.status", { sessionId, status: "idle" });
               }
-            });
+            };
+          if (isInterrupt) stream.turnQueue.unshift(run);
+          else stream.turnQueue.push(run);
+          void this.drainTurns(stream);
           return;
         }
 
@@ -671,13 +954,26 @@ export class RuntimeBridge {
             typeof params.sessionId === "string" ? params.sessionId.trim() : stream.sessionId;
           const clientInputId =
             typeof params.clientInputId === "string" ? params.clientInputId.trim() : "";
+          if (sessionId !== stream.sessionId || !clientInputId) {
+            this.sendError(streamId, req.id, -32602, "An open session and clientInputId are required");
+            return;
+          }
+          if (stream.hostSessionOnly && !this.canAcceptSourceSessionReply(stream, params.sourceSessionReply)) {
+            this.sendResult(streamId, req.id, { sessionId, clientInputId, status: "absent" });
+            return;
+          }
           const found = stream.surfacedInputs.get(clientInputId);
-          if (found) {
+          const durable = await this.options.hostAdapter.getInputStatus?.(sessionId, clientInputId, stream.hostSessionOnly ? stream : undefined);
+          if (durable) {
+            const { content: _content, ...status } = durable;
+            this.sendResult(streamId, req.id, { sessionId, clientInputId, ...status });
+          } else if (found) {
             this.sendResult(streamId, req.id, {
               sessionId,
               clientInputId,
               messageId: found.messageId,
-              status: "surfaced",
+              status: found.status,
+              ...(found.outcome ? { outcome: found.outcome } : {}),
             });
           } else {
             this.sendResult(streamId, req.id, {
@@ -693,7 +989,36 @@ export class RuntimeBridge {
           const sessionId =
             typeof params.sessionId === "string" ? params.sessionId.trim() : stream.sessionId;
           const keepInbox = Boolean(params.keepInbox);
+          if (sessionId !== stream.sessionId) {
+            this.sendError(streamId, req.id, -32602, "The requested session is not open on this stream");
+            return;
+          }
+          if (stream.hostSessionOnly && typeof params.clientInputId === "string" && params.clientInputId.trim()) {
+            const reply = params.sourceSessionReply as SessionTurnRequest["sourceSessionReply"];
+            if (stream.closed || !reply || typeof reply.scopeId !== "string" || !reply.scopeId.trim() || !Number.isSafeInteger(reply.subscriptionGeneration) || reply.subscriptionGeneration <= 0 || !this.options.hostAdapter.cancelSourceSessionInput) {
+              this.sendError(streamId, req.id, -32602, "Exact subscribed input cancellation requires its persisted subscription identity");
+              return;
+            }
+            // Revocation must be able to remove the exact old input, including
+            // after privacy or owner changes. No fresh execution authority is granted.
+            const cancelledActive = await this.options.hostAdapter.cancelSourceSessionInput(sessionId, params.clientInputId.trim(), reply, stream);
+            if (cancelledActive) this.exitLoopTurn(sessionId);
+            this.sendResult(streamId, req.id, { sessionId, keepInbox: true });
+            return;
+          }
+          if (stream.hostSessionOnly && !this.canAcceptSourceSessionReply(stream, params.sourceSessionReply)) {
+            this.sendError(streamId, req.id, -32602, "Local host session cancellation requires an authorized source-session reply");
+            return;
+          }
+          if (!keepInbox) for (const record of stream.surfacedInputs.values()) {
+            if (record.status !== "queued" || record.accepted) continue;
+            record.canceled = true;
+            record.status = "terminal";
+            record.outcome = { kind: "canceled" };
+            for (const id of record.replies.splice(0)) this.sendError(streamId, id, -32800, "Queued input was cancelled before acceptance");
+          }
           stream.activeAbort?.abort(new Error("cancelled"));
+          await this.options.hostAdapter.cancelSession?.(sessionId, keepInbox);
           this.sendResult(streamId, req.id, {
             sessionId,
             keepInbox,
@@ -704,9 +1029,7 @@ export class RuntimeBridge {
         case "shutdown": {
           const sessionId = stream.sessionId;
           this.teardownStream(streamId);
-          if (sessionId && this.options.hostAdapter.closeSession) {
-            await this.options.hostAdapter.closeSession(sessionId);
-          }
+          await stream.closeTask;
           this.sendResult(streamId, req.id, {});
           return;
         }
@@ -719,207 +1042,577 @@ export class RuntimeBridge {
       this.sendError(streamId, req.id, -32603, msg);
     }
   }
+
+  private canAcceptSourceSessionReply(stream: StreamState, raw: unknown): boolean {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+    const reply = raw as Record<string, unknown>;
+    return !stream.closed && typeof reply.scopeId === "string" && Boolean(reply.scopeId.trim()) &&
+      Number.isSafeInteger(reply.subscriptionGeneration) && Number(reply.subscriptionGeneration) > 0 &&
+      this.isCurrentSyncedSourceSession(stream);
+  }
+
+  private isCurrentSyncedSourceSession(stream: StreamState): boolean {
+    const current = this.options.resolveLocalTurnSync?.();
+    return current?.agentId === stream.agentId && current.serverUrl === stream.serverUrl && current.workspaceId === stream.workspaceId &&
+      !current.localOnlySessions.includes(stream.sessionId);
+  }
 }
 
-/**
- * Adapts a DeepSeek Harness Cordis host context (`sessionController`, `agents`,
- * `systemPrompt`, `on("session/event")`) to `HostSessionAdapter`.
- */
+/** The public services used by the host adapter; no host internals are patched. */
 export interface CordisLikeContext {
   get?(name: string): unknown;
-  on?(event: string, listener: (...args: unknown[]) => void): () => void;
+  on?(event: string, listener: (...args: any[]) => any): () => void;
   agents?: {
     get?(sessionId: string): DshAgentHandle | undefined;
+    list?(): DshAgentHandle[];
+    create?(options: Record<string, unknown>): Promise<{ agent: DshAgentHandle }>;
+    resume?(options: Record<string, unknown>): Promise<{ agent: DshAgentHandle }>;
   };
+  sessions?: { flush(session: DshSession): Promise<boolean> };
   systemPrompt?: {
-    context?(spec: {
-      name: string;
-      order?: number;
-      text: (args: { agent?: { session?: { id?: string } } }) => string | undefined;
-    }): () => void;
+    section?(spec: Record<string, unknown>): () => void;
+    context?(spec: Record<string, unknown>): () => void;
   };
 }
 
-interface DshAgentHandle {
-  session?: { id?: string };
-  abort?(): void | Promise<void>;
-  send(
-    message: {
-      id: string;
-      role: "user";
-      content: Array<{ type: "text"; text: string }>;
-      source: { kind: string; clientInputId: string };
-    },
-    target: "next-turn" | "next-step",
-    triggerTurn: boolean,
-  ): Promise<void> | void;
+export interface DshSession {
+  id: string;
+  /** Public DSH next append sequence (not a transcript read). */
+  readonly seq?: number;
+  title?: string;
+  header?: { cwd?: string; parentSession?: string; origin?: string };
+  snapshotEvents?(): readonly DshSessionEvent[];
+}
+
+export interface DshAgentHandle {
+  session: DshSession;
+  ctx: CordisLikeContext;
+  status?: string;
+  model?: { current?(): unknown; select(selection: Record<string, unknown>): void };
+  cancel(cause: { kind: string }, options?: { keepInbox?: boolean }): void;
+  whenIdle(): Promise<void>;
+  send(message: DshUserMessage, target: "next-turn" | "next-step", triggerTurn: boolean): void;
+  inbox?: { nextTurn: readonly DshUserMessage[]; nextStep: readonly DshUserMessage[]; remove?(messageId: string): boolean; prepend?(target: "next-turn" | "next-step", message: DshUserMessage): void };
+}
+
+interface DshUserMessage {
+  id: string;
+  role: "user";
+  content: Array<{ type: string; text?: string }>;
+  source: { kind: string; clientInputId?: string; agentId?: string; loopScopeKey?: string; sourceSessionReply?: SessionTurnRequest["sourceSessionReply"] };
 }
 
 interface DshSessionController {
-  create?(options?: { sessionId?: string; workspaceId?: string; cwd?: string }): Promise<{ id?: string; sessionId?: string }>;
-  resolveAgent?(sessionId: string): Promise<{ agent: DshAgentHandle }>;
+  create(options: { sessionId: string; cwd?: string }): Promise<{ sessionId: string }>;
+  resolveAgent(sessionId: string): Promise<{ agent?: DshAgentHandle; error?: { code?: string; message?: string } }>;
+}
+
+/** Reconstruct delivery facts from DSH's durable inbox and transcript, including after host restart. */
+function inputStatus(agent: DshAgentHandle, clientInputId: string, identity?: { agentId: string; loopScopeKey: string }): InputStatus {
+  let found: (InputStatus & { turn?: number }) | undefined;
+  let turn: number | undefined;
+  const inbox: Record<string, DshUserMessage[]> = { "next-turn": [], "next-step": [] };
+  const remember = (message: DshUserMessage): boolean => {
+    if (message?.source?.kind !== LOOP_RUNTIME_SOURCE_KIND || message.source.clientInputId !== clientInputId) return false;
+    if (identity && (message.source.agentId !== identity.agentId || message.source.loopScopeKey !== identity.loopScopeKey)) return false;
+    found ??= { status: "queued", messageId: message.id, content: message.content.map(part => part.text ?? "").join("\n") };
+    return true;
+  };
+  for (const event of agent.session.snapshotEvents?.() ?? []) {
+    if (event.type === "turn/start") turn = event.data.turn as number;
+    if (event.type === "agent/inbox/spliced") {
+      const data = event.data;
+      const target = inbox[String(data.target)];
+      if (!target) continue;
+      const inserted = (data.inserted ?? []) as DshUserMessage[];
+      const removed = target.splice(Number(data.start), Number(data.removedCount ?? 0), ...inserted);
+      for (const message of inserted) if (remember(message)) {
+        found!.status = "queued";
+        delete found!.outcome;
+        delete found!.turn;
+      }
+      for (const message of removed) if (remember(message) && !inserted.some(item => item.id === message.id)) {
+        if (data.outcome === "canceled") {
+          found!.status = "terminal";
+          found!.outcome = { kind: "canceled" };
+        } else found!.turn = turn;
+      }
+    }
+    if (event.type === "user/message" && remember(event.data as unknown as DshUserMessage)) {
+      found!.status = "surfaced";
+      found!.turn = turn;
+    }
+    if (event.type === "turn/end" && found && found.turn === event.data.turn) {
+      found.status = "terminal";
+      found.outcome = { kind: "turn", reason: event.data.reason };
+      delete found.turn;
+    }
+  }
+  // Live inbox access also covers a just-queued message before the next observation snapshot.
+  if (!found) for (const message of [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []]) remember(message);
+  if (!found) return { status: "absent" };
+  const { turn: _turn, ...result } = found;
+  return result;
 }
 
 export function createCordisHostAdapter(
   ctx: CordisLikeContext,
-  getSessionContext: (sessionId: string) => SessionRuntimeContext | undefined,
+  _getSessionContext: (sessionId: string) => SessionRuntimeContext | undefined,
+  options: {
+    resolveLoopBinaryPath?: () => string | undefined;
+    configureSession?: typeof configureHostSessionServices;
+    updateExecutionTurn?: (request: SessionOpenRequest, change: ExecutionTurnChange, signal?: AbortSignal) => Promise<{ executionId?: string }>;
+    validateSourceSessionReply?: (request: SessionOpenRequest, inputId: string, reply: NonNullable<SessionTurnRequest["sourceSessionReply"]>) => Promise<boolean | { valid: false; retryable: true }>;
+  } = {},
 ): { adapter: HostSessionAdapter; dispose: () => void } {
-  const disposers: Array<() => void> = [];
-
-  if (ctx.systemPrompt?.context) {
-    const disposePrompt = ctx.systemPrompt.context({
-      name: "loop-dsh-instructions",
-      order: 10,
-      text: ({ agent }) => {
-        const sessionId = agent?.session?.id;
-        if (!sessionId) {
-          return undefined;
-        }
-        const runtimeCtx = getSessionContext(sessionId);
-        if (!runtimeCtx) {
-          return undefined;
-        }
-        const parts = [runtimeCtx.baseInstructions, runtimeCtx.developerInstructions]
-          .map((item) => item.trim())
-          .filter(Boolean);
-        return parts.length > 0 ? parts.join("\n\n") : undefined;
-      },
-    });
-    if (typeof disposePrompt === "function") {
-      disposers.push(disposePrompt);
-    }
-  }
-
-  const resolveAgent = async (sessionId: string, workDir?: string): Promise<DshAgentHandle> => {
-    const direct = ctx.agents?.get?.(sessionId);
-    if (direct) {
-      return direct;
-    }
-    const controller = ctx.get?.("sessionController") as DshSessionController | undefined;
-    if (controller?.resolveAgent) {
-      try {
-        const resolved = await controller.resolveAgent(sessionId);
-        if (resolved?.agent) {
-          return resolved.agent;
-        }
-      } catch {
-        if (controller.create) {
-          await controller.create({ sessionId, cwd: workDir });
-          const created = await controller.resolveAgent(sessionId);
-          if (created?.agent) {
-            return created.agent;
-          }
+  const services = new Map<string, () => void | Promise<void>>();
+  const observers = new Map<string, { dispose(): void; isLoopActive(): boolean; allowInput(id: string): void; ownsSource(source?: DshUserMessage["source"]): boolean; cancelInput(id: string, reply: NonNullable<SessionTurnRequest["sourceSessionReply"]>): boolean }>();
+  const pendingReplyWakes = new Map<string, Set<string>>();
+  const sessionAgents = new Map<string, DshAgentHandle>();
+  const closing = new Map<string, Promise<void>>();
+  const serviceRequests = new Map<string, SessionOpenRequest>();
+  const childOwners = new Map<string, string>();
+  const childSetups = new Map<string, Promise<void>>();
+  const lifecycleDisposers: Array<() => void> = [];
+  let disposed = false;
+  const controller = () => ctx.get?.("sessionController") as DshSessionController | undefined;
+  const resolveAgent = async (sessionId: string): Promise<DshAgentHandle> => {
+    const direct = ctx.agents?.get?.(sessionId) ?? sessionAgents.get(sessionId);
+    if (direct) return direct;
+    const result = await controller()?.resolveAgent(sessionId);
+    if (result?.agent) return result.agent;
+    throw new Error(result?.error?.message ?? `DSH session "${sessionId}" is unavailable`);
+  };
+  const flush = async (agent: DshAgentHandle) => {
+    const sessions = ctx.sessions ?? ctx.get?.("sessions") as CordisLikeContext["sessions"];
+    if (!sessions || !await sessions.flush(agent.session)) throw new Error("DSH session persistence is not configured");
+  };
+  const observe = (agent: DshAgentHandle, request: SessionOpenRequest) => {
+    if (!ctx.on) throw new Error("DSH event service is required for attached runtime execution");
+    let active = false;
+    let disposed = false;
+    let hadLoopTurn = false;
+    let pending: DshSessionEvent[] = [];
+    let streamed = false;
+    let currentTurn = 0;
+    let currentStep = 0;
+    const children = new Map<string, string>();
+    const allowedInputs = new Set<string>();
+    const activeInputs = new Map<string, NonNullable<SessionTurnRequest["sourceSessionReply"]>>();
+    const isOwnedSource = (source?: DshUserMessage["source"]): boolean => source?.kind === LOOP_RUNTIME_SOURCE_KIND &&
+      (!request.hostSessionOnly || (source.agentId === request.agentId && source.loopScopeKey === request.loopScopeKey &&
+        Boolean(source.clientInputId && allowedInputs.has(source.clientInputId))));
+    const disposers: Array<() => void> = [];
+    const publish = (event: DshSessionEvent) => disposed ? -1 : request.onEvent?.(event) ?? event.seq ?? 0;
+    const startRemote = () => {
+      active = true;
+      hadLoopTurn = true;
+      request.onStatus?.("running");
+      for (const event of pending) publish(event);
+      pending = [];
+    };
+    disposers.push(ctx.on("session/event", (session: DshSession, event: DshSessionEvent) => {
+      if (session.id !== request.sessionId || disposed) return;
+      if (event.type === "turn/start") {
+        currentTurn = Number(event.data.turn);
+        currentStep = 0;
+        streamed = false;
+        active = false;
+        activeInputs.clear();
+        pending = [event];
+        // The turn boundary precedes the durable inbox claim. This also
+        // identifies turns which fail before publishing user/message.
+        const next = agent.inbox?.nextTurn[0] ?? agent.inbox?.nextStep[0];
+        // A local callback still needs its awaited permission check before it
+        // surfaces. Do not publish a provisional turn that may be requeued.
+        if (!request.hostSessionOnly && isOwnedSource(next?.source)) startRemote();
+        return;
+      }
+      const source = event.data.source as DshUserMessage["source"] | undefined;
+      if (event.type === "user/message" && isOwnedSource(source) && source?.clientInputId && source.sourceSessionReply) activeInputs.set(source.clientInputId, source.sourceSessionReply);
+      if (!active && event.type === "user/message" && isOwnedSource(source)) startRemote();
+      if (!active) {
+        if (event.type === "step/start") pending.push(event);
+        if (event.type === "turn/end") pending = [];
+        return;
+      }
+      if (request.hostSessionOnly) {
+        // Inbox edits may contain a different, still-private next-turn message
+        // while this subscribed reply is running. They are not reply output.
+        if (event.type === "user/message" && !isOwnedSource(source)) return;
+        if (!["user/message", "step/start", "step/end", "assistant/message", "tool/call", "tool/result", "turn/end"].includes(event.type)) return;
+      }
+      if (event.type === "step/start") { currentStep = Number(event.data.step); streamed = false; }
+      if (event.type === "assistant/message" && !streamed) {
+        const message = event.data.message as { content?: Array<{ type?: string; text?: string }> } | undefined;
+        for (const part of message?.content ?? []) if (part.type === "text" && part.text) {
+          publish({ type: "assistant/chunk", data: { turn: currentTurn, step: currentStep, chunk: { type: "text-delta", text: part.text } } });
         }
       }
-    }
-    throw new Error(`DSH sessionController could not resolve session "${sessionId}"`);
+      const eventSeq = publish(event);
+      if (event.type === "user/message" && source?.kind === LOOP_RUNTIME_SOURCE_KIND && source.clientInputId && typeof event.data.id === "string") {
+        const input = { clientInputId: source.clientInputId, messageId: event.data.id, eventSeq };
+        void flush(agent).then(() => {
+          if (!disposed && eventSeq >= 0) request.onInputSurfaced?.(input);
+        }).catch((error: unknown) => {
+          if (disposed) return;
+          console.warn(`[loop-dsh] Could not checkpoint surfaced input for ${session.id}: ${error instanceof Error ? error.message : String(error)}`);
+          agent.cancel({ kind: "user" }, { keepInbox: true });
+        });
+      }
+      if (event.type === "turn/end") { active = false; activeInputs.clear(); }
+    }));
+    disposers.push(ctx.on("agent/assistant-stream", ({ agent: sourceAgent, frame }: { agent: DshAgentHandle; frame: { type: string; chunk?: Record<string, unknown> } }) => {
+      if (sourceAgent.session.id !== request.sessionId || !active || frame.type !== "chunk" || !frame.chunk) return;
+      streamed = true;
+      publish({ type: "assistant/chunk", data: { turn: currentTurn, step: currentStep, chunk: frame.chunk } });
+    }));
+    disposers.push(ctx.on("agent/status", ({ agent: sourceAgent, status }: { agent: DshAgentHandle; status: "idle" | "running" }) => {
+      if (sourceAgent.session.id === request.sessionId && status === "idle" && hadLoopTurn && !disposed) {
+        hadLoopTurn = false;
+        request.onStatus?.("idle");
+      }
+    }));
+    disposers.push(ctx.on("subagent/start", (info: Record<string, unknown>) => {
+      if (!info.local || !active) return;
+      const child = ctx.agents?.get?.(String(info.id));
+      if (child?.session.header?.parentSession !== request.sessionId) return;
+      children.set(String(info.runId), String(info.id));
+      request.onNotification?.("subagent.started", { runId: info.runId, provider: info.provider, agentId: info.id, parentSessionId: request.sessionId, childSessionId: info.id });
+    }));
+    disposers.push(ctx.on("subagent/end", (info: Record<string, unknown>) => {
+      if (!children.delete(String(info.runId))) return;
+      request.onNotification?.("subagent.finished", { runId: info.runId, provider: info.provider, agentId: info.id, parentSessionId: request.sessionId, childSessionId: info.id, status: info.stopReason === "completed" ? "ok" : "error", stopReason: info.stopReason });
+    }));
+    return { isLoopActive: () => active, ownsSource: isOwnedSource, allowInput(id: string) { allowedInputs.add(id); },
+      cancelInput(id: string, reply: NonNullable<SessionTurnRequest["sourceSessionReply"]>) {
+        const running = activeInputs.get(id);
+        if (!running || running.scopeId !== reply.scopeId || running.subscriptionGeneration !== reply.subscriptionGeneration) return false;
+        allowedInputs.delete(id);
+        if (!active || !running) return false;
+        active = false; activeInputs.clear(); pending = [];
+        return true;
+      },
+      dispose() { disposed = true; for (const dispose of disposers) dispose(); children.clear(); allowedInputs.clear(); activeInputs.clear(); } };
   };
 
   const adapter: HostSessionAdapter = {
-    async openSession(req: SessionOpenRequest): Promise<void> {
-      for (const [key, value] of Object.entries(req.loopEnv)) {
-        process.env[key] = value;
+    emitsSessionEvents: true,
+    acceptsQueuedInputs: true,
+    async openSession(req) {
+      await closing.get(req.sessionId);
+      let agent = ctx.agents?.get?.(req.sessionId);
+      if (req.hostSessionOnly && (req.mode !== "resume" || !agent)) {
+        throw new Error("Local Loop tools can only attach to an already running DSH session");
       }
-      if (ctx.agents || ctx.get?.("sessionController")) {
-        await resolveAgent(req.sessionId, req.workDir);
-      }
-    },
-
-    async runTurn(req: SessionTurnRequest): Promise<void> {
-      for (const [key, value] of Object.entries(req.loopEnv)) {
-        process.env[key] = value;
-      }
-      const agent = await resolveAgent(req.sessionId, req.workDir);
-      if (req.interrupt && agent.abort) {
-        await agent.abort();
-      }
-
-      await new Promise<void>((resolve, reject) => {
-        let finished = false;
-        let unsubscribeEvent: (() => void) | undefined;
-
-        const cleanup = () => {
-          finished = true;
-          unsubscribeEvent?.();
-          req.signal.removeEventListener("abort", onAbort);
-        };
-
-        const onAbort = () => {
-          void Promise.resolve(agent.abort?.()).finally(() => {
-            if (!finished) {
-              cleanup();
-              resolve();
+      if (!agent) {
+        const api = controller();
+        if (api) {
+          const result = await api.resolveAgent(req.sessionId);
+          agent = result.agent;
+          if (!agent) {
+            if (result.error?.code !== "session/not-found" || req.mode !== "create") {
+              throw new Error(result.error?.message ?? `Cannot resume DSH session "${req.sessionId}"`);
             }
-          });
-        };
-        req.signal.addEventListener("abort", onAbort, { once: true });
-
-        if (ctx.on) {
-          unsubscribeEvent = ctx.on("session/event", (rawSession: unknown, rawEvent: unknown) => {
-            const session = rawSession as { id?: string } | undefined;
-            if (!session || session.id !== req.sessionId) {
-              return;
-            }
-            const event = rawEvent as {
-              type?: string;
-              data?: Record<string, unknown>;
-            };
-            if (event.type === "assistant/chunk") {
-              const chunk = event.data?.chunk as { type?: string; text?: string } | undefined;
-              if (chunk?.type === "text-delta" && typeof chunk.text === "string") {
-                req.onTextDelta(chunk.text);
-              }
-            } else if (event.type === "assistant/message" && req.onUsage) {
-              const usage = event.data?.usage as
-                | { inputTokens?: number; outputTokens?: number; totalTokens?: number }
-                | undefined;
-              if (usage) {
-                req.onUsage(usage);
-              }
-            } else if (event.type === "turn/end") {
-              if (!finished) {
-                cleanup();
-                resolve();
-              }
-            }
-          });
+            const created = await api.create({ sessionId: req.sessionId, cwd: req.workDir });
+            if (created.sessionId !== req.sessionId) throw new Error("DSH created a different session; refusing an incorrect Loop binding");
+            const resolved = await api.resolveAgent(req.sessionId);
+            if (!resolved.agent) throw new Error(resolved.error?.message ?? "DSH did not publish the created session");
+            agent = resolved.agent;
+          }
+        } else {
+          const method = req.mode === "resume" ? ctx.agents?.resume : ctx.agents?.create;
+          if (!method) throw new Error("DSH does not expose a session controller or agent factory");
+          const handle = await method.call(ctx.agents, req.mode === "resume"
+            ? { resumeSessionId: req.sessionId }
+            : { sessionId: req.sessionId, seed: [], meta: { cwd: req.workDir } });
+          agent = handle.agent;
         }
-
-        Promise.resolve(
-          agent.send(
-            {
-              id: req.messageId,
-              role: "user",
-              content: [{ type: "text", text: req.text }],
-              source: {
-                kind: LOOP_RUNTIME_SOURCE_KIND,
-                clientInputId: req.clientInputId,
-              },
-            },
-            req.interrupt ? "next-step" : "next-turn",
-            true,
-          ),
-        ).then(() => {
-          if (!ctx.on && !finished) {
-            cleanup();
-            resolve();
-          }
-        }, (err) => {
-          if (!finished) {
-            cleanup();
-            reject(err);
-          }
-        });
+      }
+      if (agent.session.id !== req.sessionId) throw new Error("DSH resolved an incorrect session identity");
+      if (req.workDir && agent.session.header?.cwd && req.workDir !== agent.session.header.cwd) {
+        throw new Error("DSH session belongs to a different working directory");
+      }
+      serviceRequests.delete(req.sessionId);
+      await Promise.all([...childOwners].filter(([, parent]) => parent === req.sessionId).map(([id]) => adapter.closeSession!(id)));
+      observers.get(req.sessionId)?.dispose();
+      observers.delete(req.sessionId);
+      await services.get(req.sessionId)?.();
+      services.delete(req.sessionId);
+      const disposeServices = await (options.configureSession ?? configureHostSessionServices)(agent, {
+        ...req, provider: req.hostSessionOnly ? "host-default" : req.provider,
+        updateExecutionTurn: options.updateExecutionTurn ? (change, signal) => options.updateExecutionTurn!(req, change, signal) : undefined,
+        loopBinaryPath: options.resolveLoopBinaryPath?.() ?? req.loopBinaryPath,
       });
-    },
-  };
-
-  return {
-    adapter,
-    dispose: () => {
-      for (const dispose of disposers) {
-        dispose();
+      const stopReplyGuard = req.hostSessionOnly ? ctx.on?.("agent/pre-step", async (payload: { agent: DshAgentHandle; messages: DshUserMessage[]; signal: AbortSignal }, next: () => Promise<{ kind: "reject" } | { kind: "enter"; messages: DshUserMessage[] }>) => {
+        if (payload.agent.session.id !== req.sessionId) return await next();
+        const rejected = new Set<string>();
+        const deferred: DshUserMessage[] = [];
+        for (const message of payload.messages) {
+          if (message.source?.kind !== LOOP_RUNTIME_SOURCE_KIND) continue;
+          const source = message.source;
+          if (source.clientInputId) pendingReplyWakes.get(req.sessionId)?.delete(source.clientInputId);
+          let allowed = false;
+          if (source.agentId === req.agentId && source.loopScopeKey === req.loopScopeKey && source.clientInputId && source.sourceSessionReply) {
+            try {
+              const result = await options.validateSourceSessionReply?.(req, source.clientInputId, source.sourceSessionReply) ?? false;
+              allowed = result === true;
+              if (typeof result === "object" && result.retryable) deferred.push(message);
+            }
+            catch {
+              // A lost validation response grants no authority. Keep the exact
+              // durable input for native reconciliation without waking it here.
+              deferred.push(message);
+            }
+          }
+          payload.signal.throwIfAborted();
+          if (!allowed) rejected.add(message.id);
+        }
+        for (const message of deferred) {
+          if (![...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []].some(item => item.id === message.id)) agent.send(message, "next-turn", false);
+        }
+        if (deferred.length) await flush(agent);
+        if (rejected.size && payload.messages.every(message => rejected.has(message.id))) return { kind: "reject" };
+        const decision = await next();
+        return decision.kind === "enter" && rejected.size ? { ...decision, messages: decision.messages.filter(message => !rejected.has(message.id)) } : decision;
+      }) : undefined;
+      services.set(req.sessionId, async () => { stopReplyGuard?.(); await disposeServices?.(); });
+      serviceRequests.set(req.sessionId, req);
+      sessionAgents.set(req.sessionId, agent);
+      try {
+        await restoreLiveDescendants(req.sessionId);
+        if (disposed || serviceRequests.get(req.sessionId) !== req) {
+          throw new Error("DSH session authorization was released while restoring subagent tools");
+        }
+      } catch (error) {
+        await adapter.closeSession!(req.sessionId);
+        throw error;
+      }
+      if (req.hostSessionOnly) return;
+      observers.set(req.sessionId, observe(agent, req));
+      await flush(agent);
+      // A resumed DSH agent does not wake a persisted inbox automatically.
+      // Requeue the same durable messages, preserving their identity and order.
+      if (agent.status !== "running") {
+        const pending = [...agent.inbox?.nextTurn ?? []].filter(message => message.source.kind === LOOP_RUNTIME_SOURCE_KIND);
+        if (pending.length && !agent.inbox?.remove) throw new Error("DSH inbox cannot safely resume queued Loop input");
+        for (const message of pending) agent.inbox!.remove!(message.id);
+        for (const message of pending) agent.send(message, "next-turn", true);
+        if (pending.length) await flush(agent);
       }
     },
+    async getInputStatus(sessionId, clientInputId, identity) {
+      const agent = await resolveAgent(sessionId);
+      await flush(agent);
+      return inputStatus(agent, clientInputId, identity);
+    },
+    async cancelSession(sessionId, keepInbox) {
+      const agent = await resolveAgent(sessionId);
+      if (serviceRequests.get(sessionId)?.hostSessionOnly) {
+        const observer = observers.get(sessionId);
+        if (!keepInbox) {
+          const pending = [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []].filter(message => observer?.ownsSource(message.source));
+          if (pending.length && !agent.inbox?.remove) throw new Error("DSH cannot cancel only the subscribed reply inputs");
+          for (const message of pending) agent.inbox!.remove!(message.id);
+        }
+        if (observer?.isLoopActive()) { agent.cancel({ kind: "user" }, { keepInbox: true }); await agent.whenIdle(); }
+        await flush(agent);
+        return;
+      }
+      agent.cancel({ kind: "user" }, { keepInbox });
+      await agent.whenIdle();
+      await flush(agent);
+    },
+    async cancelSourceSessionInput(sessionId, clientInputId, reply, identity) {
+      const request = serviceRequests.get(sessionId);
+      if (!request?.hostSessionOnly || request.agentId !== identity.agentId || request.loopScopeKey !== identity.loopScopeKey) return false;
+      const agent = await resolveAgent(sessionId);
+      const matches = (source: DshUserMessage["source"]) => source.kind === LOOP_RUNTIME_SOURCE_KIND && source.clientInputId === clientInputId &&
+        source.agentId === identity.agentId && source.loopScopeKey === identity.loopScopeKey && source.sourceSessionReply?.scopeId === reply.scopeId &&
+        source.sourceSessionReply?.subscriptionGeneration === reply.subscriptionGeneration;
+      const queued = [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []].filter(message => matches(message.source));
+      if (queued.length && !agent.inbox?.remove) throw new Error("DSH cannot remove the exact revoked reply");
+      for (const message of queued) agent.inbox!.remove!(message.id);
+      const active = observers.get(sessionId)?.cancelInput(clientInputId, reply) ?? false;
+      if (queued.length || active) pendingReplyWakes.get(sessionId)?.delete(clientInputId);
+      if (active) { agent.cancel({ kind: "user" }, { keepInbox: true }); await agent.whenIdle(); }
+      await flush(agent);
+      return active;
+    },
+    async disableSourceSessionReplies(sessionId) {
+      if (!serviceRequests.get(sessionId)?.hostSessionOnly) return;
+      pendingReplyWakes.delete(sessionId);
+      // Disposal suppresses late output immediately; cancellation below removes
+      // only this observer's replies, retaining private pending messages/tools.
+      const observer = observers.get(sessionId);
+      if (!observer) return;
+      const agent = sessionAgents.get(sessionId) ?? await resolveAgent(sessionId);
+      const pending = [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []].filter(message => observer.ownsSource(message.source));
+      const active = observer.isLoopActive();
+      observer.dispose(); observers.delete(sessionId);
+      if (pending.length && !agent.inbox?.remove) throw new Error("DSH cannot remove the subscribed replies from the private session inbox");
+      for (const message of pending) agent.inbox!.remove!(message.id);
+      if (active) { agent.cancel({ kind: "user" }, { keepInbox: true }); await agent.whenIdle(); }
+      await flush(agent);
+    },
+    async closeSession(sessionId) {
+      const prior = closing.get(sessionId);
+      if (prior) return prior;
+      serviceRequests.delete(sessionId);
+      pendingReplyWakes.delete(sessionId);
+      childOwners.delete(sessionId);
+      const descendants = [...childOwners].filter(([, parentId]) => parentId === sessionId).map(([id]) => id);
+      const observer = observers.get(sessionId);
+      observers.delete(sessionId);
+      const active = observer?.isLoopActive();
+      observer?.dispose();
+      const agent = sessionAgents.get(sessionId);
+      sessionAgents.delete(sessionId);
+      const disposeServices = services.get(sessionId);
+      services.delete(sessionId);
+      const task = (async () => {
+        await Promise.all(descendants.map(id => adapter.closeSession!(id)));
+        await childSetups.get(sessionId)?.catch(() => {});
+        if (agent && active) {
+          agent.cancel({ kind: "user" }, { keepInbox: true });
+          await agent.whenIdle();
+          await flush(agent);
+        }
+        await disposeServices?.();
+      })();
+      closing.set(sessionId, task);
+      try { await task; } finally { if (closing.get(sessionId) === task) closing.delete(sessionId); }
+    },
+    async runTurn(req) {
+      const agent = await resolveAgent(req.sessionId);
+      if (req.signal.aborted) throw req.signal.reason;
+      req.assertCurrent?.();
+      const request = serviceRequests.get(req.sessionId);
+      if (request?.hostSessionOnly) {
+        if (!req.sourceSessionReply || req.interrupt || request.agentId !== req.agentId || request.loopScopeKey !== req.loopScopeKey) {
+          throw new Error("Local host session requires an exact authorized source-session reply");
+        }
+        if (!observers.has(req.sessionId)) observers.set(req.sessionId, observe(agent, request));
+        observers.get(req.sessionId)!.allowInput(req.clientInputId);
+      }
+      if (!observers.has(req.sessionId)) throw new Error("DSH session is not attached to a runtime stream");
+      const existing = inputStatus(agent, req.clientInputId, request?.hostSessionOnly ? request : undefined);
+      if (req.resumeQueued && (!request?.hostSessionOnly || existing.status === "absent")) {
+        throw new Error("Cannot resume a missing subscribed reply");
+      }
+      if (existing.content !== undefined && existing.content !== req.text) throw new Error("clientInputId was already accepted with different content");
+      if (existing.status !== "absent" && !(req.interrupt && existing.status === "queued")) {
+        if (req.resumeQueued && request?.hostSessionOnly && existing.status === "queued" && agent.status !== "running") {
+          const queued = agent.inbox?.nextTurn.find(message => message.source.kind === LOOP_RUNTIME_SOURCE_KIND && message.source.clientInputId === req.clientInputId &&
+            message.source.agentId === req.agentId && message.source.loopScopeKey === req.loopScopeKey);
+          if (!queued || !agent.inbox?.remove) throw new Error("Cannot resume the exact subscribed reply from the DSH inbox");
+          if (queued.source.sourceSessionReply?.scopeId !== req.sourceSessionReply?.scopeId || queued.source.sourceSessionReply?.subscriptionGeneration !== req.sourceSessionReply?.subscriptionGeneration) {
+            throw new Error("The queued subscribed reply belongs to a different subscription generation");
+          }
+          const wakes = pendingReplyWakes.get(req.sessionId) ?? new Set<string>();
+          pendingReplyWakes.set(req.sessionId, wakes);
+          if (!wakes.has(req.clientInputId)) {
+            wakes.add(req.clientInputId);
+            agent.inbox.remove(queued.id);
+            agent.send(queued, "next-turn", true);
+          }
+        }
+        await flush(agent);
+        req.onAccepted?.();
+        return;
+      }
+      const queued = [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []].find(message => message.source.kind === LOOP_RUNTIME_SOURCE_KIND && message.source.clientInputId === req.clientInputId);
+      const message: DshUserMessage = queued ?? { id: req.messageId, role: "user", content: [{ type: "text", text: req.text }], source: {
+        kind: LOOP_RUNTIME_SOURCE_KIND, clientInputId: req.clientInputId, agentId: req.agentId, loopScopeKey: req.loopScopeKey,
+        ...(req.sourceSessionReply ? { sourceSessionReply: { ...req.sourceSessionReply } } : {}),
+      } };
+      if (req.interrupt) {
+        if (!agent.inbox?.remove || !agent.inbox.prepend) throw new Error("DSH inbox does not support interrupt promotion");
+        agent.cancel({ kind: "user" }, { keepInbox: true });
+        agent.inbox.remove(message.id);
+      }
+      agent.send(message, "next-turn", true);
+      if (req.interrupt && agent.inbox!.nextTurn.some(item => item.id === message.id)) {
+        agent.inbox!.remove!(message.id);
+        agent.inbox!.prepend!("next-turn", message);
+      }
+      await flush(agent);
+      req.onAccepted?.();
+    },
   };
+  const installChildServices = async (agent: DshAgentHandle, signal?: AbortSignal) => {
+      const parentId = agent?.session.header?.parentSession;
+      if (disposed || signal?.aborted || agent?.session.header?.origin !== "subagent" || !parentId) return;
+      const parent = serviceRequests.get(parentId);
+      if (!parent) return;
+      const id = agent.session.id;
+      if (id === parentId || closing.has(id)) return;
+      const current = childSetups.get(id);
+      if (current) { await current; return; }
+      // A concurrent recovery scan and the one-shot agent/created event may
+      // encounter the same child. Never replace an independent session binding
+      // or install a second set of credentials over an already inherited one.
+      if (serviceRequests.has(id)) return;
+      childOwners.set(id, parentId);
+      const request: SessionOpenRequest = { ...parent, sessionId: id, mode: "resume", hostSessionOnly: true,
+        executionAncestors: [...parent.executionAncestors ?? [], parentId],
+        workDir: agent.session.header?.cwd ?? parent.workDir, provider: "host-default",
+        onEvent: undefined, onInputSurfaced: undefined, onStatus: undefined, onNotification: undefined,
+      };
+      const setup = (async () => {
+        const release = await (options.configureSession ?? configureHostSessionServices)(agent, {
+          ...request, loopBinaryPath: options.resolveLoopBinaryPath?.() ?? request.loopBinaryPath,
+          updateExecutionTurn: options.updateExecutionTurn ? (change, signal) => options.updateExecutionTurn!(request, {
+            ...change, ancestorDshSessionIds: request.executionAncestors,
+          }, signal) : undefined,
+        });
+        if (disposed || signal?.aborted || serviceRequests.get(parentId) !== parent || childOwners.get(id) !== parentId) {
+          await release?.();
+          return;
+        }
+        if (release) services.set(id, release);
+        serviceRequests.set(id, request);
+        sessionAgents.set(id, agent);
+      })();
+      childSetups.set(id, setup);
+      try { await setup; } finally { if (childSetups.get(id) === setup) childSetups.delete(id); }
+  };
+  const restoreLiveDescendants = async (parentId: string, visited = new Set<string>()): Promise<void> => {
+    if (disposed || visited.has(parentId)) return;
+    visited.add(parentId);
+    const parent = serviceRequests.get(parentId);
+    if (!parent) return;
+    // agent/created fires once per live Agent, not once per Loop attachment.
+    // Reconnect and host-only -> native handoff must therefore rediscover live
+    // descendants through the public registry, in parent-before-child order.
+    for (const child of ctx.agents?.list?.() ?? []) {
+      if (disposed || serviceRequests.get(parentId) !== parent) return;
+      const id = child.session.id;
+      if (visited.has(id) || child.session.header?.origin !== "subagent" || child.session.header.parentSession !== parentId) continue;
+      if (ctx.agents?.get && ctx.agents.get(id) !== child) continue;
+      await installChildServices(child);
+      if (serviceRequests.get(parentId) !== parent) return;
+      if (childOwners.get(id) === parentId && serviceRequests.has(id)) await restoreLiveDescendants(id, visited);
+    }
+  };
+  if (ctx.on) {
+    lifecycleDisposers.push(ctx.on("agent/created", async ({ agent, signal }: { agent: DshAgentHandle; signal?: AbortSignal }) => {
+      await installChildServices(agent, signal);
+      if (!signal?.aborted) await restoreLiveDescendants(agent.session.id);
+    }));
+    lifecycleDisposers.push(ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
+      if (childOwners.has(agent.session.id)) void adapter.closeSession!(agent.session.id).catch(error => console.warn(`[loop-dsh] Could not detach subagent tools: ${String(error)}`));
+    }));
+  }
+  return { adapter, dispose: () => {
+    disposed = true;
+    for (const dispose of lifecycleDisposers.splice(0)) dispose();
+    serviceRequests.clear();
+    childOwners.clear();
+    for (const observer of observers.values()) observer.dispose();
+    observers.clear();
+    for (const dispose of services.values()) void Promise.resolve().then(dispose).catch(error => console.warn(`[loop-dsh] Session services disposal failed: ${String(error)}`));
+    services.clear();
+    sessionAgents.clear();
+  } };
 }

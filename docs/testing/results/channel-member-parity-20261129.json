@@ -1,0 +1,127 @@
+{
+  "runId": "channel-member-parity-r6",
+  "level": "real-tidb-http",
+  "realModel": false,
+  "realDsh": false,
+  "status": "pass",
+  "database": {
+    "host": "127.0.0.1",
+    "port": 14329,
+    "memoryLimit": 4294967296,
+    "schemaIsolation": "testkit new schema, no daily/current server schema"
+  },
+  "cases": [
+    {
+      "test": "TestChannelMemberMutationsAppendSystemMessagesOnce",
+      "status": "pass",
+      "elapsedSeconds": 3.39
+    },
+    {
+      "test": "TestChannelMemberEventMessageRetriesRetryableTransactionError",
+      "status": "pass",
+      "elapsedSeconds": 0.04
+    },
+    {
+      "test": "TestBatchChannelMemberEventMessageRetriesRetryableTransactionError",
+      "status": "pass",
+      "elapsedSeconds": 0.04
+    },
+    {
+      "test": "TestBatchAddChannelMembersAllOrNothing",
+      "status": "pass",
+      "elapsedSeconds": 0.05
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/owner-must-currently-have-invite-permission",
+      "status": "pass",
+      "elapsedSeconds": 0.02
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/non-owner-can-invite-and-agent-is-durable-actor",
+      "status": "pass",
+      "elapsedSeconds": 0.02
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/replay-noop-and-payload-conflict",
+      "status": "pass",
+      "elapsedSeconds": 0.01
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/cross-workspace-target-and-mixed-batch-rollback",
+      "status": "pass",
+      "elapsedSeconds": 0.03
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/removal-follows-human-target-specific-permissions",
+      "status": "pass",
+      "elapsedSeconds": 0.14
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/invalid-target-union-and-visibility",
+      "status": "pass",
+      "elapsedSeconds": 0.01
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/existing-app-service-add-remove-with-agent-attribution",
+      "status": "pass",
+      "elapsedSeconds": 0.26
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/ordinary-and-stale-demoted-principal-denied",
+      "status": "pass",
+      "elapsedSeconds": 0.01
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity/live-owner-loss-and-transfer-fence",
+      "status": "pass",
+      "elapsedSeconds": 0.03
+    },
+    {
+      "test": "TestNativeSuperAgentMemberAddOwnerParity",
+      "status": "pass",
+      "elapsedSeconds": 4.44
+    },
+    {
+      "test": "TestNativeSuperAgentExplicitSelfJoin/private",
+      "status": "pass",
+      "elapsedSeconds": 0.1
+    },
+    {
+      "test": "TestNativeSuperAgentExplicitSelfJoin/public",
+      "status": "pass",
+      "elapsedSeconds": 0.12
+    },
+    {
+      "test": "TestNativeSuperAgentExplicitSelfJoin",
+      "status": "pass",
+      "elapsedSeconds": 3.68
+    }
+  ],
+  "artifacts": [
+    "go-test-r1.jsonl",
+    "go-test-r2.jsonl",
+    "go-test-r3.jsonl",
+    "memory-before.txt",
+    "go-test-r4.jsonl",
+    "memory-before-r4.txt",
+    "go-test-r5.jsonl",
+    "memory-before-r5.txt",
+    "go-test-r6.jsonl",
+    "memory-before-r6.txt",
+    "command-r6.json"
+  ],
+  "previousAttempt": {
+    "r2": "Fixture used service_members.id instead of canonical member_id; HTTP 404 correctly rejected. Fixed fixture only."
+  },
+  "execValidation": "go test ./internal/exec/channel ./internal/exec/tests -count=1 passed",
+  "finishedAt": "2026-11-29T13:42:58.995344+08:00",
+  "attributionRegression": {
+    "targetBindingCreator": "Agent member/type/id",
+    "subscriptionCreator": "Agent type/id",
+    "permissionBasis": "Human authority/owner/authorizer",
+    "removal": "Agent and Human owner retain original-adder authority with workspace installation and explicitly zero active App-manager grants",
+    "humanEntry": "original Human creator remains Human on fresh target"
+  },
+  "guardrailValidation": "go test ./guardrails/message -run Authority|Mutation -count=1 passed",
+  "structureRegression": "Consolidated native add/remove and legacy remove through one proof-checked ChannelManagementPort; Human service-add reuses canonical batch transaction; old Human mutation/rollback/retry tests passed."
+}

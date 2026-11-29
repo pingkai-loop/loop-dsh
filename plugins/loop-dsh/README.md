@@ -1,8 +1,17 @@
 # `@pingkai/loop-dsh`
 
-Thin DeepSeek Harness (DSH) host plugin for Loop v2:
+Connect DeepSeek Harness (DSH) to Loop through the native Machine → Loop Daemon → attached Runtime → Agent path.
 
 - **OAuth 2.1 + PKCE Bootstrap** (`/api/v1/auth/oauth/{register,authorize,token,bootstrap/context,bootstrap}`)
-- **Headless / Desktop `loop daemon` Manager** (`~/.loop/run/daemon.json` single-instance discovery, configurable `loopServerUrl` & `loopBinaryPath`, automatic SHA-256-verified `~/.loop/bin/loop` download, `loop connect`, `loop upgrade`)
+- **Shared Loop Daemon**: reuse a compatible live Desktop/CLI daemon from `~/.loop/run/daemon.json`. A normal release includes the platform headless executable, verifies its SHA-256 and atomically installs it into `~/.loop/bin`; no separate daemon download, compiler or Node native addon is needed.
 - **Attached `deepseek-harness` Runtime Bridge** (`ws://127.0.0.1:<port>/api/internal/runtimes/deepseek-harness/attach` with `X-Loop-Control-Token`)
+- **Native Loop tools**: local DSH root sessions obtain scoped Exec/MCP capabilities through daemon admission; subagents inherit their parent's authority. Loop owns business authorization and Agent attribution.
 - **Bidirectional Session Sync** (`POST /api/internal/runtimes/deepseek-harness/{bindings,local-turns}` with `synced` / `local_only` session controls and echo suppression)
+
+Open **Settings → Loop**, select the Loop server and sign in. The panel shows the current workspace, Agent, connection and sync state, with reconnect, disconnect, upgrade and workspace navigation. Use the same DSH home for CLI operations: `loop-dsh status --dsh-home /absolute/dsh-home`.
+
+Binary selection is live daemon → explicit `loopBinaryPath` → compatible managed binary → bundled artifact. Source checkouts without a bundle may use PATH or the legacy SHA-256-verified download fallback. Normal releases include macOS, Linux and Windows on x64/arm64; platform preview packages explicitly restrict their OS/CPU.
+
+An incompatible live daemon produces an actionable upgrade error; the plugin does not start a competing instance. **Upgrade Loop Daemon** delegates to native `loop upgrade`, using a verified local archive for packaged releases. Native upgrade owns instance checks, backup, restart and rollback; an Electron-owned Loop Desktop daemon uses its Desktop updater. Reconnection waits for a compatible running daemon.
+
+OAuth tokens only authorize login/bootstrap. Workspace, message, task, knowledge and MCP operations run through Loop Daemon under the Agent's own identity. `local_only` prevents local transcript upload; disconnect disables this plugin's attachment without deleting shared Machine credentials or stopping the shared daemon. A queued sync receipt does not prove server delivery.

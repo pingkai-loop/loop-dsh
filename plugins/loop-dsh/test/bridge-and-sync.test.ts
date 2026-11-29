@@ -16,6 +16,33 @@ import {
   RuntimeBridge,
 } from "../src/index.js";
 
+test("local privacy changes persist offline and fence uploads already discovering the daemon", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-private-race-"));
+  const store = new ConfigStore(root);
+  let resolveReceipt!: (receipt: DaemonReceipt) => void;
+  let uploads = 0;
+  const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
+  try {
+    const offline = new LocalTurnSyncClient({ configStore: store, resolveReceipt: () => null });
+    await assert.rejects(offline.upsertBinding({ agentId: "agent", dshSessionId: "offline-private", syncMode: "local_only" }), /not running/);
+    assert.equal(new ConfigStore(root).read().sessionSyncModes["offline-private"], "local_only");
+    const client = new LocalTurnSyncClient({ configStore: store,
+      resolveReceipt: () => new Promise(resolve => { resolveReceipt = resolve; }),
+      fetchImpl: async () => { uploads++; return Response.json({ synced: true, syncMode: "synced" }); },
+    });
+    for (const privacy of ["local_only", "disconnected"] as const) {
+      store.update(config => ({ ...config, enabled: true, sessionSyncModes: {} }));
+      const syncing = client.syncLocalTurn({ agentId: "agent", dshSessionId: "private", role: "user", content: "private contents" });
+      store.update(config => privacy === "local_only"
+        ? { ...config, sessionSyncModes: { private: "local_only" } }
+        : { ...config, enabled: false });
+      resolveReceipt(receipt);
+      assert.equal((await syncing).synced, false);
+    }
+    assert.equal(uploads, 0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -24,9 +51,75 @@ async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknow
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
 }
 
+test("local turns freeze their Loop destination and distinguish a durable queued ACK", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-outbox-"));
+  const store = new ConfigStore(root);
+  store.update(config => ({ ...config, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true } }));
+  const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
+  const requests: Record<string, unknown>[] = [];
+  let existingTarget = "dm:@original-owner";
+  const client = new LocalTurnSyncClient({ configStore: store, resolveReceipt: () => receipt, fetchImpl: async (url, options) => {
+    assert.equal(options?.redirect, "error");
+    assert.ok(options?.signal);
+    if (options?.method === "GET") {
+      assert.match(String(url), /dshSessionId=local/);
+      return Response.json({ bindings: existingTarget ? [{ agentId: "agent", dshSessionId: "local", loopScopeKey: "agent:host-session:local", target: existingTarget }] : [] });
+    }
+    requests.push(JSON.parse(String(options?.body)));
+    return Response.json({ synced: false, queued: true, syncMode: "synced" }, { status: 202 });
+  } });
+  try {
+    const input = { agentId: "agent", dshSessionId: "local", cwd: root, role: "user" as const, content: "message", clientMessageId: "stable-id" };
+    const queued = await client.syncLocalTurn(input);
+    assert.equal(queued.synced, false);
+    assert.equal(queued.queued, true);
+    assert.equal(requests[0]?.target, "dm:@original-owner");
+    assert.equal(requests[0]?.serverUrl, "https://loop.example");
+    assert.equal(requests[0]?.workspaceId, "workspace");
+    assert.equal(requests[0]?.clientMessageId, "stable-id");
+    existingTarget = "";
+    await client.syncLocalTurn({ ...input, clientMessageId: "fresh" });
+    assert.equal(requests[1]?.target, "dm:@owner");
+    await client.syncLocalTurn({ ...input, clientMessageId: "explicit", target: "channel:original" });
+    assert.equal(requests[2]?.target, "channel:original");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("the host retries transient daemon absence with the same message identity and cancels private retries", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-outbox-retry-"));
+  const store = new ConfigStore(root);
+  store.update(config => ({ ...config, binding: { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true } }));
+  const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
+  let listener!: (...args: unknown[]) => void;
+  const requests: Record<string, unknown>[] = [];
+  const errors: Error[] = [];
+  let unavailable = true;
+  const client = new LocalTurnSyncClient({ configStore: store, resolveReceipt: () => receipt, onError: error => errors.push(error), fetchImpl: async (_url, options) => {
+    if (options?.method === "GET") return Response.json({ bindings: [] });
+    requests.push(JSON.parse(String(options?.body)));
+    if (unavailable) { unavailable = false; return Response.json({ error: "temporary" }, { status: 503 }); }
+    return Response.json({ synced: false, queued: true, syncMode: "synced" }, { status: 202 });
+  } });
+  const dispose = client.attachCordisSessionListener({ on: (_event, callback) => { listener = callback; return () => {}; } }, () => false);
+  try {
+    listener({ id: "local" }, { type: "user/message", data: { id: "stable-id", content: "local", source: { kind: "user" } } });
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests.map(item => item.clientMessageId), ["stable-id", "stable-id"]);
+    unavailable = true;
+    listener({ id: "private" }, { type: "user/message", data: { id: "private-id", content: "local", source: { kind: "user" } } });
+    await new Promise(resolve => setTimeout(resolve, 20));
+    store.update(config => ({ ...config, sessionSyncModes: { private: "local_only" } }));
+    await new Promise(resolve => setTimeout(resolve, 650));
+    assert.equal(requests.length, 3, "privacy changes fence the retry before HTTP upload");
+    assert.deepEqual(errors, []);
+  } finally { dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequences and idempotency", async () => {
   const controlToken = "control-test-token-bridge";
   let activeHostSocket: WsSocket | null = null;
+  let receivedHello: Record<string, unknown> | undefined;
   const inboundFrames: Array<Record<string, unknown>> = [];
   let frameWaiters: Array<() => void> = [];
 
@@ -60,6 +153,7 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
       ws.on("message", (raw) => {
         const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
         if (parsed.type === "host.hello") {
+          receivedHello = parsed;
           ws.send(
             JSON.stringify({
               type: "host.welcome",
@@ -67,6 +161,10 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
               daemonInstanceId: "inst-bridge-1",
             }),
           );
+          return;
+        }
+        if (parsed.type === "ping") {
+          ws.send(JSON.stringify({ type: "pong" }));
           return;
         }
         inboundFrames.push(parsed);
@@ -91,10 +189,13 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
   let promptExecutions = 0;
   const bridge = new RuntimeBridge({
     resolveReceipt: () => receipt,
+    resolveLocalTurnSync: () => ({ serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] }),
     hostAdapter: {
       async openSession() {},
       async runTurn(req) {
         promptExecutions++;
+        req.onAccepted?.();
+        req.onInputSurfaced?.();
         req.onTextDelta(`Reply to: ${req.text}`);
         req.onUsage?.({ inputTokens: 12, outputTokens: 8, totalTokens: 20 });
       },
@@ -122,6 +223,7 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     const welcome = await bridge.connectOnce();
     assert.equal(welcome.daemonInstanceId, "inst-bridge-1");
     assert.equal(bridge.isConnected, true);
+    assert.deepEqual(receivedHello?.localTurnSync, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] });
 
     const sendRpc = (id: string, method: string, params: Record<string, unknown>) => {
       activeHostSocket!.send(
@@ -223,6 +325,11 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       res.end();
       return;
     }
+    if (req.method === "GET" && req.url?.startsWith("/api/internal/runtimes/deepseek-harness/bindings")) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ bindings: [] }));
+      return;
+    }
     if (req.method === "POST" && req.url === "/api/internal/runtimes/deepseek-harness/bindings") {
       const body = await readJsonBody(req);
       bindingRequests.push(body);
@@ -304,7 +411,8 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       }
     };
 
-    syncClient.attachCordisSessionListener(fakeCordis, () => false);
+    let loopTurnActive = false;
+    syncClient.attachCordisSessionListener(fakeCordis, () => loopTurnActive);
     createCordisHostAdapter(fakeCordis, () => undefined);
 
     // 1. Loop-originated message (source.kind === "loop-runtime") MUST NOT echo back.
@@ -319,6 +427,13 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
     });
     await new Promise((r) => setTimeout(r, 50));
     assert.equal(localTurnRequests.length, 0);
+    loopTurnActive = true;
+    emitEvent("sess-1", { seq: 2, type: "user/message", data: { id: "local-steer", content: "Local steering in the same Loop turn", source: { kind: "user" } } });
+    emitEvent("sess-1", { seq: 3, type: "assistant/message", data: { message: { id: "mixed-reply", content: "Already published through the native Loop stream" } } });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(localTurnRequests.length, 0, "local steering must not cause a duplicate native assistant upload");
+    emitEvent("sess-1", { seq: 4, type: "turn/end", data: { turn: 1 } });
+    loopTurnActive = false;
 
     // 2. Local human message (source.kind === "user") + assistant reply syncs cleanly.
     emitEvent("sess-1", {
@@ -334,8 +449,10 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       seq: 3,
       type: "assistant/message",
       data: {
-        id: "m-local-assistant-1",
-        content: [{ type: "text", text: "Local answer in DSH" }],
+        message: {
+          id: "m-local-assistant-1",
+          content: [{ type: "text", text: "Local answer in DSH" }],
+        },
       },
     });
     await new Promise((r) => setTimeout(r, 80));
@@ -343,6 +460,8 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
     assert.equal(localTurnRequests[0]!.role, "user");
     assert.equal(localTurnRequests[0]!.syncMode, "synced");
     assert.equal(localTurnRequests[1]!.role, "assistant");
+    assert.equal(localTurnRequests[1]!.clientMessageId, "m-local-assistant-1");
+    assert.equal(localTurnRequests[1]!.content, "Local answer in DSH");
 
     // 3. Switching session to local_only persists mode and marks turns local_only.
     await syncClient.setSessionSyncMode("sess-private", "local_only");
@@ -357,6 +476,12 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
     });
     assert.equal(localOnlyResult.synced, false);
     assert.equal(localOnlyResult.syncMode, "local_only");
+    assert.equal(localTurnRequests.length, 2, "private contents never leave the host plugin");
+    await syncClient.syncLocalTurn({ agentId: "agt_sync_1", dshSessionId: "sess-private", role: "user", content: "still private", syncMode: "synced" });
+    assert.equal(localTurnRequests.length, 2, "an individual turn cannot override a private session");
+    store.update(current => ({ ...current, enabled: false }));
+    await syncClient.syncLocalTurn({ agentId: "agt_sync_1", dshSessionId: "sess-1", role: "user", content: "signed out" });
+    assert.equal(localTurnRequests.length, 2, "disconnect immediately stops outbound turns");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(workDir, { recursive: true, force: true });

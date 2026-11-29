@@ -18,10 +18,15 @@
       "default": "./dist/cli.js"
     },
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": {
+      "types": "./dist/client.d.ts",
+      "default": "./dist/client.js"
+    }
   },
   "files": [
     "dist",
+    "daemon",
     "cordis.patch.yml",
     "skills/loop-dsh/SKILL.md",
     "README.md",
@@ -29,33 +34,53 @@
   ],
   "license": "Apache-2.0",
   "engines": {
-    "node": "^22.19.0 || >=24.0.0",
-    "dsh": ">=0.2.2-rc.1"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.2.3-alpha.3"
   },
   "dependencies": {
     "ws": "8.22.2"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.0.5 <5.0.0"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.2 <5.0.0",
+    "@deepseek-ai/dsh-mcp-client": "0.2.3-alpha.3",
+    "react": "^19.3.1"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
       "optional": true
+    },
+    "@deepseek-ai/dsh-mcp-client": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
     }
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
     "@types/node": "^24.19.2",
     "@types/ws": "8.18.1",
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "react": "^19.3.1",
+    "@types/react": "^19.2.0"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-connection"
+      ]
     }
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "prepack": "node -e \"throw new Error('Use scripts/build-release.mjs with --daemon-manifest, then npm pack the verified output directory; source packages do not include Loop Daemon')\"",
+    "build": "tsc -p tsconfig.json && node scripts/build-client.mjs",
     "check": "tsc -p tsconfig.json --noEmit && npm run build",
     "pretest": "npm run build",
     "test": "tsc -p tsconfig.test.json && node --test --test-concurrency=1 dist-test-build/test/*.test.js"

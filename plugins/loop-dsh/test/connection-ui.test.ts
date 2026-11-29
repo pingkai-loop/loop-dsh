@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Context } from "@deepseek-ai/cordis";
+import plugin, { ConfigStore, ConnectionUiController, type LoginAndBootstrapOptions, type LoopDshService } from "../src/index.js";
+
+test("plugin loads in real Cordis without optional sessionController or profileContext injection", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-cordis-load-"));
+  const ctx = new Context();
+  try {
+    new ConfigStore(join(root, "loop-dsh")).update(config => ({ ...config, enabled: false }));
+    ctx.provide("agents", {});
+    ctx.provide("sessions", {});
+    ctx.provide("systemPrompt", {});
+    ctx.provide("profileContext", { home: root });
+    await ctx.plugin(plugin as unknown as Parameters<Context["plugin"]>[0], { stateDir: join(root, "loop-dsh") });
+    const service = ctx.get("loopDsh") as LoopDshService | undefined;
+    assert.ok(service, "plugin must reach ACTIVE and publish its service");
+    assert.equal(service.configStore.stateDir, join(root, "loop-dsh"));
+    assert.equal(service.runtimeBridge.isConnected, false);
+  } finally { await ctx.fiber.dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
+test("connection UI refuses non-owner peers and joins repeated sign-in clicks", async () => {
+  let attempts = 0;
+  let cancelled = false;
+  let disconnected = false;
+  const service = {
+    async getStatus() { return { config: { enabled: true, sessionSyncModes: {} }, daemonRunning: false, daemonReceipt: null, bridgeStatus: null, bridgeConnected: false }; },
+    configure() {}, async ensureConnected() {},
+    async disconnect() { disconnected = true; },
+    async loginAndBootstrap(options: LoginAndBootstrapOptions) {
+      attempts++;
+      await options.onAuthorizeUrl?.("https://loop.example/oauth/authorize?state=public-state");
+      await new Promise((_resolve, reject) => options.signal?.addEventListener("abort", () => { cancelled = true; reject(new Error("cancelled")); }, { once: true }));
+    },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  const owner = { principal: { kind: "owner" } };
+  try {
+    const denied = await controller.handle("login", {}, { principal: { kind: "agent" } });
+    assert.equal(denied.ok, false);
+    assert.equal(attempts, 0);
+    const [first, duplicate] = await Promise.all([controller.handle("login", {}, owner), controller.handle("login", {}, owner)]);
+    assert.equal(first.ok, true);
+    assert.deepEqual(duplicate, first);
+    assert.equal(attempts, 1);
+    const changedServer = await controller.handle("configure", { serverUrl: "https://different.example" }, owner);
+    assert.equal(changedServer.ok, false);
+    const cancel = await controller.handle("cancel-login", {}, owner);
+    assert.equal(cancel.ok, true);
+    assert.equal(cancelled, true);
+    await controller.handle("disconnect", {}, owner);
+    assert.equal(disconnected, true);
+    assert.equal((await controller.handle("configure", { serverUrl: 42 }, owner)).ok, false);
+  } finally { await controller.dispose(); }
+});
+
+test("connection UI surfaces OAuth failures and stops active authorization on unload", async () => {
+  const owner = { principal: { kind: "owner" } };
+  const service = {
+    async getStatus() { return { config: { sessionSyncModes: {} } }; },
+    async loginAndBootstrap() { throw new Error("OAuth registration failed (503)"); },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  const failed = await controller.handle("login", {}, owner);
+  assert.equal(failed.ok, false);
+  if (!failed.ok) assert.match(failed.error.message, /503/);
+  const state = await controller.handle("status", {}, owner);
+  assert.equal(state.ok, true);
+  if (state.ok) assert.equal((state.value as { login: { phase: string } }).login.phase, "error");
+  await controller.dispose();
+  assert.equal((await controller.handle("status", {}, owner)).ok, false);
+});
+
+test("native daemon upgrades are owner-only and report connection failures instead of false success", async () => {
+  const order: string[] = [];
+  let compatible = false;
+  const service = {
+    async upgradeDaemon() { order.push("native-upgrade"); },
+    async ensureConnected() { order.push("reconnect"); if (!compatible) throw new Error("Daemon upgrade is not ready"); },
+    async getStatus() { return { config: { sessionSyncModes: {} }, bridgeConnected: compatible }; },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  try {
+    assert.equal((await controller.handle("upgrade-daemon", {}, { principal: { kind: "agent" } })).ok, false);
+    assert.deepEqual(order, []);
+    assert.equal((await controller.handle("upgrade-daemon", {}, { principal: { kind: "owner" } })).ok, false);
+    compatible = true;
+    assert.equal((await controller.handle("upgrade-daemon", {}, { principal: { kind: "owner" } })).ok, true);
+    assert.deepEqual(order, ["native-upgrade", "reconnect", "native-upgrade", "reconnect"]);
+  } finally { await controller.dispose(); }
+});
+
+test("connection mutations reject overlapping requests from other tabs without blocking login cancellation", async () => {
+  const owner = { principal: { kind: "owner" } };
+  let releaseConnect!: () => void;
+  let releaseDisconnect!: () => void;
+  let loginCalls = 0;
+  let configured = false;
+  const service = {
+    async getStatus() { return { config: { sessionSyncModes: {} } }; },
+    configure() { configured = true; },
+    async ensureConnected() { await new Promise<void>(resolve => { releaseConnect = resolve; }); },
+    async disconnect() { await new Promise<void>(resolve => { releaseDisconnect = resolve; }); },
+    async loginAndBootstrap(options: LoginAndBootstrapOptions) {
+      loginCalls++;
+      await options.onAuthorizeUrl?.("https://loop.example/authorize");
+      await new Promise<void>((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new Error("cancelled")), { once: true }));
+    },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  try {
+    const connecting = controller.handle("connect", {}, owner);
+    assert.equal((await controller.handle("configure", { serverUrl: "https://other.example" }, owner)).ok, false);
+    assert.equal(configured, false);
+    assert.equal((await controller.handle("login", {}, owner)).ok, false);
+    assert.equal(loginCalls, 0);
+    releaseConnect();
+    assert.equal((await connecting).ok, true);
+
+    assert.equal((await controller.handle("login", {}, owner)).ok, true);
+    assert.equal((await controller.handle("connect", {}, owner)).ok, false);
+    assert.equal((await controller.handle("cancel-login", {}, owner)).ok, true);
+    const disconnecting = controller.handle("disconnect", {}, owner);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal((await controller.handle("login", {}, owner)).ok, false);
+    assert.equal((await controller.handle("configure", { serverUrl: "https://other.example" }, owner)).ok, false);
+    releaseDisconnect();
+    assert.equal((await disconnecting).ok, true);
+    assert.equal(loginCalls, 1);
+  } finally { releaseConnect?.(); releaseDisconnect?.(); await controller.dispose(); }
+});
+
+test("a second tab can cancel login while the authorization URL is still being prepared", async () => {
+  const owner = { principal: { kind: "owner" } };
+  const service = {
+    async getStatus() { return { config: { sessionSyncModes: {} } }; },
+    async loginAndBootstrap(options: LoginAndBootstrapOptions) {
+      await new Promise<void>((_resolve, reject) => options.signal?.addEventListener("abort", () => reject(new Error("cancelled before URL")), { once: true }));
+    },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  try {
+    const login = controller.handle("login", {}, owner);
+    const cancel = await controller.handle("cancel-login", {}, owner);
+    assert.equal(cancel.ok, true);
+    assert.equal((await login).ok, false);
+    if (cancel.ok) assert.equal((cancel.value as { login: { phase: string } }).login.phase, "cancelled");
+  } finally { await controller.dispose(); }
+});

@@ -1,0 +1,105 @@
+{
+  "runId": "20261129-v3-v5",
+  "startedAt": "2026-11-29T04:36:52.836Z",
+  "verificationLevel": "real-daemon-protocol",
+  "realServer": true,
+  "realDaemon": true,
+  "realDshAttached": true,
+  "realModel": false,
+  "serverURL": "http://127.0.0.1:33329",
+  "daemonBaseURL": "http://127.0.0.1:54056",
+  "daemonInstanceId": "ins_6K_D42mgzO8CUoRd90-tR-Vl",
+  "daemonPid": 58474,
+  "workspaceId": "ws_3n86bj4acwalgh",
+  "agentId": "agt_sbfj3zi4izhwg9",
+  "target": "dm:@gk97ty0s4k5s",
+  "binarySha256": "5276f65adad3758c763dd19d67a4a8e2a6168e81ac75292afbe6c122acc4dd12",
+  "cases": [
+    {
+      "name": "control-token-and-origin",
+      "status": "pass",
+      "outcomes": [
+        {
+          "endpoint": "/status",
+          "kind": "missing-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/status",
+          "kind": "wrong-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/status",
+          "kind": "browser-origin",
+          "httpStatus": 403
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "missing-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "wrong-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "browser-origin",
+          "httpStatus": 403
+        }
+      ],
+      "durationMs": 10
+    },
+    {
+      "name": "real-host-remains-attached",
+      "status": "pass",
+      "hostVersion": "2.0.0",
+      "protocolVersion": 1,
+      "activeStreams": 0,
+      "mainBindingPresent": true,
+      "durationMs": 2
+    },
+    {
+      "name": "oauth-bootstrap-token-has-no-workspace-authority",
+      "status": "pass",
+      "bootstrapContextStatus": 200,
+      "workspaceApiStatus": 401,
+      "scope": "loop.machine.bootstrap offline_access",
+      "independentGrant": true,
+      "durationMs": 36
+    },
+    {
+      "name": "independent-local-bindings-and-canonical-authors",
+      "status": "fail",
+      "error": "local-turns: HTTP 503",
+      "durationMs": 1
+    }
+  ],
+  "preservedSyntheticSessions": [
+    {
+      "dshSessionId": "dsh-protocol-20261129-v3-v5-a",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v3-v5/a"
+    },
+    {
+      "dshSessionId": "dsh-protocol-20261129-v3-v5-b",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v3-v5/b"
+    },
+    {
+      "dshSessionId": "dsh-protocol-20261129-v3-v5-private",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v3-v5/private"
+    }
+  ],
+  "scopeId": "dm_wd3s3ddt9v8a99",
+  "afterSeq": 8,
+  "status": "fail",
+  "error": "local-turns: HTTP 503",
+  "temporaryOAuthGrantRevoked": true,
+  "finishedAt": "2026-11-29T04:36:53.069Z",
+  "counts": {
+    "pass": 3,
+    "fail": 1,
+    "running": 0
+  }
+}
