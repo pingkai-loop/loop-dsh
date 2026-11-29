@@ -47,6 +47,7 @@ export class LocalSessionAdmission {
   private disposed = false;
   private cleanup = Promise.resolve();
   private reconcileWork = Promise.resolve();
+  private reconcileQueued = false;
   private retryTimer?: NodeJS.Timeout;
 
   constructor(private readonly options: LocalSessionAdmissionOptions) {
@@ -183,6 +184,13 @@ export class LocalSessionAdmission {
     try { dispose?.(); } catch { /* DSH may already have disposed this scope. */ }
   }
 
+  /** Native Process retirement can close one stream while the host stays connected. */
+  async recover(sessionId: string): Promise<void> {
+    const entry = this.attachments.get(sessionId);
+    if (!entry?.ready || entry.identity !== this.identity()) return;
+    if (this.options.ctx.agents?.get?.(sessionId)) await this.reconcile();
+  }
+
   /** Explicit reconnect replenishes failed admissions without interrupting
    * sessions that already have live tools and may be running a local model. */
   async retryFailed(): Promise<void> {
@@ -195,7 +203,10 @@ export class LocalSessionAdmission {
   }
 
   reconcile(): Promise<void> {
+    if (this.reconcileQueued) return this.reconcileWork;
+    this.reconcileQueued = true;
     this.reconcileWork = this.reconcileWork.then(async () => {
+      this.reconcileQueued = false;
       const identity = this.identity();
       if (!identity) { await this.reset(); return; }
       for (const [id, entry] of this.attachments) if (entry.identity !== identity) await this.remove(id);

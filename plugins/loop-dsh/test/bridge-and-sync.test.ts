@@ -188,9 +188,11 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
 
   let promptExecutions = 0;
   const closedSessions: string[] = [];
+  const localClosures: string[] = [];
   const bridge = new RuntimeBridge({
     resolveReceipt: () => receipt,
     resolveLocalTurnSync: () => ({ serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] }),
+    onLocalSessionClosed: id => { assert.ok(closedSessions.includes(id)); assert.equal(bridge.getSessionContext(id), undefined); localClosures.push(id); },
     hostAdapter: {
       async openSession() {},
       async closeSession(sessionId) { closedSessions.push(sessionId); },
@@ -222,8 +224,8 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
   };
 
   try {
-    const welcome = await bridge.connectOnce();
-    assert.equal(welcome.daemonInstanceId, "inst-bridge-1");
+    await bridge.start();
+    assert.equal(bridge.currentDaemonInstanceId, "inst-bridge-1");
     assert.equal(bridge.isConnected, true);
     assert.deepEqual(receivedHello?.localTurnSync, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] });
 
@@ -326,6 +328,19 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
       ((f.envelope as Record<string, unknown>)?.params as Record<string, unknown>)?.status === "idle"));
     assert.equal(promptExecutions, 2);
     assert.ok(!inboundFrames.some(f => f.type === "session.close" && f.streamId === "stream-2"));
+    assert.deepEqual(localClosures, [], "native sessions remain Daemon-owned");
+    sendRpc("local-init", "initialize", { agentId: "agent", hostSessionOnly: true, loopScopeKey: "agent:host-session:local", serverUrl: "https://loop.example", workspaceId: "workspace" }, "stream-local");
+    sendRpc("local-open", "session/open", { sessionId: "local", mode: "resume" }, "stream-local");
+    await waitForFrames(() => Boolean(bridge.getSessionContext("local")));
+    activeHostSocket!.send(JSON.stringify({ type: "session.eof", streamId: "stream-local" }));
+    await waitForFrames(() => localClosures.length === 1);
+    assert.deepEqual(localClosures, ["local"]);
+    assert.equal(bridge.isConnected, true);
+    sendRpc("stop-init", "initialize", { agentId: "agent", hostSessionOnly: true, loopScopeKey: "agent:host-session:stop" }, "stream-stop");
+    sendRpc("stop-open", "session/open", { sessionId: "stop", mode: "resume" }, "stream-stop");
+    await waitForFrames(() => Boolean(bridge.getSessionContext("stop")));
+    await bridge.stop();
+    assert.deepEqual(localClosures, ["local"], "stopping the shared connection does not readmit local sessions");
   } finally {
     await bridge.stop();
     wss.close();
