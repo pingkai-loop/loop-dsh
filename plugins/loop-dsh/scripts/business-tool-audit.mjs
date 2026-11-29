@@ -41,11 +41,14 @@ export async function auditBusinessTools(calls, cwd) {
     // Keep host schedule mutations excluded; they cannot satisfy a Loop task.
     if (name === "list_agents" || name === "schedule_list" || name === "schedule_view") continue;
     if (name === "bash") {
-      // A literal current-directory listing cannot provide Loop business data.
-      // Do not accept shell syntax, file reads, recursive/symlink traversal,
-      // arbitrary operands, background jobs or a working directory escape.
-      assert.match(String(args.command).trim(), /^(?:pwd(?:\s+-[LP]+)?|ls(?:\s+-[1AaBCdfghiklmnopqrsStuvwx]+)*(?:\s+\.)?)$/,
-        "Business acceptance shell use must be a literal current-directory listing");
+      // Sequential literal directory observations still reveal no Loop data.
+      // Each command must independently match; substitutions, pipelines, file
+      // reads, recursion and arbitrary operands remain outside this evidence.
+      const observations = String(args.command).trim().split(/\s*(?:&&|;|\r?\n)\s*/);
+      for (const command of observations) {
+        assert.match(command, /^(?:pwd(?:\s+-[LP]+)?|ls(?:\s+-[1AaBCdfghiklmnopqrsStuvwx]+)*(?:\s+\.)?)$/,
+          "Business acceptance shell use must contain only literal current-directory observations");
+      }
       assert.ok(!args.run_in_background, "Directory inspection must finish in the current turn");
       await checkPath(args.workdir ?? ".");
       continue;
