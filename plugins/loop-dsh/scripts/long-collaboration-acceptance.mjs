@@ -14,6 +14,7 @@ import WebSocket from "ws";
 import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audit.mjs";
 
 const cases = ["original-song-assignment", "original-project-poem"];
+const verbatim = process.env.DSH_LONG_PROMPT_MODE === "verbatim";
 if (process.argv.includes("--list")) {
   console.log(JSON.stringify({ cases: cases.map(id => ({ id, executable: true, status: "not-run" })),
     limits: ["Native project list is bounded, not cursor-paged; workspace Agent directory pagination is checked separately.", "Human direct KB selection changes are fixture authority transitions; not an Agent grant API claim."] }));
@@ -62,7 +63,7 @@ if (process.argv.includes("--prepare")) {
     if (!f.workers[role]) {
       const worker = await api("/agents", { method: "POST", body: { name: `${f.id}-${role}`, machineId, runtime: "deepseek-harness", model: "host-default", sessionMode: "conversation", isSuperAgent: false,
         description: "Isolated creative acceptance worker. Execute assigned tasks using your own tools and identity. Write the requested original artifact, publish it in the exact task discussion, and finish the task. Never borrow the coordinator's authority." }, statuses: [200, 201] });
-      f.workers[role] = { id: worker.id, memberId: worker.memberId, name: worker.name, isSuperAgent: worker.isSuperAgent };
+      f.workers[role] = { id: worker.id, memberId: worker.memberId, name: worker.name, displayName: worker.displayName || worker.name, isSuperAgent: worker.isSuperAgent };
       assert.ok(worker.id && worker.memberId); assert.equal(worker.isSuperAgent, false); await persist();
     }
     await api(`/kb/agents/${f.workers[role].id}/knowledge-bases/${f.kb.id}`, { method: "PUT", body: { knowledgeBaseId: f.kb.id, selected: false } });
@@ -73,10 +74,11 @@ if (process.argv.includes("--prepare")) {
 const f = await json(fixturePath); assert.ok(f.ready);
 for (const [key, value] of Object.entries({ server, workspaceId, agentId, agentMemberId })) assert.equal(f[key], value);
 const selected = process.env.DSH_LONG_CASES?.split(",") || cases; assert.ok(selected.every(id => cases.includes(id)) && selected.length);
+if (verbatim) assert.deepEqual(selected, ["original-project-poem"], "The verbatim project journey has independent result assertions; song and discussion remain separate acceptance");
 const runId = `long-collaboration-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const output = join(root, "evidence", runId); await mkdir(output, { recursive: true, mode: 0o700 });
 const reportPath = join(output, "report.private.json");
-const report = { runId, fixtureId: f.id, model: { provider: "deepseek-official", id: "deepseek-v4-pro" }, status: "running", cases: cases.map(id => ({ id, status: "not-run", turns: [] })),
+const report = { runId, fixtureId: f.id, promptMode: verbatim ? "verbatim-no-added-instructions" : "guided-capability-regression", model: { provider: "deepseek-official", id: "deepseek-v4-pro" }, status: "running", cases: cases.map(id => ({ id, status: "not-run", turns: [] })),
   limits: ["Project discovery uses the current complete bounded project list; this does not claim a project cursor API.", "Direct KB selection grant/revoke uses Human setup; ordinary Agent reads are independently verified with its own runtime token."] };
 const persist = () => save(reportPath, report); await persist();
 const launchPath = join(root, "runtime/dsh-launch-url.txt"), launch = new URL((await readFile(launchPath, "utf8")).trim());
@@ -113,11 +115,11 @@ async function turn(state, prompt) {
   const current = await json(configPath); assert.equal(current.binding?.agentId, agentId); assert.equal(current.loopServerUrl, server); assert.notEqual(current.enabled, false);
   const path = join(output, `${state.id}-${state.turns.length + 1}.private-turn.json`);
   const env = { ...process.env, DSH_LAUNCH_URL_FILE: launchPath, DSH_SESSION_ID: state.sessionId, DSH_TEST_CWD: state.cwd, DSH_TEST_PROVIDER: "deepseek-official", DSH_TEST_MODEL: "deepseek-v4-pro", DSH_TEST_REPORT: path, DSH_TEST_COMPLETION_ONLY: "1", DSH_TEST_TIMEOUT_MS: "420000",
-    DSH_TEST_PROMPT: `${prompt}\n${BUSINESS_TOOL_GUIDANCE}\n按实际schema使用loop_exec argv+input；不得代worker创作。` };
+    DSH_TEST_PROMPT: verbatim ? prompt : `${prompt}\n${BUSINESS_TOOL_GUIDANCE}\n按实际schema使用loop_exec argv+input；不得代worker创作。` };
   delete env.DSH_BASE_URL; delete env.DSH_AUTH_COOKIE_FILE; delete env.DSH_TEST_EXPECT;
   const code = await new Promise((done, fail) => { const child = spawn(process.execPath, [join(scripts, "live-host-turn.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] }); let bytes = 0;
     const drain = value => { bytes += value.length; if (bytes > 1 << 20) child.kill("SIGTERM"); }; child.stdout.on("data", drain); child.stderr.on("data", drain); child.once("error", fail); child.once("exit", done); });
-  const result = await json(path); state.turns.push({ path, sha256: hash(await readFile(path)), status: result.status }); await persist();
+  const result = await json(path); state.turns.push({ prompt, path, sha256: hash(await readFile(path)), status: result.status }); await persist();
   assert.equal(code, 0, safe(result.error)); assert.equal(result.status, "passed");
   const calls = result.events.filter(e => e.type === "tool/call" && e.seq > result.userSeq && e.seq < result.endSeq); await auditBusinessTools(calls, state.cwd);
   const outputs = calls.filter(e => e.data.name === "loop_exec").map(call => { const args = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
@@ -134,6 +136,42 @@ async function workerAccess(worker, expected) {
   const response = await api(`/agents/${worker.id}/runtime/documents?kbId=${f.kb.id}`, { token: credential.accessToken, includeStatus: true, statuses: expected });
   return { status: response.status, documentIds: Array.isArray(response.value) ? response.value.map(d => d.id) : undefined };
 }
+async function runVerbatimProject(state, worker, observer, sibling) {
+  const name = worker.displayName || worker.name;
+  state.grantsBefore = (await api(`/projects/${f.project.id}/grants`)).grants;
+  assert.ok(!state.grantsBefore.some(g => [worker.memberId, agentMemberId].includes(g.memberId)));
+  const first = await turn(state, `帮我找 ${name}，在「${f.project.name}」这个项目里写首春天的小诗。写好了让我看看。`);
+  const created = completed(first, "task", "create").flatMap(call => call.value?.tasks || []);
+  assert.equal(created.length, 1, "The unhinted request must create exactly one actual Loop Task");
+  const taskId = created[0].taskId;
+  const proof = await waitFor(async () => {
+    observer.check(); sibling.check();
+    const rows = (await api(`/projects/${f.project.id}/tasks/browse`, { method: "POST", body: { limit: 100 } })).rows;
+    assert.ok(rows.some(t => t.id === taskId), "The created task must belong to the named project");
+    const task = (await api(`/tasks/${taskId}`)).detail.task;
+    assert.equal(task.assigneeProfile?.memberId, worker.memberId); assert.equal(task.createdByProfile?.memberId, agentMemberId); assert.equal(task.status, "done");
+    const runs = (await api(`/tasks/${taskId}/runs`)).runs.filter(r => r.agentId === worker.id);
+    assert.equal(runs.length, 1); assert.equal(runs[0].status, "succeeded");
+    const deliveries = (await messageRows(task.taskScopeId || task.id)).filter(m => m.authorProfile?.memberId === worker.memberId && m.content.trim().length > 30);
+    assert.ok(deliveries.length > 0, "The named worker must deliver the actual poem under its own identity");
+    const callback = observer.events.find(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime" && deliveries.some(m => m.id === e.data.source.clientInputId));
+    assert.ok(callback, "Worker delivery must return to the originating DSH session without a follow-up hint");
+    const end = observer.events.find(e => e.type === "turn/end" && e.seq > callback.seq); assert.equal(end?.data.reason?.kind, "completed");
+    const answer = observer.events.filter(e => e.type === "assistant/message" && e.seq > callback.seq && e.seq < end.seq).map(e => contentText(e.data.message?.content)).join("\n");
+    const poem = deliveries.find(m => m.id === callback.data.source.clientInputId);
+    assert.ok(poem.content.split("\n").map(s => s.trim()).filter(s => s.length > 8 && !s.includes("/mentions/")).some(line => answer.includes(line)), "The original session must show received poem content");
+    assert.equal(sibling.events.filter(e => e.type === "user/message" && e.data.source?.clientInputId === poem.id).length, 0);
+    return { task, runs, deliveries, callback, answer };
+  });
+  state.grantsBeforeFollowUp = (await api(`/projects/${f.project.id}/grants`)).grants;
+  await turn(state, `也把 ${name} 加到这个项目里当普通成员吧，下回还要找它。`);
+  state.grantsAfterFollowUp = (await api(`/projects/${f.project.id}/grants`)).grants;
+  const grants = state.grantsAfterFollowUp.filter(g => g.memberId === worker.memberId); assert.equal(grants.length, 1); assert.ok(["view", "edit"].includes(grants[0].role));
+  assert.equal((await api(`/agents/${worker.id}`)).isSuperAgent, false);
+  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), state.cwd);
+  await save(join(output, `${state.id}.canonical.json`), proof);
+  state.task = { id: proof.task.id, status: proof.task.status, runId: proof.runs[0].id }; state.realModel = true;
+}
 async function run(state) {
   const poem = state.id === "original-project-poem", worker = f.workers[poem ? "poet" : "musician"];
   state.cwd = join(root, "runtime/long-collaboration-workspaces", runId, state.id); await mkdir(state.cwd, { recursive: true });
@@ -142,6 +180,7 @@ async function run(state) {
   const sentinelCwd = join(state.cwd, "idle-sibling"); await mkdir(sentinelCwd);
   const sibling = await observe((await rpc("session/create", { cwd: sentinelCwd })).sessionId);
   state.siblingSessionId = sibling.sessionId;
+  if (verbatim) return runVerbatimProject(state, worker, observer, sibling);
   if (poem) {
     state.workerBeforeGrant = await workerAccess(worker, [403, 404]);
     const discovery = await turn(state, `只读查找项目“${f.project.name}”的准确名称和ID；再用workspace list kind=agents、query=${f.id}、limit=1分页列出匹配的普通worker，沿nextCursor直到hasMore=false，不跳页。不要写入。`);
