@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Fresh real-DSH acceptance; Human requests only seed/read canonical evidence.
- * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,drive,extension]
+ * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,knowledge-cancel,drive,extension]
  * node native-capabilities-acceptance.mjs --prepare | --run | --list
  * --run requires DSH_CAPABILITIES_PROVIDER_LOG for the real Knowledge Worker case.
  * No runtime credentials enter prompts, stdout, or the model's working directory.
@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audit.mjs";
 
-const cases = ["knowledge", "drive", "extension"];
+const cases = ["knowledge", "knowledge-cancel", "drive", "extension"];
 if (process.argv.includes("--list")) {
   console.log(JSON.stringify({ cases, executable: true, status: "not-run", verification: "real DSH model + native tools + canonical effects" }));
   process.exit(0);
@@ -209,9 +209,50 @@ async function knowledge(state) {
   return verifyKnowledge(completed, initialPending, providerLog, initialLogLength);
 }
 
-// Verification-only SQL reads the task-owned isolated databases. It is never
-// exposed to the model and does not use a Human API to open an Agent session.
-async function verifyKnowledge(completed, initialPending, providerLog, initialLogLength = 0) {
+async function knowledgeCancellation(state) {
+  const requestId = `${runId}-cancel`;
+  const question = `请依据文件 ${f.filename} 分析验收记录 ${f.id}，逐项说明其中事实、来源、可验证边界和未知事项，给出详细分析及引用。`;
+  const args = `mode=qa，clientRequestId=${requestId}，question=${JSON.stringify(question)}`;
+  const source = `先用 kb list（kbIds=[${JSON.stringify(f.knowledge.id)}]）取本轮 sourceRef，sourceRefs 只包含这个 source`;
+  const {quote, sql} = await knowledgeEvidenceReader();
+  const read = async () => (await sql(`SELECT JSON_OBJECT('turnId',id,'sessionId',session_id,'attemptId',current_attempt_id,'status',status,'started',started_at IS NOT NULL) FROM knowledge_qa_turns WHERE workspace_id=${quote(workspaceId)} AND idempotency_key=${quote(requestId)}`))[0];
+  let running, observing = true;
+  const observed = [];
+  const monitor = (async () => {
+    while (observing) {
+      const row = await read();
+      if (row && observed.at(-1)?.status !== row.status) observed.push({...row, observedAt: new Date().toISOString()});
+      if (row?.status === "generating") running = row;
+      await new Promise(resolve => setTimeout(resolve, 200));
+    }
+  })();
+  let started;
+  try {
+    started = await modelTurn(state, `请先启动一次托管知识问答，再立即取消它。${source}；先用 kb ask，${args}。收到 pending 后，在本轮立即用完全相同的参数加 cancel=true 取消；不等答案、不自行代答、不创建第二次请求。`);
+  } finally { observing = false; await monitor; }
+  const asks = successful(started, "kb", "ask").filter(x => x.input?.clientRequestId === requestId);
+  const pending = asks.find(x => !x.input?.cancel)?.value;
+  const receipt = asks.find(x => x.input?.cancel === true)?.value;
+  await writePrivate(join(output, "knowledge-cancel.observed.json"), {pending, receipt, observed});
+  assert.equal(pending?.status, "pending", "Cancellation must start from an actual pending Worker request");
+  for (const key of ["sessionId", "turnId", "attemptId"]) assert.ok(typeof pending[key] === "string" && pending[key].length > 0);
+  assert.ok(running?.started, "Actual Knowledge Worker must enter generation; a queue-only cancel does not cover this case");
+  assert.equal(receipt?.status, "canceled");
+  assert.equal(receipt.turnId, pending.turnId); assert.equal(receipt.attemptId, pending.attemptId);
+  const cancelPrompt = `再次取消刚才的知识问答，核对结果。${source}，使用 kb ask，${args}，cancel=true。保持原 requestId 和问题，不创建新的问答。`;
+  // Repeat via the real Agent API; a late Worker result must not resurrect the turn.
+  const repeated = await modelTurn(state, cancelPrompt);
+  const replay = successful(repeated, "kb", "ask").find(x => x.input?.clientRequestId === requestId && x.input?.cancel === true)?.value;
+  assert.equal(replay?.status, "canceled"); assert.equal(replay.attemptId, pending.attemptId);
+  assert.equal(replay.turnId, pending.turnId); assert.ok(!replay.answer); assert.equal(replay.citations?.length || 0, 0);
+  const after = await read(); assert.equal(after.status, "canceled"); assert.equal(after.attemptId, pending.attemptId);
+  await http(`/knowledge-qa/sessions/${pending.sessionId}/turns/${pending.turnId}/replay`, {statuses: [404]});
+  const proof = {pending, running, observed, receipt, replay, after, verification: "real DSH/DeepSeek + actual Knowledge Worker generation + native cancel/replay + canonical isolated SQL readback"};
+  await writePrivate(join(output, "knowledge-cancel.canonical.json"), proof);
+  return {sessionId: pending.sessionId, turnId: pending.turnId, attemptId: pending.attemptId, observedGenerating: true, status: after.status, repeatedCancelIdempotent: true};
+}
+
+async function knowledgeEvidenceReader() {
   const receipt = JSON.parse(await readFile(join(root, "evidence/server-process.json"), "utf8"));
   const {coreSchema, resourceSchema} = receipt;
   assert.match(coreSchema, /^loop_[a-z0-9_]+$/); assert.match(resourceSchema, /^loop_[a-z0-9_]+$/);
@@ -221,6 +262,13 @@ async function verifyKnowledge(completed, initialPending, providerLog, initialLo
     const {stdout} = await promisify(execFile)("mysql", ["--protocol=TCP", "-h", "127.0.0.1", "-P", "14329", "-u", "root", "--batch", "--raw", "-N", coreSchema, "-e", query], {timeout: 30_000, maxBuffer: 1 << 20});
     return stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   };
+  return {coreSchema, resourceSchema, quote, sql};
+}
+
+// Verification-only SQL reads the task-owned isolated databases. It is never
+// exposed to the model and does not use a Human API to open an Agent session.
+async function verifyKnowledge(completed, initialPending, providerLog, initialLogLength = 0) {
+  const {resourceSchema, quote, sql} = await knowledgeEvidenceReader();
   const [retained] = await sql(`SELECT JSON_OBJECT('sessionId',t.session_id,'turnId',t.id,'attemptId',t.current_attempt_id,'status',t.status,'requestId',t.idempotency_key,'answer',t.agent_answer_text,'agentId',a.agent_id,'owner',a.owner_user_id,'sponsor',a.sponsor_user_id,'executionMessageId',a.execution_message_id,'originRecorded',a.origin_execution_id <> '', 'rootMessageId',s.root_message_id) FROM knowledge_qa_turns t JOIN knowledge_qa_agent_attempts a ON a.workspace_id=t.workspace_id AND a.session_id=t.session_id JOIN knowledge_qa_sessions s ON s.workspace_id=t.workspace_id AND s.id=t.session_id WHERE t.workspace_id=${quote(workspaceId)} AND t.id=${quote(completed.turnId)} AND t.session_id=${quote(completed.sessionId)}`);
   assert.ok(retained); assert.equal(retained.status, "completed"); assert.equal(retained.attemptId, completed.attemptId);
   assert.equal(retained.requestId, completed.clientRequestId); assert.equal(retained.answer, completed.answer); assert.equal(retained.agentId, agentId);
@@ -333,8 +381,8 @@ for (const id of selected) {
     state.resumedFrom = { path: resumeKnowledge.path, sha256: resumeKnowledge.reportSHA256 };
     state.resumedRequestId = resumeKnowledge.requestId;
   }
-  await mkdir(state.cwd, { recursive: true, mode: 0o700 }); state.startedAt = new Date().toISOString();
-  try { state.evidence = await ({ knowledge, drive, extension })[id](state); state.status = "passed"; }
+  await mkdir(state.cwd, { recursive: true, mode: 0o700 }); state.startedAt = new Date().toISOString(); state.status = "running"; await save();
+  try { state.evidence = await ({ knowledge, "knowledge-cancel": knowledgeCancellation, drive, extension })[id](state); state.status = "passed"; }
   catch (error) { state.status = "failed"; state.error = safe(error.stack || error); }
   state.finishedAt = new Date().toISOString(); await save();
   console.log(JSON.stringify({ id, status: state.status, realModel: state.realModel, reportPath }));
