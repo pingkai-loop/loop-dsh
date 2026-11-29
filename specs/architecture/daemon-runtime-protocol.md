@@ -113,7 +113,7 @@ Turn outcome kinds include `completed`, `aborted`, `interrupted`, `error`, `bloc
 Notifications are sent inside the stream's `session.rpc` envelope:
 
 - `session.input-surfaced`: `{sessionId, clientInputId, messageId, eventSeq}` after the transcript is flushed. `eventSeq` refers to the corresponding streamed user-message event.
-- `session.status`: `{sessionId, status:"running"|"idle"}`. Errors are represented by terminal events, not an invented `status:"error"` value.
+- `session.status`: `{sessionId, status:"running"|"idle"}`. Host-created root sessions report their current status at admission and subsequent transitions, including in `local_only` mode. This content-free lifecycle signal prevents native idle retirement from removing tools during local execution; it does not authorize transcript upload or an inbound delivery. Errors are represented by terminal events, not an invented `status:"error"` value.
 - `session.event`: `{sessionId, event:{type, seq, time, data}}`, with monotonically increasing stream event sequence. Events include `user/message`, assistant streaming/final messages, tool calls/results, and `turn/end` with a structured reason. Subagent lifecycle notifications preserve parent/child identity.
 
 On resume, input-status is reconstructed from persistent inbox and transcript records. The daemon retains delivery ownership and performs replay/reconciliation; the plugin does not introduce a second delivery-journal database.
