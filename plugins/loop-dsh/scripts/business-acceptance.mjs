@@ -5,6 +5,8 @@
  * --prepare: create isolated synthetic fixtures, no model requests.
  * --run: use live-host-turn.mjs against the real DSH public API, then read Loop.
  * DSH_BUSINESS_ROOT is required; DSH_BUSINESS_CASES optionally selects IDs.
+ * DSH_BUSINESS_SESSION_MODE=journey preserves each scenario group's conversation;
+ * the default fresh mode independently checks each checkpoint without prior context.
  * Each run writes a private report. Fixtures and sessions are preserved.
  */
 import assert from "node:assert/strict";
@@ -133,6 +135,9 @@ const evidence = join(root, "evidence", runId); await mkdir(evidence, { recursiv
 const requested = process.env.DSH_BUSINESS_CASES?.split(",").map(s => s.trim()).filter(Boolean);
 if (requested) for (const id of requested) assert.ok(checkpointIds.includes(id), `Unknown checkpoint: ${id}`);
 const selected = new Set(requested || checkpointIds);
+const sessionMode = process.env.DSH_BUSINESS_SESSION_MODE || "fresh";
+assert.ok(["fresh", "journey"].includes(sessionMode), "Unknown business session mode");
+const journeySessions = new Map();
 // The acceptance server supports a persistent resource database, but other
 // runs may use its ephemeral default. Check retained fixtures before models.
 if ([...selected].some(id => /document|permission-check/.test(id))) {
@@ -140,7 +145,7 @@ if ([...selected].some(id => /document|permission-check/.test(id))) {
   assert.equal(liveDoc.status, 200, "Document fixture no longer exists. Preserve this fixture/report, prepare a new isolated fixture after the last test-server restart, then rerun; do not count missing setup data as a product pass.");
 }
 const report = { runId, fixtureId: f.fixtureId, startedAt: new Date().toISOString(), verificationLevel: "real-model-dsh-business",
-  realModel: false, requiresRealModel: true, server, workspaceId, agentId, cases: [], constraints: ["Requires real configured provider; no model mocks", "Super Agent authority follows its active owner; all business actors remain the Agent"] };
+  realModel: false, requiresRealModel: true, sessionMode, server, workspaceId, agentId, cases: [], constraints: ["Requires real configured provider; no model mocks", "Super Agent authority follows its active owner; all business actors remain the Agent"] };
 const documentText = node => typeof node === "string" ? node : Array.isArray(node) ? node.map(documentText).join("\n") : node && typeof node === "object" ? (node.text || "") + documentText(node.content || []) : "";
 const projectedMessageIds = new Set(f.projectedMessageIds || []);
 const messages = async scope => {
@@ -170,14 +175,18 @@ const waitFor = async (fn, timeoutMs = 30_000) => {
 };
 const modelTurn = async (id, prompt) => {
   const turnPath = join(evidence, `${id}.private-turn.json`);
-  const cwd = join(root, "workspaces", runId, id); await mkdir(cwd, { recursive: true });
+  const group = sessionMode === "journey" ? id.slice(0, id.lastIndexOf(".")) : id;
+  const previousSession = journeySessions.get(group);
+  const cwd = join(root, "workspaces", runId, group); await mkdir(cwd, { recursive: true });
   const marker = `DONE_${randomUUID().replaceAll("-", "")}`;
   const env = { ...process.env, DSH_LAUNCH_URL_FILE: launchPath, DSH_TEST_CWD: cwd,
     DSH_TEST_PROMPT: `${prompt}\n${BUSINESS_TOOL_GUIDANCE}`,
     DSH_TEST_COMPLETION_ONLY: "1",
     DSH_TEST_EXPECT: marker, DSH_TEST_REPORT: turnPath, DSH_TEST_TIMEOUT_MS: process.env.DSH_TEST_TIMEOUT_MS || "240000" };
-  // Every case is a newly created real DSH session.
+  // Start clean unless the explicitly reported journey mode retains the same
+  // scenario's source conversation. Different groups never share a session.
   delete env.DSH_SESSION_ID; delete env.DSH_BASE_URL; delete env.DSH_AUTH_COOKIE_FILE;
+  if (previousSession) env.DSH_SESSION_ID = previousSession;
   const status = await new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [join(scripts, "live-host-turn.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
     let bytes = 0; const consume = chunk => { bytes += chunk.length; if (bytes > (1 << 20)) child.kill("SIGTERM"); };
@@ -186,6 +195,7 @@ const modelTurn = async (id, prompt) => {
   });
   let turn;
   try { turn = JSON.parse(await readFile(turnPath, "utf8")); } catch { throw new Error(`DSH driver exited ${status.code}/${status.signal} without a turn report`); }
+  if (sessionMode === "journey" && turn.sessionId) journeySessions.set(group, turn.sessionId);
   if (turn.events?.some(event => event.type === "assistant/message" || event.type === "session-log-deepseek/delivery-accepted")) report.realModel = true;
   assert.equal(status.code, 0, safe(turn.error || `DSH driver exit ${status.code}/${status.signal}`));
   assert.equal(turn.status, "passed");
