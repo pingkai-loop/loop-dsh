@@ -171,10 +171,11 @@ try {
   assert.ok(unwatch.some(c => c.data.name === "mcp__loop__notification_set" && argsOf(c).wake_state === "no-wake"));
   const disabled = await policy(); assert.equal(disabled.agents.find(a => a.agentId === agent)?.wakeState, "no-wake"); assert.deepEqual(disabled.self, before.self);
   const silent = await send(`${runId}-UNWATCHED 普通更新，不包含 mention。`);
-  const diagnostic = await api(`/messages/${silent.id}/delivery`);
-  // Scope eligibility and runtime wake are different native projections.
-  // Assert no wake, then verify absence in the original host inbox below.
-  assert.ok(!diagnostic.agents.some(a => a.agentId === agent && ["would_start_agent", "would_deliver_running_agent"].includes(a.wakeStatus)));
+  // Task history is canonical; generic channel/DM delivery diagnostics do
+  // not expose Task messages. Verify the committed update and the actual
+  // host inbox after a subsequent explicit mention completes.
+  const history = await api(`/scopes/${scope}/messages?limit=100`);
+  assert.ok(history.messages.some(m => m.id === silent.id && m.content === silent.content));
   const mentioned = await send(`${runId}-MENTION [@coordinator](/mentions/agent/${agent}) 请在本地确认此标记。`);
   const mentionProof = await callback(observer, mentioned);
   assert.equal(inputs(observer).filter(e => e.data.source.clientInputId === silent.id).length, 0);
