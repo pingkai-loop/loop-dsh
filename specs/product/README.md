@@ -20,6 +20,8 @@ A native Super Agent acts with its owner's current Loop business authority, incl
 
 Settings uses the host's authenticated owner-only DSH connection RPC. The browser does not receive the daemon control token or call daemon-internal endpoints.
 
+Loop resource references in local DSH answers open through the host's public Sidebar resource extension and its existing Browser tab. The plugin forwards the original session's server/workspace plus the `/mentions/...` reference to Loop's workspace-qualified browser entry. Loop resolves the resource and applies its normal browser authentication and server authorization. The plugin does not probe resource permissions or maintain a resource-kind routing table. Original navigation context comes from the daemon-provided session context or existing sync journal metadata, never the currently selected workspace as a guess for an old session.
+
 Normal releases contain the native headless archives for macOS, Linux and Windows on x64 and ARM64. Explicit platform acceptance artifacts declare their single `os`/`cpu` restriction. Missing or corrupt bundled artifacts are installation errors; the plugin reports them rather than silently downloading a replacement. Source/development packages without a bundle retain the bootstrap-advertised download path when `autoDownloadBinary` is enabled. The independent executable is not a Node native addon and installs without `postinstall` compilation.
 
 ### Disconnect and Reconnect

@@ -186,6 +186,7 @@ JSON</code></pre>
 
 <section id="knowledge"><h2>读写知识与文档</h2>
 <p>知识接口提供目录发现、检索、直接读取、问答和编辑等能力，可按目标选用；已知文档可直接读取，资源未知时可查询目录或检索。不清楚入口时，<code>kb --help</code> 提供当前动作。返回的引用和版本用于追溯来源及处理并发修改，资源 ID 本身不授予权限。</p>
+<p>Loop 的资源引用使用 <code>/mentions/...</code> 路径，例如 <code>[文档标题](/mentions/doc/docId)</code>。DSH 插件把点击交给宿主 Browser，打开原会话所属的 <code>/w/{workspaceId}/mentions/...</code>；Loop 解析资源及文档的实际归属。浏览器沿用正常 Loop 登录与权限检查，不携带 Agent 或 OAuth 令牌。插件不把这些引用当成本地文件，也不先判断资源是否可读。</p>
 <pre><code>{"argv":["kb","tree"],"input":{"kbId":"kb_example","limit":20}}
 {"argv":["kb","read"],"input":{"ref":"doc_example","format":"markdown","maxBytes":16384}}
 {"argv":["kb","search"],"input":{"query":"插件登录流程","kbIds":["kb_example"],"topK":5}}</code></pre>

@@ -1,5 +1,5 @@
 import { createElement as h, useEffect, useRef, useState } from "react";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import type { ConnectionView } from "./connection-ui.js";
 import type { LocalSessionView } from "./service.js";
 import type { HostSessionBinding, SessionAssociation, SessionAssociationPreview } from "./local-turn-sync.js";
@@ -17,6 +17,7 @@ export const en = {
   serverRevoked: "Loop server authorization was revoked. Sign in again.",
   serverUnknown: "Local runtime attached; Loop server connection is not confirmed",
   openWorkspace: "Open Loop workspace",
+  openingResource: "Opening Loop resource…", resourceUnavailable: "Could not open this Loop resource.",
   upgrade: "Upgrade Loop Daemon", upgradeHelp: "Use Loop’s native updater, then reconnect. Other Loop sessions follow the updater’s normal restart behavior.",
   cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent",
   sync: "New sessions sync to Loop. Sessions set to local only: {count}.",
@@ -52,6 +53,7 @@ export const zh: Record<keyof typeof en, string> = {
   serverRevoked: "Loop 服务器授权已撤销，请重新登录。",
   serverUnknown: "本地运行时已接入，尚未确认 Loop 服务器连接",
   openWorkspace: "打开 Loop 工作区",
+  openingResource: "正在打开 Loop 资源…", resourceUnavailable: "无法打开此 Loop 资源。",
   upgrade: "升级 Loop Daemon", upgradeHelp: "使用 Loop 原生升级程序后重新连接；其他 Loop 会话按原生升级流程重启。",
   cancelled: "已取消登录", error: "连接失败", workspace: "工作区", agent: "Agent",
   sync: "新会话默认同步到 Loop。已设置为仅本地的会话：{count}。",
@@ -83,8 +85,9 @@ interface ClientContext {
   locale: { register(namespace: string, values: object): () => void; bind(namespace: string): (key: LocaleKey) => string };
   slots: {
     inject(name: string, setup: () => unknown): unknown;
-    register(options: object, component: typeof LoopPanel): unknown;
+    register<P extends object>(options: object, component: (props: P) => ReactNode): unknown;
   };
+  sidebarRightTabs: { register(definition: object): () => void };
   connection: { rpc: { call(channel: string, endpoint: string, payload: object, signal?: AbortSignal): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> } };
 }
 
@@ -305,7 +308,51 @@ export function LoopPanel({ t, call }: PanelProps) {
   );
 }
 
-export const inject = ["slots", "locale", "connection"];
+/** DSH's public file-resource grammar preserves a rooted Markdown link after the session ID. */
+export function loopReferenceAddress(address: string): { dshSessionId: string; path: string } | undefined {
+  const match = /^dsh-resource:\/\/file\/session\/([^/?#]+)\/(\/mentions\/[^?#]+)$/.exec(address);
+  if (!match) return;
+  try {
+    const dshSessionId = decodeURIComponent(match[1]!);
+    const path = match[2]!.split("/").map(decodeURIComponent).join("/");
+    if (!dshSessionId || /[/\\\u0000-\u001f]/.test(dshSessionId) || /[\\\u0000-\u001f]/.test(path)) return;
+    return { dshSessionId, path };
+  } catch { return; }
+}
+
+export function loopReferenceUrl(origin: { serverUrl: string; workspaceId: string }, path: string): string {
+  const base = new URL(origin.serverUrl);
+  if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash || !origin.workspaceId || !path.startsWith("/mentions/")) throw new Error("Invalid Loop resource origin");
+  const prefix = `${base.pathname.replace(/\/+$/, "")}/w/${encodeURIComponent(origin.workspaceId)}/mentions/`;
+  const url = new URL(`${base.origin}${prefix}${path.slice("/mentions/".length)}`);
+  if (!url.pathname.startsWith(prefix) || url.search || url.hash) throw new Error("Invalid Loop resource reference");
+  return url.href;
+}
+
+interface ReferencePanelProps extends PanelProps {
+  useTabInfo(): { tab: { navigation: { address: string }; signal: AbortSignal; actions: {
+    openTab(kind: string, options: { params: { url: string }; replaceTab: boolean }): void;
+  } } };
+}
+
+function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): ReactNode {
+  const { tab } = useTabInfo();
+  const [error, setError] = useState("");
+  useEffect(() => {
+    const lifetime = new AbortController();
+    const signal = AbortSignal.any([tab.signal, lifetime.signal]);
+    void (async () => {
+      const reference = loopReferenceAddress(tab.navigation.address);
+      if (!reference) throw new Error(t("resourceUnavailable"));
+      const origin = await call<{ serverUrl: string; workspaceId: string }>("session-resource-origin", { dshSessionId: reference.dshSessionId }, signal);
+      if (!signal.aborted) tab.actions.openTab("browser", { params: { url: loopReferenceUrl(origin, reference.path) }, replaceTab: true });
+    })().catch(failure => { if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); });
+    return () => lifetime.abort();
+  }, [tab.navigation.address, tab.signal, tab.actions, call, t]);
+  return h("p", { role: error ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, error ? `${t("resourceUnavailable")} ${error}` : t("openingResource"));
+}
+
+export const inject = ["slots", "locale", "connection", "sidebarRightTabs"];
 export function apply(ctx: ClientContext): void {
   const namespace = "loopDsh.connection";
   ctx.effect(() => ctx.locale.register(namespace, { en, zh }), "loop-dsh: dictionaries");
@@ -319,6 +366,14 @@ export function apply(ctx: ClientContext): void {
     name: "settings.section", id: "loop-dsh", order: 35, label: () => t("title"),
     locale: namespace, inject: () => ({ call }),
   }, LoopPanel));
+  const referenceType = "@pingkai/loop-dsh/reference";
+  ctx.effect(() => ctx.sidebarRightTabs.register({
+    id: referenceType, kind: "loop-reference", patterns: ["dsh-resource://file/session/*//mentions/**"],
+    canOpen: (address: string) => Boolean(loopReferenceAddress(address)), title: () => "Loop",
+  }), "loop-dsh: resource references");
+  ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
+    name: "sidebar.right.pane.tab", key: referenceType, locale: namespace, inject: () => ({ call }),
+  }, LoopReferencePanel));
 }
 
 export default { inject, apply };

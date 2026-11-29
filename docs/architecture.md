@@ -47,6 +47,7 @@ Repository workspace root delegates build/typecheck/test scripts to `plugins/loo
 | `plugins/loop-dsh/src/local-turn-sync.ts` | Bridges local DSH session turns to `/api/internal/runtimes/deepseek-harness/{bindings,local-turns}` while honoring `local_only` privacy mode and `loop-runtime` echo suppression. |
 | `plugins/loop-dsh/src/cli.ts` | Standalone `loop-dsh` CLI (`status`, `configure`, `login`, `connect`, `sync-mode`, `upgrade`, `disconnect`). |
 | `plugins/loop-dsh/src/client.ts` / `connection-ui.ts` | DSH Settings → Loop and its owner-authenticated DSH connection RPC. Browser UI never receives the daemon control token. |
+| Resource reference navigation in `client.ts` / `service.ts` | Public Sidebar resource handler forwards `/mentions/...` to Loop's browser entry using the original session's native server/workspace metadata. Loop owns resource parsing, readers and authorization; the host's existing Browser owns rendering and browser login. |
 | `skills/loop-dsh/SKILL.md` | Agent skill teaching attached DSH sessions how to use `loop exec` and Loop MCP tools. |
 
 ## 3. Local File Locations

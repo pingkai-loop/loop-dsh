@@ -32,7 +32,7 @@ export class ConnectionUiController {
   private mutation?: string;
   private closed = false;
 
-  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode">) {}
+  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode">) {}
 
   private async snapshot(): Promise<ConnectionView> {
     return { status: await this.service.getStatus(), login: { ...this.login } };
@@ -89,6 +89,10 @@ export class ConnectionUiController {
       switch (endpoint) {
         case "status": return { ok: true, value: await this.snapshot() };
         case "sessions": return { ok: true, value: await this.service.listLocalSessions() };
+        case "session-resource-origin": {
+          if (typeof input.dshSessionId !== "string" || !input.dshSessionId.trim()) throw new Error("dshSessionId is required");
+          return { ok: true, value: await this.service.sessionResourceOrigin(input.dshSessionId) };
+        }
         case "session-association-resolve": {
           if (typeof input.dshSessionId !== "string" || !input.dshSessionId.trim()) throw new Error("dshSessionId is required");
           const association = parseAssociation(input.association, true);

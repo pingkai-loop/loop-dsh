@@ -160,6 +160,8 @@ export interface DshSessionEvent {
 }
 
 export interface SessionRuntimeContext {
+  serverUrl?: string;
+  workspaceId?: string;
   hostSessionOnly?: boolean;
   agentId: string;
   loopScopeKey: string;
@@ -674,6 +676,8 @@ export class RuntimeBridge {
           }
           stream.sessionId = sessionId;
           const context: SessionRuntimeContext = {
+            serverUrl: stream.serverUrl,
+            workspaceId: stream.workspaceId,
             hostSessionOnly: stream.hostSessionOnly,
             agentId: stream.agentId,
             loopScopeKey: stream.loopScopeKey,
