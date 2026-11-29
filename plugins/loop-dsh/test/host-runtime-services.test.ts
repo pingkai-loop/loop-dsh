@@ -175,6 +175,9 @@ test("loop_exec runs literal argv with isolated credentials and keeps nonzero ex
     const failed = await tool.execute({ argv: ["fail"] }, { signal: new AbortController().signal });
     assert.equal(failed.exitCode, 7);
     assert.match(failed.stderr, /expected failure/);
+    const future = await tool.execute({ argv: ["future-capability", "execute"], input }, { signal: new AbortController().signal });
+    assert.equal(future.exitCode, 0, "a prior rejection must not disable unrelated native actions");
+    assert.deepEqual(JSON.parse(future.stdout).argv, ["future-capability", "execute", JSON.stringify(input)], "the plugin must forward an unknown action and opaque request without a business allowlist");
     await assert.rejects(tool.execute({ argv: ["nul\0arg"] }, { signal: new AbortController().signal }), /literal string/);
     await release();
     await assert.rejects(tool.execute({ argv: [] }, { signal: new AbortController().signal }), /detached/);
