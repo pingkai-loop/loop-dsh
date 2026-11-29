@@ -710,7 +710,7 @@ export class RuntimeBridge {
             onInputSurfaced: (input) => {
               if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, "session.input-surfaced", { sessionId, ...input });
             },
-            onStatus: (status) => { if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, "session.status", { sessionId, status }); },
+            onStatus: (status) => { if (!stream.closed) this.sendNotification(streamId, "session.status", { sessionId, status }); },
             onNotification: (method, params) => { if (!stream.closed && (!stream.hostSessionOnly || this.isCurrentSyncedSourceSession(stream))) this.sendNotification(streamId, method, params); },
           });
           await stream.openingTask;
@@ -1215,7 +1215,7 @@ export function createCordisHostAdapter(
     const startRemote = () => {
       active = true;
       hadLoopTurn = true;
-      request.onStatus?.("running");
+      if (!request.hostSessionOnly) request.onStatus?.("running");
       for (const event of pending) publish(event);
       pending = [];
     };
@@ -1278,7 +1278,7 @@ export function createCordisHostAdapter(
     disposers.push(ctx.on("agent/status", ({ agent: sourceAgent, status }: { agent: DshAgentHandle; status: "idle" | "running" }) => {
       if (sourceAgent.session.id === request.sessionId && status === "idle" && hadLoopTurn && !disposed) {
         hadLoopTurn = false;
-        request.onStatus?.("idle");
+        if (!request.hostSessionOnly) request.onStatus?.("idle");
       }
     }));
     disposers.push(ctx.on("subagent/start", (info: Record<string, unknown>) => {
@@ -1384,9 +1384,15 @@ export function createCordisHostAdapter(
         const decision = await next();
         return decision.kind === "enter" && rejected.size ? { ...decision, messages: decision.messages.filter(message => !rejected.has(message.id)) } : decision;
       }) : undefined;
-      services.set(req.sessionId, async () => { stopReplyGuard?.(); await disposeServices?.(); });
+      // Native retirement needs local activity even when transcript sync is off.
+      // Observe only status; the reply observer owns authorized Loop content.
+      const stopStatus = req.hostSessionOnly && req.onStatus ? ctx.on?.("agent/status", ({ agent: sourceAgent, status }: { agent: DshAgentHandle; status: "idle" | "running" }) => {
+        if (sourceAgent.session.id === req.sessionId) req.onStatus?.(status);
+      }) : undefined;
+      services.set(req.sessionId, async () => { stopStatus?.(); stopReplyGuard?.(); await disposeServices?.(); });
       serviceRequests.set(req.sessionId, req);
       sessionAgents.set(req.sessionId, agent);
+      if (req.hostSessionOnly) req.onStatus?.(agent.status === "running" ? "running" : "idle");
       try {
         await restoreLiveDescendants(req.sessionId);
         if (disposed || serviceRequests.get(req.sessionId) !== req) {

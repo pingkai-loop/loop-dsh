@@ -128,7 +128,8 @@ test("source-session reply frames require current identity and synced privacy, i
     opened?.onInputSurfaced?.({ clientInputId: "source-ok", messageId: "old", eventSeq: 1 });
     opened?.onStatus?.("running"); opened?.onNotification?.("subagent.started", { private: "late metadata" });
     await tick(); await new Promise(resolve => setTimeout(resolve, 10));
-    assert.equal(fixture.frames.length, count, "changing privacy suppresses every delayed callback after input acceptance");
+    assert.equal(fixture.frames.length, count + 1, "private sessions report liveness without releasing conversation content");
+    assert.deepEqual(fixture.frames[count].envelope, { jsonrpc: "2.0", method: "session.status", params: { sessionId: "session-1", status: "running" } });
   } finally { releaseStatus?.(); await fixture.close(); }
 });
 
