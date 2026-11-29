@@ -16,17 +16,22 @@ const daemonLog = retireConfig ? await realpath(process.env.DSH_SOURCE_DAEMON_LO
 if (daemonLog) assert.ok(daemonLog.startsWith(join(root, "logs") + "/"), "Read only the isolated acceptance daemon log");
 const scripts = dirname(fileURLToPath(import.meta.url));
 const json = async path => JSON.parse(await readFile(path, "utf8"));
-const config = await json(join(root, "runtime/dsh-home/loop-dsh/config.json"));
-const account = await json(join(root, "runtime/test-account.json"));
-const fixture = await json(join(root, "runtime/business-fixtures.json"));
+const profile = process.env.DSH_SOURCE_PROFILE ? await realpath(process.env.DSH_SOURCE_PROFILE) : undefined;
+if (profile) assert.ok(profile.startsWith(join(root, "runtime") + "/"));
+const loopHome = profile ? join(profile, "loop") : join(root, "runtime/loop-home");
+const config = await json(profile ? join(profile, "dsh/loop-dsh/config.json") : join(root, "runtime/dsh-home/loop-dsh/config.json"));
+const account = await json(profile ? join(profile, "account.json") : join(root, "runtime/test-account.json"));
+const fixture = await json(profile ? join(profile, "source-fixtures.json") : join(root, "runtime/business-fixtures.json"));
+const discoverWorker = process.env.DSH_SOURCE_DISCOVER_WORKER_NAME === "1";
+if (discoverWorker) assert.ok(fixture.worker?.name);
 const server = `http://127.0.0.1:${process.env.DSH_BUSINESS_LOOP_PORT || "33429"}`;
 assert.equal(config.loopServerUrl, server);
-assert.equal(resolve(config.loopConfigDir), join(root, "runtime/loop-home"));
+assert.equal(resolve(config.loopConfigDir), loopHome);
 assert.equal(fixture.agentId, config.binding.agentId);
 assert.equal(fixture.workspaceId, config.binding.workspaceId);
 assert.ok(fixture.extendedReady && fixture.worker?.id && config.binding.isSuperAgent);
 const workspace = fixture.workspaceId, agent = fixture.agentId;
-const launchPath = join(root, "runtime/dsh-launch-url.txt");
+const launchPath = profile ? join(profile, "dsh-launch-url.txt") : join(root, "runtime/dsh-launch-url.txt");
 const launch = new URL((await readFile(launchPath, "utf8")).trim());
 assert.equal(launch.protocol, "http:"); assert.equal(launch.hostname, "127.0.0.1");
 assert.equal(launch.port, process.env.DSH_BUSINESS_DSH_PORT, "Require the exact isolated DSH port");
@@ -41,7 +46,7 @@ const report = { runId, status: "running", startedAt: new Date().toISOString(),
   verificationLevel: "real-model-dsh-exact-source", sessions: [], cases: [] };
 const save = async () => writeFile(join(evidence, "report.private.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 async function nativeBindings() {
-  const receipt = await json(join(root, "runtime/loop-home/run/daemon.json"));
+  const receipt = await json(join(loopHome, "run/daemon.json"));
   const url = new URL(receipt.baseURL);
   assert.equal(url.protocol, "http:"); assert.equal(url.hostname, "127.0.0.1");
   const response = await fetch(`${receipt.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {
@@ -118,6 +123,19 @@ async function modelTurn(item, prompt) {
   assert.equal(turn.status, "passed");
   const calls = turn.events.filter(e => e.type === "tool/call");
   await auditBusinessTools(calls, item.cwd);
+  if (discoverWorker) {
+    const directory = calls.filter(call => {
+      const args = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
+      return call.data.name === "loop_exec" && args.argv?.[0] === "workspace" && args.argv?.[1] === "list";
+    }).flatMap(call => {
+      const event = turn.events.find(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === call.data.callId);
+      return (event?.data?.message?.content || event?.data?.content || []).flatMap(block => {
+        try { const result = JSON.parse(block.text); return result.exitCode === 0 ? JSON.parse(result.stdout).data?.agents || [] : []; } catch { return []; }
+      });
+    });
+    assert.ok(directory.some(a => a.agentId === fixture.worker.id), "Name-based dispatch must discover the new workspace's actual worker");
+    assert.ok(!directory.some(a => a.agentId === fixture.previousWorkspaceWorkerId), "The old workspace worker must not leak into this directory");
+  }
   const sends = calls.filter(e => e.data.name === "mcp__loop__message_send").map(call => ({ call, args: typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments }));
   const targets = sends.filter(s => s.args.content === item.anchor).flatMap(anchor => {
     const accepted = turn.events.find(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === anchor.call.data.callId);
@@ -159,7 +177,8 @@ try {
     `先用 message_send 发一条无mention的根消息，正文严格为 ${item.anchor}。读取其返回的threadReplyTarget。` +
     (retireConfig
       ? `然后向这个准确的threadReplyTarget发送一次准备消息，正文严格为 source-ready-${item.label}，设置follow_replies:true，不要mention任何人。稍后主人会在这个话题里请worker回报结果。`
-      : `然后向这个准确的threadReplyTarget发送一次协作正文，并设置follow_replies:true；正文用结构化mention [@worker](/mentions/agent/${fixture.worker.id}) 联系worker。` +
+      : `然后向这个准确的threadReplyTarget发送一次协作正文，并设置follow_replies:true；` +
+        (discoverWorker ? `先在当前Loop工作区目录找到名称严格为“${fixture.worker.name}”的Agent，使用目录返回的真实Agent ID构造结构化mention联系worker。` : `正文用结构化mention [@worker](/mentions/agent/${fixture.worker.id}) 联系worker。`) +
         `给worker的工作指令是：立即用message_send在同一回复串发一条结果，正文为“[@coordinator](/mentions/agent/${agent}) ${item.reply}”；只发一次，不要再转发，不要创建其他话题。`) +
     `完成委派后结束当前回合，不轮询、不sleep。以后这个源会话收到该worker的Loop回调时，只在本地最终回答 ${item.ack}，不要再次调用发送工具，不继续派工。` +
     `业务信息仅来自Loop工具；不要使用shell、文件、数据库或其他会话；禁止换身份。`)));
@@ -234,7 +253,7 @@ try {
     assert.equal(incoming(item).filter(e => text(e).includes(other.reply)).length, 0, "Reply leaked to the other local root");
     const calls = item.observer.events.filter(e => e.type === "tool/call");
     await auditBusinessTools(calls, item.cwd);
-    const bindingFile = await json(join(root, "runtime/loop-home/run/daemon.json"));
+    const bindingFile = await json(join(loopHome, "run/daemon.json"));
     const daemonURL = new URL(bindingFile.baseURL);
     assert.equal(daemonURL.protocol, "http:"); assert.equal(daemonURL.hostname, "127.0.0.1");
     const response = await fetch(`${bindingFile.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {
@@ -276,6 +295,7 @@ try {
   assert.notEqual(items[0].report.canonical.scopeId, items[1].report.canonical.scopeId);
   report.cases = ["new-topic-without-placeholder-message", "two-independent-local-root-sessions", "real-worker-native-mention-return", "exact-source-no-cross-talk", "one-callback-and-completed-model-turn-per-source", "worker-and-coordinator-retain-own-identity"].map(name => ({ name, status: "passed" }));
   if (retireConfig) report.cases.push({ name: "real-callback-after-native-configuration-retirement", status: "passed" });
+  if (discoverWorker) report.cases.push({ name: "same-name-worker-discovered-and-dispatched-in-selected-workspace", status: "passed" });
   report.status = "passed";
 } catch (error) {
   report.status = "failed"; report.error = error.message; process.exitCode = 1;

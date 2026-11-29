@@ -168,7 +168,17 @@
         }
       },
       "status": "not-run",
-      "evidence": []
+      "evidence": [],
+      "nativeAutomations": [
+        {
+          "path": "plugins/loop-dsh/scripts/topic-cooperation-acceptance.mjs",
+          "scope": "Two owners, independent Daemons, overlapping topics, real reviews and revisions, exact source callbacks, canonical identities, native HTTP retry, privacy and member removal"
+        },
+        {
+          "path": "plugins/loop-dsh/scripts/fresh-workspace-acceptance.mjs",
+          "scope": "Same-owner fresh workspace OAuth switch and real-model empty name discovery; followed by source-session-acceptance.mjs with DSH_SOURCE_PROFILE and DSH_SOURCE_DISCOVER_WORKER_NAME=1 for actual same-name dispatch and replies"
+        }
+      ]
     },
     {
       "id": "original-song-assignment",

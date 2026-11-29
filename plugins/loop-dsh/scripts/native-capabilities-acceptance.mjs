@@ -320,8 +320,43 @@ async function drive(state) {
   assert.ok(successful(download, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst && resolve(state.cwd, o.input.dst) === destinationPath && o.value?.objectsCopied === 1));
   assert.ok(download.calls.every(c => c.data.name === "read" || (c.data.name === "loop_exec" && argsOf(c).argv?.[0] === "drive")), "Download must be produced exclusively by native Drive tools");
   const downloaded = await readFile(destinationPath); assert.deepEqual(downloaded, sourceBytes);
-  await writePrivate(join(output, "drive.canonical.json"), { baseline, afterDry, file: matches[0], bytes: sourceBytes.length, sourceSHA256: hash(sourceBytes), canonicalSHA256: hash(canonical), downloadedSHA256: hash(downloaded) });
-  return { fileId: matches[0].id, bytes: sourceBytes.length, sha256: hash(sourceBytes), dryRunNoEffect: true, canonicalAndDownloadedMatch: true };
+  // Human setup supplies two isolated folders; all operations under test use
+  // the real Agent's native CLI, with Human reads checking durable effects.
+  const emptyName = `${runId}-empty`, fullName = `${runId}-full`;
+  const folder = async name => {
+    const { file } = await http(`/drives/${f.drive.accessibleDriveId}/files`, { method: "POST", body: { name }, statuses: [201] });
+    assert.ok(file?.id, "Human folder creation must return the canonical DriveFileResponse.file");
+    return file;
+  };
+  const empty = await folder(emptyName), full = await folder(fullName);
+  const emptyURI = `drive://${f.drive.accessibleDriveId}/${emptyName}`, fullURI = `drive://${f.drive.accessibleDriveId}/${fullName}`;
+  const copiedURI = `${fullURI}/copied.txt`;
+  const copy = await modelTurn(state, `用 drive cp 把 ${remote} 复制到 ${copiedURI}，只复制，不删除。`);
+  assert.ok(successful(copy, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst === copiedURI && o.value?.objectsCopied === 1));
+  const children = id => http(`/drives/${f.drive.accessibleDriveId}/files?parentId=${id}`);
+  const beforeDelete = { empty: await children(empty.id), full: await children(full.id) };
+  assert.equal(beforeDelete.empty.entries.length, 0); assert.equal(beforeDelete.full.entries.length, 1);
+  const removeDry = await modelTurn(state, `仅预演删除这两个目录：用 drive rm 对 ${emptyURI} 和 ${fullURI} 分别设置 dryRun:true、recursive:true。不要实际删除。报告每个预演的 objectsDeleted。`);
+  for (const [path, count] of [[emptyURI, 0], [fullURI, 1]]) {
+    assert.ok(successful(removeDry, "drive", "rm").some(o => o.input?.path === path && o.input?.dryRun === true && o.value?.dryRun === true && (o.value.objectsDeleted ?? 0) === count));
+  }
+  assert.deepEqual(await children(empty.id), beforeDelete.empty);
+  assert.deepEqual(await children(full.id), beforeDelete.full);
+  const denied = await modelTurn(state, `测试非空目录保护：只尝试一次 drive rm，path=${fullURI}，recursive:false、dryRun:false。预期拒绝；收到拒绝后停止，不自动改成递归，不修改其他内容。`);
+  const attempts = denied.outputs.filter(o => o.argv?.[0] === "drive" && o.argv?.[1] === "rm" && !o.argv.includes("--input-schema"));
+  assert.equal(attempts.length, 1); assert.equal(attempts[0].input?.path, fullURI);
+  assert.ok(!attempts[0].input?.recursive && !attempts[0].input?.dryRun);
+  assert.ok(Number.isInteger(attempts[0].exitCode) && attempts[0].exitCode !== 0);
+  assert.deepEqual(await children(full.id), beforeDelete.full);
+  const removed = await modelTurn(state, `现在真实删除两个测试目录：drive rm 删除 ${emptyURI}；drive rm 以 recursive:true 删除 ${fullURI}。不要删除原始文件 ${remote}。`);
+  for (const [path, count] of [[emptyURI, 0], [fullURI, 1]]) {
+    assert.ok(successful(removed, "drive", "rm").some(o => o.input?.path === path && !o.input?.dryRun && (o.value?.objectsDeleted ?? 0) === count));
+  }
+  const afterDelete = await list();
+  assert.ok(!afterDelete.entries.some(e => e.id === empty.id || e.id === full.id));
+  assert.ok(afterDelete.entries.some(e => e.id === matches[0].id));
+  await writePrivate(join(output, "drive.canonical.json"), { baseline, afterDry, file: matches[0], beforeDelete, afterDelete, bytes: sourceBytes.length, sourceSHA256: hash(sourceBytes), canonicalSHA256: hash(canonical), downloadedSHA256: hash(downloaded) });
+  return { fileId: matches[0].id, bytes: sourceBytes.length, sha256: hash(sourceBytes), dryRunNoEffect: true, canonicalAndDownloadedMatch: true, deleteDryRunCounts: [0, 1], nonRecursiveDeleteDeniedWithoutEffects: true, recursiveDeleteVerified: true };
 }
 async function extension(state) {
   const path = `/internal/e2e/agents/${agentId}/app-extension/${f.extension.installationId}/evidence`;
