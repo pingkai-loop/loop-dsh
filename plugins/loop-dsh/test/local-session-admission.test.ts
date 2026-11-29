@@ -289,3 +289,32 @@ test("disposing local sync observation while ownership is loading prevents its w
     assert.equal(posts, 0);
   } finally { f.clean(); }
 });
+
+
+test("native stream retirement readmits only a live, previously admitted local session", async () => {
+  const f = fixture();
+  const attached: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const { dshSessionId: id } = JSON.parse(String(options?.body));
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id); f.ready(id);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await admission.ensure(f.agent);
+    f.contexts.delete("local");
+    await admission.recover("local");
+    assert.deepEqual(attached, ["local", "local"]);
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
+    await admission.recover("local");
+    await admission.recover("unknown");
+    assert.equal(attached.length, 2, "current and unknown sessions are not reopened");
+    f.contexts.delete("local");
+    f.agents.length = 0;
+    await admission.recover("local");
+    f.agents.push(f.agent);
+    f.configStore.update(config => ({ ...config, enabled: false }));
+    await admission.recover("local");
+    assert.equal(attached.length, 2, "host disposal and disconnect prevent recovery");
+  } finally { await admission.dispose(); f.clean(); }
+});

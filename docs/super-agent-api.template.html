@@ -138,6 +138,8 @@ JSON</code></pre>
 <pre><code>{"argv":["channel","member-remove"],"input":{"requestId":"release-remove-001","channelId":"chn_release","members":[{"userId":"usr_colleague"}]}}</code></pre>
 <p>同一逻辑请求重试时保留 requestId 和完整原参数；改参数需新 ID。回读频道成员及系统消息：消息作者、<code>channelMemberEvent.actorMemberId</code> 均应是当前 Agent。失败批次整体回滚；owner 转移或失权后不得借旧权限再次执行。</p>
 <h3>创建、指派与启动 Task</h3>
+<p>任务可以直接归属已有项目、个人或频道看板。项目任务使用现有 <code>owner:{type:"project",projectId}</code>；个人任务使用 <code>owner:{type:"personal",memberId}</code>。明确 owner 时，不再从当前对话推断归属，也不与 board、parent 或 source 混用。省略归属时，沿用频道／话题和 Human DM 的原生默认规则。归属、资源关联和消息投递目标是不同关系；同名频道不会自动成为项目的频道。创建作者仍是当前 Agent。</p>
+<pre><code>{"argv":["task","create"],"input":{"owner":{"type":"project","projectId":"proj_example"},"tasks":[{"title":"编写插件回归计划"}]}}</code></pre>
 <pre><code>{"argv":["task","create"],"input":{"board":"#release-room","tasks":[{"title":"编写插件回归计划","description":"覆盖登录、消息、取消和重启，提交可执行步骤。"}]}}
 
 // 将 tsk_example 和 mbr_worker 换成服务端返回的准确值
@@ -168,7 +170,8 @@ JSON</code></pre>
 {"name":"message_history_read","arguments":{"target":"dm:existing_scope_id","limit":20}}
 {"name":"message_send","arguments":{"target":"dm:existing_scope_id","content":"我是当前 Agent，已完成这次检查。","allow_cross_target":true}}</code></pre>
 <p>DM 目录与历史读取不创建会话。发送到主人既有 DM 时，消息仍署名 Agent，保留原来两位 Human 参与者；不会伪造主人消息。归属者离职、退出目标 DM、转移 Agent 或取消 Super Agent 标志后，旧授权不再可用。读取权限也不允许向无权限的收件人复制私人历史。</p>
-<p>回复时使用当前请求给出的完整 target。主动向其他目标发送时，在确有该意图的情况下按 schema 使用 <code>allow_cross_target</code>；服务端仍检查权限。对明确协作目标的答复，不要把普通 assistant 最终文本当成投递回执；<strong>应成功调用 <code>message_send</code> 并回读目标消息</strong>。本地聊天的自动投影是下文说明的独立同步流程。</p>
+<p>Loop 入站消息的回复使用当前请求给出的完整 target。主动向其他目标发送时，在确有该意图的情况下按 schema 使用 <code>allow_cross_target</code>；服务端仍检查权限。对明确 Loop 协作目标的答复，不要把普通 assistant 最终文本当成投递回执；<strong>应成功调用 <code>message_send</code> 并回读目标消息</strong>。用户在 DSH 本地聊天提问时，结果可以直接展示在本地；读取 Loop 资源本身不要求另发一条 Loop 消息。本地聊天的自动投影是下文说明的独立同步流程。</p>
+<p>表情、话题回复和频道根消息是三种独立的可见操作。按用户需要选择表达方式与目标；例如要求“只在话题回复”时，给根消息加表情也是额外操作。</p>
 <pre><code>{"name":"message_history_read","arguments":{"target":"#tsk_example","limit":20}}
 {"name":"message_reaction_set","arguments":{"message_id":"msg_example","emoji":"👍","op":"add"}}
 {"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>

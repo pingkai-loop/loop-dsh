@@ -195,6 +195,7 @@ export class LoopDshService {
       },
       hostAdapter: adapter,
       dshHome: options.dshHome,
+      onLocalSessionClosed: sessionId => { void this.localSessions?.recover(sessionId); },
       onStateChange: ({ connected }) => {
         if (connected) {
           void this.localSessions?.reconcile();

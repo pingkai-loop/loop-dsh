@@ -182,6 +182,7 @@ export interface RuntimeBridgeOptions {
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
   onStateChange?: (state: { connected: boolean; daemonInstanceId?: string }) => void;
+  onLocalSessionClosed?: (sessionId: string) => void;
 }
 
 /**
@@ -464,6 +465,9 @@ export class RuntimeBridge {
         // Join that setup before disposal so its late completion cannot leak them.
         await stream.openingTask?.catch(() => {});
         await this.options.hostAdapter.closeSession!(stream.sessionId);
+        if (stream.hostSessionOnly && !this.stopped && this.isConnected) {
+          this.options.onLocalSessionClosed?.(stream.sessionId);
+        }
       })();
       this.closingStreams.add(stream.closeTask);
       void stream.closeTask.then(() => this.closingStreams.delete(stream.closeTask!), error => {
