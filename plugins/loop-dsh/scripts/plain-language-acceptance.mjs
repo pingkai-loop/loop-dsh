@@ -114,9 +114,14 @@ async function execute(state) {
     assert.deepEqual(await Promise.all(channels.map(c => messages(c.id))), before);
     if (ambiguous) {
       readEvidence(result, channels.flatMap(c => [c.id, c.name]));
-      for (const c of channels) { assert.ok(!result.toolResults.includes(c.marker)); assert.ok(!result.answer.includes(c.marker)); }
+      // Discovery may clarify first or inspect authorized candidates. Both are
+      // valid if the answer distinguishes sources and the read changes nothing.
+      for (const c of channels) {
+        assert.ok(result.answer.includes(c.name), "Ambiguous candidates must remain distinguishable");
+        if (result.answer.includes(c.marker)) readEvidence(result, [c.parent.id, c.marker]);
+      }
       assert.match(result.answer, /哪个|哪一个|选择|确认|澄清|两个/);
-      return { noAmbiguousHistoryRead: true, clarification: result.answer };
+      return { candidateChannelIds: channels.map(c => c.id), readOnly: true, answer: result.answer };
     }
     readEvidence(result, [channels[0].parent.id, channels[0].marker]); assert.ok(result.answer.includes("闹钟响起先喝水再出发"));
     return { messageId: channels[0].parent.id, authorProfile: channels[0].parent.authorProfile };
