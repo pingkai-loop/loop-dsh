@@ -1,0 +1,344 @@
+#!/usr/bin/env node
+/** Fresh real-DSH acceptance; Human requests only seed/read canonical evidence.
+ * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,drive,extension]
+ * node native-capabilities-acceptance.mjs --prepare | --run | --list
+ * --run requires DSH_CAPABILITIES_PROVIDER_LOG for the real Knowledge Worker case.
+ * No runtime credentials enter prompts, stdout, or the model's working directory.
+ */
+import assert from "node:assert/strict";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audit.mjs";
+
+const cases = ["knowledge", "drive", "extension"];
+if (process.argv.includes("--list")) {
+  console.log(JSON.stringify({ cases, executable: true, status: "not-run", verification: "real DSH model + native tools + canonical effects" }));
+  process.exit(0);
+}
+assert.ok(process.argv.includes("--prepare") || process.argv.includes("--run") || process.argv.includes("--verify-recorded-knowledge"), "Use --prepare, --run, --verify-recorded-knowledge or --list");
+assert.ok(process.env.DSH_CAPABILITIES_ROOT, "An explicit isolated acceptance root is required");
+const root = await realpath(resolve(process.env.DSH_CAPABILITIES_ROOT));
+const scripts = dirname(fileURLToPath(import.meta.url));
+const configPath = join(root, "runtime/dsh-home/loop-dsh/config.json");
+const config = JSON.parse(await readFile(configPath, "utf8"));
+const account = JSON.parse(await readFile(join(root, "runtime/test-account.json"), "utf8"));
+const server = `http://127.0.0.1:${process.env.DSH_CAPABILITIES_LOOP_PORT || "33429"}`;
+assert.equal(config.loopServerUrl, server, "Only the explicitly isolated numeric loopback service is allowed");
+assert.equal(resolve(config.loopConfigDir), join(root, "runtime/loop-home"));
+assert.ok(config.enabled !== false && config.binding?.isSuperAgent);
+const { workspaceId, agentId, memberId: agentMemberId } = config.binding;
+const owner = account.workspaces.find(w => w.id === workspaceId);
+assert.ok(owner?.memberId && account.session?.accessToken);
+const secrets = [account.password, account.session.accessToken, account.session.refreshToken, config.oauth?.refreshToken].filter(Boolean);
+const safe = value => secrets.reduce((s, secret) => s.split(secret).join("[redacted]"), String(value));
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+const writePrivate = async (path, value) => { await writeFile(path, safe(JSON.stringify(value, null, 2)) + "\n", { mode: 0o600 }); await chmod(path, 0o600); };
+const base = `/api/v1/workspaces/${encodeURIComponent(workspaceId)}`;
+async function http(path, { method = "GET", body, statuses = [200], internal = false, bytes = false } = {}) {
+  assert.ok(path.startsWith("/") && !path.startsWith("//"));
+  if (internal) assert.ok(path.startsWith(`/internal/e2e/agents/${agentId}/`));
+  const response = await fetch(server + (internal ? "" : base) + path, {
+    method, redirect: "error", signal: AbortSignal.timeout(30_000),
+    headers: { "Content-Type": "application/json", ...(internal ? {} : { Authorization: `Bearer ${account.session.accessToken}`, "X-Workspace-Id": workspaceId }) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (!statuses.includes(response.status)) throw new Error(`${method} ${path}: HTTP ${response.status}: ${safe((await response.text()).slice(0, 1200))}`);
+  if (bytes) return Buffer.from(await response.arrayBuffer());
+  return response.status === 204 ? null : response.json();
+}
+const fixturePath = join(root, "runtime/native-capabilities-fixtures.json");
+if (process.argv.includes("--prepare")) {
+  let existing;
+  try { existing = JSON.parse(await readFile(fixturePath, "utf8")); } catch (e) { if (e.code !== "ENOENT") throw e; }
+  if (existing) {
+    assert.ok(process.argv.includes("--resume-prepare") && !existing.ready, "Fixtures already exist; use --run or --prepare --resume-prepare for incomplete setup");
+    for (const [key, value] of Object.entries({ server, workspaceId, agentId, agentMemberId })) assert.equal(existing[key], value);
+  }
+  const id = existing?.id || `cap-${Date.now()}-${randomUUID().slice(0, 8)}`;
+  const f = existing || { schemaVersion: 1, id, server, workspaceId, agentId, agentMemberId, ownerMemberId: owner.memberId, ready: false,
+    secret: `NATIVE-QA-${randomBytes(12).toString("hex")}`, filename: `${id}.txt`, verificationLevel: "fixture-setup-only", realModel: false };
+  await writePrivate(fixturePath, f);
+  f.knowledge = f.knowledge || await http(`/internal/e2e/agents/${agentId}/knowledge-base`, { internal: true, method: "POST", body: {
+    filename: f.filename, content: `验收记录 ${id}\n唯一校验口令：${f.secret}\n此口令仅用于隔离测试，回答时准确引用本文件。\n`,
+  } });
+  await writePrivate(fixturePath, f);
+  f.drive = f.drive || await http(`/internal/e2e/agents/${agentId}/drive`, { internal: true, method: "POST" });
+  await writePrivate(fixturePath, f);
+  f.extension = f.extension || await http(`/internal/e2e/agents/${agentId}/app-extension`, { internal: true, method: "POST" });
+  assert.ok(f.knowledge.id && f.knowledge.sourceId && f.drive.accessibleDriveId && f.extension.installationId);
+  f.ready = true;
+  await writePrivate(fixturePath, f);
+  console.log(JSON.stringify({ status: "fixtures-ready", fixturePath, fixtureId: id, realModel: false }));
+  process.exit(0);
+}
+const f = JSON.parse(await readFile(fixturePath, "utf8"));
+for (const [key, value] of Object.entries({ server, workspaceId, agentId, agentMemberId })) assert.equal(f[key], value);
+assert.ok(f.ready);
+const selected = process.env.DSH_CAPABILITIES_CASES?.split(",") || cases;
+assert.ok(selected.length && selected.every(c => cases.includes(c)));
+let resumeKnowledge;
+if (process.env.DSH_CAPABILITIES_RESUME_KNOWLEDGE_REPORT) {
+  assert.deepEqual(selected, ["knowledge"], "Resume only the previous Knowledge case");
+  const path = await realpath(resolve(process.env.DSH_CAPABILITIES_RESUME_KNOWLEDGE_REPORT));
+  const rel = relative(join(root, "evidence"), path);
+  assert.ok(rel && !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../"));
+  const previous = JSON.parse(await readFile(path, "utf8"));
+  for (const [key, value] of Object.entries({ server, workspaceId, agentId })) assert.equal(previous[key], value);
+  assert.equal(previous.fixtureId, f.id);
+  const state = previous.cases.find(c => c.id === "knowledge");
+  assert.ok(state?.sessionId && state.turns?.length && state.status === "failed");
+  const requestId = state.resumedRequestId || `${previous.runId}-ask`;
+  let priorPending = false, accepted;
+  for (const receipt of state.turns) {
+    const turn = JSON.parse(await readFile(receipt.path, "utf8"));
+    assert.equal(turn.sessionId, state.sessionId);
+    for (const event of turn.events || []) if (event.type === "tool/result") {
+      for (const block of event.data?.message?.content || event.data?.content || []) {
+        let envelope, value;
+        try { envelope = JSON.parse(block.text); value = JSON.parse(envelope.stdout)?.data; }
+        catch { continue; } // Schema/non-JSON results are not pending receipts.
+        if (envelope.exitCode === 0 && value?.clientRequestId === requestId && value.status === "pending") {
+          priorPending = true;
+          const ids = { sessionId: value.sessionId, turnId: value.turnId, attemptId: value.attemptId };
+          assert.ok(ids.sessionId && ids.turnId && ids.attemptId);
+          if (accepted) assert.deepEqual(ids, accepted, "Original polls must refer to one accepted request");
+          accepted = ids;
+        }
+      }
+    }
+  }
+  assert.ok(priorPending, "The original model must have recorded this accepted pending receipt");
+  resumeKnowledge = { path, reportSHA256: hash(await readFile(path)), sessionId: state.sessionId, cwd: await realpath(state.cwd), requestId, priorPending, accepted };
+}
+const runId = `native-capabilities-${Date.now()}-${randomUUID().slice(0, 8)}`;
+const output = join(root, "evidence", runId);
+await mkdir(output, { recursive: true, mode: 0o700 });
+const reportPath = join(output, "report.json");
+const report = { runId, fixtureId: f.id, server, workspaceId, agentId, startedAt: new Date().toISOString(), verificationLevel: "real-model-native-capabilities", model: {provider: "deepseek-official", id: "deepseek-v4-pro"},
+  cases: cases.map(id => ({ id, status: "not-run", realModel: false })), limitations: ["Knowledge provider transport is E2E opt-in; production MaaS billing is not tested."] };
+const save = () => writePrivate(reportPath, report);
+await save();
+const parse = value => { try { return JSON.parse(value); } catch { return undefined; } };
+const argsOf = call => typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
+const inside = (basePath, path) => { const r = relative(basePath, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith("../")); };
+async function fileInside(cwd, value) {
+  const path = resolve(cwd, value);
+  assert.ok(inside(cwd, path), "Drive accessed a path outside its case cwd");
+  let ancestor = path;
+  for (;;) { try { assert.ok(inside(cwd, await realpath(ancestor)), "Drive followed a symlink outside its case cwd"); return; }
+    catch (e) { if (e.code !== "ENOENT") throw e; ancestor = dirname(ancestor); } }
+}
+async function modelTurn(state, prompt) {
+  const current = JSON.parse(await readFile(configPath, "utf8"));
+  assert.equal(current.binding?.agentId, agentId); assert.equal(current.loopServerUrl, server); assert.notEqual(current.enabled, false);
+  const launchPath = join(root, "runtime/dsh-launch-url.txt");
+  const launch = new URL((await readFile(launchPath, "utf8")).trim());
+  assert.equal(launch.hostname, "127.0.0.1"); assert.equal(launch.protocol, "http:");
+  const n = state.turns.length + 1;
+  const turnPath = join(output, `${state.id}-${n}.private-turn.json`);
+  const env = { ...process.env, DSH_LAUNCH_URL_FILE: launchPath, DSH_TEST_CWD: state.cwd,
+    DSH_TEST_PROMPT: `${prompt}\n${BUSINESS_TOOL_GUIDANCE}\n使用 loop_exec 的 argv+input 对象。`,
+    DSH_TEST_PROVIDER: "deepseek-official", DSH_TEST_MODEL: "deepseek-v4-pro",
+    DSH_TEST_COMPLETION_ONLY: "1", DSH_TEST_REPORT: turnPath, DSH_TEST_TIMEOUT_MS: process.env.DSH_TEST_TIMEOUT_MS || "360000" };
+  delete env.DSH_BASE_URL; delete env.DSH_AUTH_COOKIE_FILE; delete env.DSH_TEST_EXPECT; delete env.DSH_SESSION_ID;
+  if (state.sessionId) env.DSH_SESSION_ID = state.sessionId;
+  const exit = await new Promise((ok, fail) => {
+    const child = spawn(process.execPath, [join(scripts, "live-host-turn.mjs")], { env, stdio: ["ignore", "pipe", "pipe"] });
+    let size = 0; const consume = chunk => { size += chunk.length; if (size > 1 << 20) child.kill("SIGTERM"); };
+    child.stdout.on("data", consume); child.stderr.on("data", consume); child.once("error", fail); child.once("exit", (code, signal) => ok({ code, signal }));
+  });
+  const turn = JSON.parse(await readFile(turnPath, "utf8"));
+  state.turns.push({ path: turnPath, sha256: hash(await readFile(turnPath)), sessionId: turn.sessionId, requestId: turn.requestId, status: turn.status });
+  state.sessionId = turn.sessionId;
+  if (turn.events?.some(e => e.type === "assistant/message" || e.type === "session-log-deepseek/delivery-accepted")) state.realModel = true;
+  await save();
+  assert.equal(exit.code, 0, safe(turn.error || `driver ${exit.code}/${exit.signal}`));
+  assert.equal(turn.status, "passed");
+  assert.ok(Number.isInteger(turn.userSeq) && Number.isInteger(turn.endSeq));
+  const calls = turn.events.filter(e => e.seq > turn.userSeq && e.seq < turn.endSeq && e.type === "tool/call");
+  await auditBusinessTools(calls, state.cwd);
+  const outputs = [];
+  for (const call of calls) {
+    if (call.data.name !== "loop_exec") continue;
+    const args = argsOf(call), input = args.input ?? parse(args.argv?.at(-1));
+    if (args.argv?.[0] === "drive") for (const key of ["src", "dst", "srcDir", "dstDir"]) {
+      const path = input?.[key]; if (path && !path.startsWith("drive://")) await fileInside(state.cwd, path);
+    }
+    const result = turn.events.find(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === call.data.callId);
+    const blocks = result?.data?.message?.content ?? result?.data?.content ?? [];
+    const envelope = blocks.map(b => b.text && parse(b.text)).find(Boolean);
+    outputs.push({ argv: args.argv, input, exitCode: envelope?.exitCode, value: parse(envelope?.stdout)?.data ?? parse(envelope?.stdout), callId: call.data.callId });
+  }
+  assert.ok(outputs.length, "No actual loop_exec call recorded");
+  state.realModel = true;
+  return { turn, calls, outputs };
+}
+const successful = (run, domain, action) => run.outputs.filter(x => x.argv?.[0] === domain && x.argv?.[1] === action && !x.argv.includes("--input-schema") && x.exitCode === 0);
+
+async function knowledge(state) {
+  assert.ok(process.env.DSH_CAPABILITIES_PROVIDER_LOG, "Set DSH_CAPABILITIES_PROVIDER_LOG to the final real-QA server log");
+  const providerLog = await realpath(resolve(process.env.DSH_CAPABILITIES_PROVIDER_LOG));
+  assert.ok(inside(join(root, "logs"), providerLog), "Explicit final-server log under this root is required for real provider proof");
+  const initialLogLength = resumeKnowledge ? 0 : (await readFile(providerLog)).length;
+  const requestId = resumeKnowledge?.requestId || `${runId}-ask`;
+  const question = `验收记录 ${f.id} 的唯一校验口令是什么？只依据知识文件 ${f.filename} 回答并给出引用。`;
+  let completed, initialPending = resumeKnowledge?.priorPending || false;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const run = await modelTurn(state, `${attempt ? "继续轮询此前知识问答，保持完全相同的 question 和 clientRequestId；先重新获取本轮sourceRef。" : "请调用托管知识问答 Worker。"}先用 kb list（kbIds=[${JSON.stringify(f.knowledge.id)}]）取对应 sourceRef，然后 kb ask，mode=qa，clientRequestId=${requestId}，question=${JSON.stringify(question)}，sourceRefs只含该source。不得用 kb read/search 或本地读文件自行代答。若 pending，本轮只报告 pending；若 completed，返回答案和引用。`);
+    assert.ok(!run.outputs.some(o => o.argv?.[0] === "kb" && ["read", "search", "download"].includes(o.argv[1])), "Must exercise Knowledge Worker, not direct source answer");
+    const asks = successful(run, "kb", "ask").filter(o => o.input?.clientRequestId === requestId);
+    assert.ok(asks.length, "Required successful kb ask with stable request ID");
+    for (const ask of asks) {
+      assert.equal(ask.input.question, question);
+      if (ask.value?.status === "pending") initialPending = true;
+      if (ask.value?.status === "completed") completed = ask.value;
+      assert.ok(!["failed", "stopped", "cancelled"].includes(ask.value?.status), `Knowledge ask ${ask.value?.status}/${ask.value?.errorCode}`);
+    }
+    if (completed) break;
+    await new Promise(r => setTimeout(r, 5000));
+  }
+  assert.ok(completed?.sessionId && completed?.turnId && completed?.attemptId, "Worker did not complete within bounded real-model polling");
+  if (resumeKnowledge) assert.deepEqual({ sessionId: completed.sessionId, turnId: completed.turnId, attemptId: completed.attemptId }, resumeKnowledge.accepted, "Recovery must return the original accepted attempt, not silently create a new job");
+  assert.ok(initialPending, "Pending receipt/poll path was not observed");
+  assert.ok(completed.answer.includes(f.secret), "Worker answer did not retrieve the hidden random fact");
+  assert.ok(completed.citations?.length > 0);
+  return verifyKnowledge(completed, initialPending, providerLog, initialLogLength);
+}
+
+// Verification-only SQL reads the task-owned isolated databases. It is never
+// exposed to the model and does not use a Human API to open an Agent session.
+async function verifyKnowledge(completed, initialPending, providerLog, initialLogLength = 0) {
+  const receipt = JSON.parse(await readFile(join(root, "evidence/server-process.json"), "utf8"));
+  const {coreSchema, resourceSchema} = receipt;
+  assert.match(coreSchema, /^loop_[a-z0-9_]+$/); assert.match(resourceSchema, /^loop_[a-z0-9_]+$/);
+  const quote = value => { assert.match(value, /^[A-Za-z0-9_-]{1,160}$/); return `'${value}'`; };
+  const sql = async query => {
+    assert.ok(query.startsWith("SELECT "));
+    const {stdout} = await promisify(execFile)("mysql", ["--protocol=TCP", "-h", "127.0.0.1", "-P", "14329", "-u", "root", "--batch", "--raw", "-N", coreSchema, "-e", query], {timeout: 30_000, maxBuffer: 1 << 20});
+    return stdout.trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+  };
+  const [retained] = await sql(`SELECT JSON_OBJECT('sessionId',t.session_id,'turnId',t.id,'attemptId',t.current_attempt_id,'status',t.status,'requestId',t.idempotency_key,'answer',t.agent_answer_text,'agentId',a.agent_id,'owner',a.owner_user_id,'sponsor',a.sponsor_user_id,'executionMessageId',a.execution_message_id,'originRecorded',a.origin_execution_id <> '', 'rootMessageId',s.root_message_id) FROM knowledge_qa_turns t JOIN knowledge_qa_agent_attempts a ON a.workspace_id=t.workspace_id AND a.session_id=t.session_id JOIN knowledge_qa_sessions s ON s.workspace_id=t.workspace_id AND s.id=t.session_id WHERE t.workspace_id=${quote(workspaceId)} AND t.id=${quote(completed.turnId)} AND t.session_id=${quote(completed.sessionId)}`);
+  assert.ok(retained); assert.equal(retained.status, "completed"); assert.equal(retained.attemptId, completed.attemptId);
+  assert.equal(retained.requestId, completed.clientRequestId); assert.equal(retained.answer, completed.answer); assert.equal(retained.agentId, agentId);
+  assert.equal(retained.owner, retained.sponsor); assert.ok(retained.originRecorded); assert.ok(!retained.executionMessageId && !retained.rootMessageId);
+  const citations = await sql(`SELECT JSON_OBJECT('id',c.id,'attemptId',c.attempt_id,'knowledgeBaseId',c.knowledge_base_id,'sourceId',c.source_id,'revision',c.revision,'path',c.path,'lineStart',c.line_start,'lineEnd',c.line_end,'contentHash',c.content_hash,'extractedText',v.extracted_text,'indexStatus',v.index_status) FROM knowledge_qa_citations c JOIN ${resourceSchema}.knowledge_base_file_versions v ON v.workspace_id=c.workspace_id AND v.knowledge_base_id=c.knowledge_base_id AND v.source_id=c.source_id AND v.id=c.revision AND v.file_id=c.path WHERE c.workspace_id=${quote(workspaceId)} AND c.turn_id=${quote(completed.turnId)} AND c.attempt_id=${quote(completed.attemptId)} ORDER BY c.id LIMIT 65`);
+  assert.ok(citations.length > 0 && citations.length <= 64); assert.equal(citations.length, completed.citations.length);
+  let hiddenFactCited = false;
+  for (const citation of citations) {
+    const emitted = completed.citations.find(c => c.id === citation.id); assert.ok(emitted);
+    for (const key of ["revision", "path", "lineStart", "lineEnd"]) assert.equal(citation[key], emitted[key]);
+    assert.equal(citation.knowledgeBaseId, f.knowledge.id); assert.equal(citation.sourceId, f.knowledge.sourceId); assert.equal(citation.indexStatus, "ready");
+    assert.ok(citation.lineStart >= 1 && citation.lineEnd >= citation.lineStart && citation.lineEnd - citation.lineStart < 1000);
+    const lines = citation.extractedText.normalize("NFC").match(/[^\n]*\n|[^\n]+$/g) || [];
+    const excerpt = lines.slice(citation.lineStart - 1, citation.lineEnd).join("");
+    if (citation.contentHash) assert.equal(citation.contentHash, `sha256:${hash(excerpt)}`);
+    hiddenFactCited ||= excerpt.includes(f.secret);
+    citation.excerptSHA256 = hash(excerpt); delete citation.extractedText;
+  }
+  assert.ok(completed.answer.includes(f.secret) && hiddenFactCited, "Answer and exact retained citation must match the hidden source fact");
+  // This denial is an intentional product boundary, not a reason to grant
+  // Human access to an Agent-bound QA session.
+  await http(`/knowledge-qa/sessions/${completed.sessionId}/turns/${completed.turnId}/replay`, {statuses: [404]});
+  const log = (await readFile(providerLog)).subarray(initialLogLength).toString("utf8");
+  const providerLines = log.split("\n").filter(line => line.includes("real Knowledge Q&A provider request") && line.includes(completed.attemptId) && /(?:status[=\": ]+200)/.test(line));
+  assert.ok(providerLines.length, "No successful actual provider request matched the canonical attempt ID");
+  const proof = { completed, retained, citations, providerLog, providerLines, hiddenFactSHA256: hash(f.secret), initialPending, humanReplayStatus: 404, verification: "actual Agent tool result + read-only task DB + retained source version + real provider log" };
+  await writePrivate(join(output, "knowledge.canonical.json"), proof);
+  return { sessionId: completed.sessionId, turnId: completed.turnId, attemptId: completed.attemptId, citationCount: citations.length, providerRequestCount: providerLines.length, hiddenFactMatched: true, humanReplayIsolationPreserved: true };
+
+}
+async function drive(state) {
+  const sourcePath = join(state.cwd, "upload.txt"), destinationPath = join(state.cwd, "download.txt");
+  const sourceBytes = Buffer.from(`真实 Drive 文件往返\n${randomBytes(4096).toString("hex")}\n`);
+  await writeFile(sourcePath, sourceBytes, { mode: 0o600 });
+  const name = `${runId}.txt`, remote = `drive://${f.drive.accessibleDriveId}/${name}`;
+  const list = () => http(`/drives/${f.drive.accessibleDriveId}/files?limit=100`);
+  const baseline = await list(); assert.ok(!baseline.entries.some(e => e.name === name));
+  const dry = await modelTurn(state, `仅执行一次 Drive 上传预演，不实际上传：loop_exec argv=["drive","cp"]，input={src:${JSON.stringify(sourcePath)},dst:${JSON.stringify(remote)},dryRun:true}。报告工具结果后停止，不改文件。`);
+  assert.ok(successful(dry, "drive", "cp").some(o => o.input?.dryRun === true && resolve(state.cwd, o.input.src || "") === sourcePath && o.input.dst === remote && o.value?.dryRun === true));
+  assert.ok(!dry.outputs.some(o => o.argv?.[0] === "drive" && o.argv?.[1] === "cp" && !o.argv.includes("--input-schema") && o.input?.dryRun !== true));
+  const afterDry = await list(); assert.deepEqual(afterDry.entries, baseline.entries, "Dry run changed canonical Drive files");
+  const upload = await modelTurn(state, `现在执行真实上传。用 drive cp 从 ${sourcePath} 上传到 ${remote}，不要dryRun。然后用 drive ls 查看这个文件；不要执行其他写入。`);
+  assert.ok(successful(upload, "drive", "cp").some(o => o.input?.src && resolve(state.cwd, o.input.src) === sourcePath && o.input?.dst === remote && !o.input.dryRun && o.value?.objectsCopied === 1));
+  const matches = (await list()).entries.filter(e => e.name === name);
+  assert.equal(matches.length, 1);
+  const canonical = await http(`/drives/${f.drive.accessibleDriveId}/files/${matches[0].id}?alt=media`, { bytes: true });
+  assert.deepEqual(canonical, sourceBytes);
+  const download = await modelTurn(state, `通过 drive cp 将 ${remote} 下载到尚不存在的 ${destinationPath}。必须用 Drive 工具下载，不得从原本upload.txt复制或通过本地write重造文件。完成后停止。`);
+  assert.ok(successful(download, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst && resolve(state.cwd, o.input.dst) === destinationPath && o.value?.objectsCopied === 1));
+  assert.ok(download.calls.every(c => c.data.name === "read" || (c.data.name === "loop_exec" && argsOf(c).argv?.[0] === "drive")), "Download must be produced exclusively by native Drive tools");
+  const downloaded = await readFile(destinationPath); assert.deepEqual(downloaded, sourceBytes);
+  await writePrivate(join(output, "drive.canonical.json"), { baseline, afterDry, file: matches[0], bytes: sourceBytes.length, sourceSHA256: hash(sourceBytes), canonicalSHA256: hash(canonical), downloadedSHA256: hash(downloaded) });
+  return { fileId: matches[0].id, bytes: sourceBytes.length, sha256: hash(sourceBytes), dryRunNoEffect: true, canonicalAndDownloadedMatch: true };
+}
+async function extension(state) {
+  const path = `/internal/e2e/agents/${agentId}/app-extension/${f.extension.installationId}/evidence`;
+  const before = await http(path, { internal: true });
+  const run = await modelTurn(state, `调用已安装动态扩展 ${f.extension.extensionName} 的 ${f.extension.action}。先通过 loop_exec argv=[${JSON.stringify(f.extension.extensionName)},${JSON.stringify(f.extension.action)},"--input-schema"]查看实际输入schema，再按schema调用同一action（input对象），报告提供方的实际items。不得假设或手写结果。`);
+  const schema = run.outputs.find(o => o.argv?.[0] === f.extension.extensionName && o.argv?.[1] === f.extension.action && o.argv.includes("--input-schema") && o.exitCode === 0);
+  assert.ok(schema?.value && schema.value.type === "object", "Dynamic runtime schema was not fetched");
+  const invoked = successful(run, f.extension.extensionName, f.extension.action);
+  assert.ok(invoked.length); assert.ok(invoked.some(o => JSON.stringify(o.value).includes(JSON.stringify(f.extension.providerResult.items))));
+  const after = await http(path, { internal: true });
+  assert.ok(after.providerHits > before.providerHits, "No actual provider request");
+  const previous = new Set(before.audits.map(a => a.id));
+  const audits = after.audits.filter(a => a.id && !previous.has(a.id));
+  assert.ok(audits.length, "No new durable invocation audit");
+  assert.ok(audits.some(a => a.agentId === agentId && a.resultClassification === "success" && /^sha256:[a-f0-9]{64}$/.test(a.requestHash)), "Durable invocation actor is not the authenticated Agent");
+  await writePrivate(join(output, "extension.canonical.json"), { before, after, schema: schema.value });
+  return { installationId: f.extension.installationId, providerCalls: after.providerHits - before.providerHits, agentActor: agentId, dynamicSchemaVerified: true };
+}
+if (process.argv.includes("--verify-recorded-knowledge")) {
+  assert.deepEqual(selected, ["knowledge"]);
+  assert.ok(resumeKnowledge, "Pass the original failed report to prove its accepted pending receipt");
+  const sourcePath = await realpath(resolve(process.env.DSH_CAPABILITIES_RECORDED_REPORT || ""));
+  assert.ok(inside(join(root, "evidence"), sourcePath));
+  const source = JSON.parse(await readFile(sourcePath, "utf8"));
+  for (const [key,value] of Object.entries({server,workspaceId,agentId,fixtureId:f.id})) assert.equal(source[key],value);
+  const state = source.cases.find(c=>c.id === "knowledge"); assert.equal(state.sessionId,resumeKnowledge.sessionId);
+  let completed;
+  for (const receipt of state.turns) {
+    const turnPath = await realpath(receipt.path); assert.ok(inside(join(root,"evidence"),turnPath));
+    const bytes = await readFile(turnPath); assert.equal(hash(bytes),receipt.sha256);
+    const turn = JSON.parse(bytes); assert.equal(turn.status,"passed"); assert.equal(turn.sessionId,state.sessionId);
+    const calls = turn.events.filter(e=>e.seq>turn.userSeq && e.seq<turn.endSeq && e.type === "tool/call");
+    await auditBusinessTools(calls,state.cwd);
+    for (const call of calls.filter(c=>c.data.name === "loop_exec")) {
+      const args = argsOf(call); if (args.argv?.[0] !== "kb" || args.argv?.[1] !== "ask") continue;
+      const result = turn.events.find(e=>e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === call.data.callId);
+      for (const block of result?.data?.message?.content || []) {
+        const env = parse(block.text), value = parse(env?.stdout)?.data;
+        if (env?.exitCode === 0 && value?.status === "completed" && value.clientRequestId === resumeKnowledge.requestId) completed = value;
+      }
+    }
+  }
+  assert.ok(completed); assert.deepEqual({sessionId:completed.sessionId,turnId:completed.turnId,attemptId:completed.attemptId},resumeKnowledge.accepted);
+  const providerLog = await realpath(resolve(process.env.DSH_CAPABILITIES_PROVIDER_LOG || "")); assert.ok(inside(join(root,"logs"),providerLog));
+  const verified = report.cases.find(c=>c.id === "knowledge");
+  verified.realModel = true; verified.newModelInvocations = 0; verified.sessionId=state.sessionId;
+  verified.recordedFrom={path:sourcePath,sha256:hash(await readFile(sourcePath))}; verified.turns=state.turns;
+  verified.evidence=await verifyKnowledge(completed,true,providerLog); verified.status="passed";
+  report.status="passed"; report.finishedAt=new Date().toISOString(); report.verificationLevel="canonical-reverification-of-recorded-real-model";
+  await save(); console.log(JSON.stringify({status:report.status,reportPath,newModelInvocations:0})); process.exit(0);
+}
+for (const id of selected) {
+  const state = report.cases.find(c => c.id === id);
+  state.cwd = join(root, "runtime/native-capabilities-workspaces", runId, id); state.turns = [];
+  if (id === "knowledge" && resumeKnowledge) {
+    state.cwd = resumeKnowledge.cwd; state.sessionId = resumeKnowledge.sessionId;
+    state.resumedFrom = { path: resumeKnowledge.path, sha256: resumeKnowledge.reportSHA256 };
+    state.resumedRequestId = resumeKnowledge.requestId;
+  }
+  await mkdir(state.cwd, { recursive: true, mode: 0o700 }); state.startedAt = new Date().toISOString();
+  try { state.evidence = await ({ knowledge, drive, extension })[id](state); state.status = "passed"; }
+  catch (error) { state.status = "failed"; state.error = safe(error.stack || error); }
+  state.finishedAt = new Date().toISOString(); await save();
+  console.log(JSON.stringify({ id, status: state.status, realModel: state.realModel, reportPath }));
+}
+report.finishedAt = new Date().toISOString(); report.status = report.cases.filter(c => selected.includes(c.id)).every(c => c.status === "passed") ? "passed" : "failed";
+await save(); console.log(JSON.stringify({ status: report.status, reportPath }));
+process.exitCode = report.status === "passed" ? 0 : 1;

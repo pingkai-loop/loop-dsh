@@ -1,0 +1,226 @@
+{
+  "runId": "retained-http-20261129-r2",
+  "startedAt": "2026-11-29T04:20:14.040556+00:00",
+  "level": "loop-http-e2e",
+  "realDsh": false,
+  "realModel": false,
+  "loopCommit": "da508257d111e51e11040f25e2ba4d6ed617c073",
+  "serverBinary": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/bin/loop-e2e-server-next",
+  "serverBinarySha256": "33667ec09116aacdcc75bdd49693271fb6431cdf3c8af7f983d0e84cb5e44d9d",
+  "command": [
+    "go",
+    "test",
+    "-tags=e2e",
+    "-p",
+    "1",
+    "-parallel",
+    "1",
+    "-json",
+    "-count=1",
+    "-timeout=10m",
+    "./e2e/scenarios/channel",
+    "./e2e/scenarios/messaging",
+    "./e2e/scenarios/collaboration",
+    "-run",
+    "^(TestAllChannelBroadcast|TestChannelLifecyclePermissionAgentVisibilityAndShareCard|TestChannelMembershipRoutingMatrix|TestConversationReadMutePinArchiveLookupAndBulkState|TestCreatePrivateChannel|TestHumanDMDelivery|TestHumanDMMultiStepRoutingMatrix|TestHumanDMOpenIsIdempotent|TestMessageEditRecallReactionPinTopNoticeAndSearch|TestMultiChannelMultiMemberRoutingMatrix|TestPrivateChannelMessageRoundTrip|TestPrivateChannelTaskVisibility|TestReplyThreadFromChannelMessage|TestReplyThreadRoutingMatrix|TestSingleChannelVisibilityScenarios|TestThreadSubscriptionStatesAndShareCardSnapshot)$"
+  ],
+  "environment": {
+    "profile": "embedded",
+    "databaseHost": "127.0.0.1",
+    "databasePort": 14329,
+    "databasePolicy": "new schema per server via LOOP_E2E_TIDB_ADMIN_DSN",
+    "dsnOptions": {
+      "multiStatements": true,
+      "charset": "utf8mb4",
+      "parseTime": true,
+      "loc": "UTC"
+    },
+    "existingAcceptanceDatabase": "not selected",
+    "tidbMemoryLimit": 4294967296,
+    "storage": "unistore"
+  },
+  "cases": [
+    {
+      "id": "loop.TestAllChannelBroadcast",
+      "test": "TestAllChannelBroadcast",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 14.45,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/channel"
+    },
+    {
+      "id": "loop.TestChannelLifecyclePermissionAgentVisibilityAndShareCard",
+      "test": "TestChannelLifecyclePermissionAgentVisibilityAndShareCard",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 15.34,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/channel"
+    },
+    {
+      "id": "loop.TestChannelMembershipRoutingMatrix",
+      "test": "TestChannelMembershipRoutingMatrix",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 19.06,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/channel"
+    },
+    {
+      "id": "loop.TestConversationReadMutePinArchiveLookupAndBulkState",
+      "test": "TestConversationReadMutePinArchiveLookupAndBulkState",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 18.71,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/messaging"
+    },
+    {
+      "id": "loop.TestCreatePrivateChannel",
+      "test": "TestCreatePrivateChannel",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 13.88,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/channel"
+    },
+    {
+      "id": "loop.TestHumanDMDelivery",
+      "test": "TestHumanDMDelivery",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 15.48,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/messaging"
+    },
+    {
+      "id": "loop.TestHumanDMMultiStepRoutingMatrix",
+      "test": "TestHumanDMMultiStepRoutingMatrix",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 14.56,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/messaging"
+    },
+    {
+      "id": "loop.TestHumanDMOpenIsIdempotent",
+      "test": "TestHumanDMOpenIsIdempotent",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 19.91,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/messaging"
+    },
+    {
+      "id": "loop.TestMessageEditRecallReactionPinTopNoticeAndSearch",
+      "test": "TestMessageEditRecallReactionPinTopNoticeAndSearch",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 17.65,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/messaging"
+    },
+    {
+      "id": "loop.TestMultiChannelMultiMemberRoutingMatrix",
+      "test": "TestMultiChannelMultiMemberRoutingMatrix",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 16.26,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    },
+    {
+      "id": "loop.TestPrivateChannelMessageRoundTrip",
+      "test": "TestPrivateChannelMessageRoundTrip",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 13.24,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/channel"
+    },
+    {
+      "id": "loop.TestPrivateChannelTaskVisibility",
+      "test": "TestPrivateChannelTaskVisibility",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 15.97,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    },
+    {
+      "id": "loop.TestReplyThreadFromChannelMessage",
+      "test": "TestReplyThreadFromChannelMessage",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 14.7,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    },
+    {
+      "id": "loop.TestReplyThreadRoutingMatrix",
+      "test": "TestReplyThreadRoutingMatrix",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 15.73,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    },
+    {
+      "id": "loop.TestSingleChannelVisibilityScenarios",
+      "test": "TestSingleChannelVisibilityScenarios",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 14.88,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    },
+    {
+      "id": "loop.TestThreadSubscriptionStatesAndShareCardSnapshot",
+      "test": "TestThreadSubscriptionStatesAndShareCardSnapshot",
+      "status": "pass",
+      "evidence": [
+        "go-test.jsonl"
+      ],
+      "elapsedSeconds": 15.41,
+      "package": "go.pingkai.cn/loop/e2e/scenarios/collaboration"
+    }
+  ],
+  "exitCode": 0,
+  "finishedAt": "2026-11-29T04:24:33.047769+00:00",
+  "counts": {
+    "pass": 16,
+    "fail": 0,
+    "skip": 0,
+    "not-run": 0
+  },
+  "status": "pass",
+  "evidenceRoot": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2",
+  "initialAttempt": {
+    "runId": "retained-http-20261129",
+    "result": "fixture-configuration-failure",
+    "detail": "Migration 533 requires client multiStatements=true. Initial run stopped after 5 fixture startup failures, 11 not-run. No business assertions reached; no server-global setting changed.",
+    "evidenceRoot": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129"
+  },
+  "serverBinarySha256After": "33667ec09116aacdcc75bdd49693271fb6431cdf3c8af7f983d0e84cb5e44d9d",
+  "serverBinaryUnchangedDuringRun": true,
+  "postRunMemoryLimits": [
+    "4294967296",
+    "4294967296"
+  ]
+}

@@ -4,64 +4,188 @@
 > Status: living-spec
 > Scope: wire contracts between `@pingkai/loop-dsh`, Loop Server (`/api/v1/auth/oauth/*`), and local `loop daemon` (`/api/internal/runtimes/deepseek-harness/*`).
 
-## 1. Server OAuth 2.1 + PKCE Bootstrap (`/api/v1/auth/oauth/*`)
+Server and daemon behavior is owned by the upstream Loop specs listed in [SPECS.md](../../SPECS.md). This document specifies the plugin's use of those contracts; it does not define a parallel business API. See [product setup and lifecycle](../product/README.md) for user-facing operations.
 
-`oauth-bootstrap.ts` implements public-client OAuth 2.1 with mandatory S256 PKCE against `loopServerUrl`:
+The in-progress [source-session association and replies contract](source-session-association.md)
+extends bindings with future-only Task/Project sharing and exact original-session
+reply routing. It preserves the existing daemon ownership and echo boundaries.
 
-1. **Dynamic Client Registration (`POST /api/v1/auth/oauth/register`)**:
-   - Registers a loopback redirect URI (`http://127.0.0.1:<ephemeralPort>/oauth/callback`) with `token_endpoint_auth_method: "none"`, `grant_types: ["authorization_code", "refresh_token"]`, and `response_types: ["code"]`.
-2. **Browser Authorization (`GET / POST /api/v1/auth/oauth/authorize`)**:
-   - Requests `scope = "loop.machine.bootstrap offline_access"`, `resource = "<serverUrl>/api/v1/auth/oauth/bootstrap"`, `code_challenge_method = "S256"`, `code_challenge`, and random `state`.
-3. **Token Exchange (`POST /api/v1/auth/oauth/token`)**:
-   - Sends `application/x-www-form-urlencoded` with `grant_type=authorization_code`, `client_id`, `code`, `redirect_uri`, `code_verifier`, and `resource`.
-   - Stores `clientId`, `grantId`, and rotated `refreshToken` in restricted `config.json` (`0600`); access tokens stay in memory only for bootstrap calls.
-4. **Bootstrap Inspection & Provisioning**:
-   - `GET /api/v1/auth/oauth/bootstrap/context`: lists the authorized workspace, reusable owned `machines`, reusable `deepseek-harness` `agents`, and recommended `daemonArtifact` (`version`, `archiveUrl`/`downloadUrl`, `sha256`).
-   - `POST /api/v1/auth/oauth/bootstrap`: idempotently creates or reuses the target `Machine` (returning one-time `connectToken`) and creates or updates the target `deepseek-harness` `Agent` (`isSuperAgent` supported).
+## 1. Server OAuth 2.1 + PKCE Bootstrap
 
-## 2. Local Daemon Discovery (`~/.loop/run/daemon.json`)
+`oauth-bootstrap.ts` uses public-client OAuth with mandatory S256 PKCE against `loopServerUrl`:
 
-`daemon-manager.ts` reads `<loopConfigDir>/run/daemon.json` containing:
-- `instance_id` / `instanceId`
-- `pid`
-- `base_url` / `baseUrl` (numeric loopback `http://127.0.0.1:<port>`)
-- `control_token` / `controlToken`
+1. `POST /api/v1/auth/oauth/register` registers a numeric loopback callback (`http://127.0.0.1:<ephemeralPort>/oauth/callback`), `token_endpoint_auth_method: "none"`, `grant_types: ["authorization_code", "refresh_token"]`, and `response_types: ["code"]`.
+2. Browser authorization at `/api/v1/auth/oauth/authorize` requests `scope = "loop.machine.bootstrap offline_access"`, `resource = "<serverUrl>/api/v1/auth/oauth/bootstrap"`, S256 `code_challenge`, and random `state`.
+3. `POST /api/v1/auth/oauth/token` sends form fields `grant_type=authorization_code`, `client_id`, `code`, `redirect_uri`, `code_verifier`, and `resource`. The plugin persists `clientId`, `grantId`, and rotated `refreshToken` in restricted `config.json`; access tokens stay in memory for bootstrap calls.
+4. `GET /api/v1/auth/oauth/bootstrap/context` returns authorized workspace context, reusable owned Machines and `deepseek-harness` Agents, and `daemonArtifact` metadata (`version`, download URL, SHA-256).
+5. `POST /api/v1/auth/oauth/bootstrap` creates or reuses the Machine and Agent, returning the one-time `connectToken` for `loop connect`. Native `isSuperAgent` and session-mode rules remain Server-owned. Reconnecting must preserve an existing Agent's model binding and session mode; Super Agent requires `sessionMode=agent`.
 
-Every HTTP or WebSocket request to `/api/internal/runtimes/deepseek-harness/*` MUST:
-- Target the numeric loopback `baseUrl` from `daemon.json`;
-- Supply `X-Loop-Control-Token: <controlToken>`;
-- Omit any `Origin` header (`loop daemon` rejects browser `Origin` headers with `403`).
+These tokens do not authorize workspace, message, Task, knowledge, or MCP calls from the plugin. `POST /api/v1/auth/oauth/revoke` revokes the login grant; it does not remove the daemon's Machine credentials. Pending login results must not restore a binding after disconnect, cancel, or a server change.
 
-## 3. Daemon-Internal Runtime Endpoints (`/api/internal/runtimes/deepseek-harness/*`)
+## 2. Daemon Discovery and Local Authorization
 
-### 3.1 `GET /api/internal/runtimes/deepseek-harness/attach` (WebSocket JSON-RPC 2.0)
+`daemon-manager.ts` reads `<loopConfigDir>/run/daemon.json`, accepting receipt fields `instance_id` / `instanceId`, `pid`, `baseURL` (with `base_url` / `baseUrl` compatibility), and `control_token` / `controlToken`.
 
-`runtime-bridge.ts` maintains a reconnecting WebSocket session with `loop daemon`:
+Every runtime HTTP or WebSocket request MUST:
 
-1. **Handshake (`initialize`)**:
-   - Daemon sends JSON-RPC request `initialize`; plugin replies with `{ protocolVersion: 1, hostVersion, dshHome, capabilities: DSH_REQUIRED_CAPABILITIES }`.
-2. **Daemon -> Plugin Requests**:
-   - `session/open`: opens or resumes `sessionId` for `(agentId, loopScopeKey)` with `workDir`, `provider`, `model`, `loopEnv` (`LOOP_EXEC_BASE_URL`, `LOOP_EXEC_TOKEN_FILE`, MCP config), `baseInstructions`, and `developerInstructions`.
-   - `session/prompt`: executes a turn (`clientInputId`, `messageId`, `content`, `interrupt`) inside the live DSH session with `source = { kind: "loop-runtime", agentId, loopScopeKey, messageId }`.
-   - `session/interrupt` / `session/cancel`: aborts the active turn cleanly.
-   - `session/input-status`: queries idempotency state (`accepted` / `surfaced` / `completed`) for `clientInputId`.
-   - `shutdown`: detaches the bridge cleanly.
-3. **Plugin -> Daemon Notifications** (monotonic per-session `seq`):
-   - `session.input-surfaced`: confirms the prompt was accepted into the DSH transcript.
-   - `session.status`: reports `busy` / `idle` / `error` transitions.
-   - `session.event`: streams assistant deltas, tool calls/results, subagent lifecycle events, usage metrics, and turn completion.
+- Use the receipt's numeric loopback `baseUrl`, such as `http://127.0.0.1:<port>`.
+- Send `X-Loop-Control-Token: <controlToken>`.
+- Omit `Origin`; the daemon rejects browser-origin requests to this internal control surface.
 
-### 3.2 `GET /api/internal/runtimes/deepseek-harness/status`
+Receipt/control credentials stay in the host process. DSH Settings communicates through the authenticated DSH connection RPC, not directly with this daemon endpoint. Status output and browser responses omit the control token and OAuth refresh token.
 
-Returns `{ attached, daemonInstanceId, protocolVersion, hostVersion, dshHome, capabilities, activeStreams }`. Used for health checks and single-instance daemon reuse verification.
+## 3. Runtime Attachment and Multiplexing
 
-### 3.3 `GET | PUT /api/internal/runtimes/deepseek-harness/bindings`
+`GET /api/internal/runtimes/deepseek-harness/attach` upgrades to WebSocket. This socket carries JSON frames; JSON-RPC 2.0 lives inside each stream's `envelope`.
 
-Reads or updates durable `(agentId, loopScopeKey) <-> dshSessionId` bindings and per-session `syncMode` (`"synced"` | `"local_only"`).
+1. Plugin sends `host.hello` with `protocolVersion: 1`, `hostVersion`, optional `dshHome`, a `capabilities` array, and `localTurnSync:{serverUrl, workspaceId, agentId, ownerMemberId, localOnlySessions}`. The last field is the current attachment's authorization and privacy snapshot; the session list contains DSH session IDs, not Loop scopes. `ownerMemberId` is copied only from OAuth bootstrap binding metadata. It freezes the expected owner for private and associated message writes; it is not a client-selected permission principal. Old pending records without an attested owner fail closed instead of guessing a later owner.
+2. Daemon validates the required capabilities and responds with `host.welcome`, `protocolVersion`, and `daemonInstanceId`.
+3. Daemon opens a stream with `{type:"session.open", streamId, agentId, loopScopeKey, sessionId}`.
+4. Both sides exchange `{type:"session.rpc", streamId, envelope:{jsonrpc:"2.0", ...}}` for that stream.
+5. `session.close` closes one stream. Socket loss closes its streams; the host reconnects using a freshly discovered receipt. A stale socket must not close or overwrite a newer attachment.
 
-### 3.4 `POST /api/internal/runtimes/deepseek-harness/local-turns`
+After welcome, the plugin uses the existing `{type:"ping"}` / `{type:"pong"}` round trip to check transport liveness. It keeps at most one pending probe, checks every 10 seconds, and closes a socket whose probe has not completed within 30 seconds. Other inbound RPC frames do not renew that deadline. Monotonic time avoids wall-clock adjustment errors; backpressure above 1 MiB prevents another ping from being queued and remains subject to the same deadline. Stop, replacement, error, and close dispose that socket's timer. Recovery uses the existing disconnect/reconnect lifecycle; heartbeat frames never create a DSH turn.
 
-`local-turn-sync.ts` observes local DSH user/assistant turns:
-- Turns carrying `source.kind === "loop-runtime"` are skipped immediately (local echo guard).
-- Sessions configured with `syncMode === "local_only"` are skipped and remain strictly local.
-- Sessions with `syncMode === "synced"` POST `{ agentId, dshSessionId, role, content, clientMessageId, target }` to `/api/internal/runtimes/deepseek-harness/local-turns`. `loop daemon` forwards the payload to `POST /api/v1/workspaces/:workspaceId/agents/:agentId/runtime/host-sessions/messages`, where Loop Server applies `OriginAgentFenceID = agentId` so `@`-mentioned teammates wake normally without re-waking the originating DSH agent.
+The required capability names are `session.open`, `session.prompt.idempotent`, `session.input-status`, `session.input-surfaced`, `session.cancel`, `session.interrupt`, `session.event`, `session.status`, and `subagent.lifecycle`.
+
+### 3.1 Stream Initialization and Session Open
+
+Daemon first requests `initialize`:
+
+```json
+{
+  "jsonrpc": "2.0", "id": 1, "method": "initialize",
+  "params": {
+    "protocolVersion": 1,
+    "capabilities": {"required": ["session.open", "session.prompt.idempotent"]},
+    "cwd": "/absolute/session/workdir",
+    "provider": "host-default", "model": "host-default",
+    "agentId": "agt_example", "loopScopeKey": "agt_example",
+    "loopEnv": {},
+    "baseInstructions": "...", "developerInstructions": "..."
+  }
+}
+```
+
+The illustrated `required` array is abbreviated; the daemon sends its full required set. Optional `reasoningEffort`, `hostSessionOnly`, and the real scoped `loopEnv` are supplied by the daemon. `cwd` is the wire field; `workDir` is the plugin adapter's internal name. `loopEnv` can carry Exec, MCP, and model-bridge capabilities; do not log it or merge it into process-global environment variables.
+
+Plugin returns:
+
+```json
+{
+  "protocolVersion": 1,
+  "capabilities": {"supported": ["session.open", "session.prompt.idempotent", "session.input-status", "session.input-surfaced", "session.cancel", "session.interrupt", "session.event", "session.status", "subagent.lifecycle"]},
+  "serverInfo": {"name": "loop-dsh", "version": "<plugin-version>"}
+}
+```
+
+Daemon then requests `session/open` with `{sessionId, mode}`, where `mode` is `create` or `resume`. The plugin returns the same `{sessionId, mode}`, creates/resumes that exact DSH session ID through public host services, and begins continuous observation. Provider, model, instructions and tool credentials came from `initialize`; they are not extra `session/open` wire parameters.
+
+An attached runtime may inherit the host's default model; a managed DSH payload still requires an explicit provider. Per-session instructions, model binding, MCP and `loop_exec` are installed in the session's Cordis context. One session must not replace another session's provider or credentials.
+
+The DSH `loop_exec` tool accepts literal `argv` and an optional JSON object `input`. The preferred action form is `{argv:["workspace","list"],input:{kind:"humans"}}`: with `input`, `argv` must contain exactly the native group and action, and the bridge serializes the object once as the final native CLI argument. Do not also include JSON or schema flags in that array. Without `input`, existing literal arguments remain supported, including a final JSON string or `--input-schema`. The tool supplies its session credentials only to the child process, never to global `process.env`; it supports no shell syntax or stdin. Check `exitCode` before treating `stdout` as a successful result. This input convenience does not add native Exec actions or change server authorization.
+
+### 3.2 Input Delivery, Cancellation, and Recovery
+
+| Method | Parameters | Result / behavior |
+| --- | --- | --- |
+| `session/prompt` | `{sessionId, clientInputId, contentBlocks:[{type:"text", text}]}` | `{sessionId, clientInputId, messageId}` after the host's durable inbox is flushed. Busy sessions accept queued inputs; model execution continues asynchronously. |
+| `session/interrupt` | Same input fields as prompt | Interrupts the running turn while retaining other inbox work, promotes the new input, and acknowledges durable acceptance. |
+| `session/cancel` | `{sessionId, keepInbox}` | Returns the same fields after cancellation settles. `keepInbox:true` preserves pending inputs for resume. |
+| `session/input-status` | `{sessionId, clientInputId}` | Returns identity fields and the durable status below. |
+| `shutdown` | `{}` | Returns `{}` after closing this stream's session resources. |
+
+`clientInputId` identifies one logical input across retries and reconnects. Replaying the same input reuses its `messageId`; the plugin must not run the model again for an already accepted identical input. The DSH inbox and transcript are the persistence authority; plugin memory is not a substitute for restart recovery.
+
+| Status | Required result fields | Meaning |
+| --- | --- | --- |
+| `absent` | No `messageId` or `outcome` | No durable input record exists. |
+| `queued` | `messageId`, no `outcome` | Persisted in the inbox, not yet surfaced in transcript. |
+| `surfaced` | `messageId`, no `outcome` | Persisted as a user message in transcript, no terminal outcome yet. |
+| `terminal` | `messageId`, `outcome` | `{kind:"canceled"}` means canceled before surfacing; `{kind:"turn", reason:{kind:...}}` records the surfaced turn outcome. |
+
+Turn outcome kinds include `completed`, `aborted`, `interrupted`, `error`, `blocked`, and `max-tokens`. Acceptance, surfacing, turn completion, and canonical Loop reply delivery are different facts. A prompt RPC result does not mean inference finished or a visible Loop reply was posted.
+
+### 3.3 Notifications
+
+Notifications are sent inside the stream's `session.rpc` envelope:
+
+- `session.input-surfaced`: `{sessionId, clientInputId, messageId, eventSeq}` after the transcript is flushed. `eventSeq` refers to the corresponding streamed user-message event.
+- `session.status`: `{sessionId, status:"running"|"idle"}`. Errors are represented by terminal events, not an invented `status:"error"` value.
+- `session.event`: `{sessionId, event:{type, seq, time, data}}`, with monotonically increasing stream event sequence. Events include `user/message`, assistant streaming/final messages, tool calls/results, and `turn/end` with a structured reason. Subagent lifecycle notifications preserve parent/child identity.
+
+On resume, input-status is reconstructed from persistent inbox and transcript records. The daemon retains delivery ownership and performs replay/reconciliation; the plugin does not introduce a second delivery-journal database.
+
+### 3.4 Host-Created Session Tool Admission
+
+`POST /api/internal/runtimes/deepseek-harness/sessions/attach` takes `{serverUrl, workspaceId, agentId, dshSessionId, cwd}`. It uses the same numeric-loopback, control-token, no-Origin authorization as attachment. The daemon verifies the active Agent authority and installs native Exec/MCP capabilities through the existing stream initialization/open lifecycle. Success returns `{attached:true, dshSessionId, loopScopeKey}` without raw credentials. `POST .../sessions/release` takes the same request fields and returns `attached:false` after releasing its authority; it does not delete the DSH session.
+
+The daemon sends `initialize.hostSessionOnly:true` and `session/open` with `mode:resume`. The adapter must resolve the already-live session with its original ID and cwd; it must not create a substitute session. It preserves the host-selected model and does not submit a model prompt or stream local transcript text merely by attaching tools. A host-only stream rejects ordinary `session/prompt`; the explicit source-session reply exception is specified below. Local turn synchronization remains the single owner of local message projection and still honors `local_only`.
+
+For an exact subscribed reply the authenticated daemon includes `sourceSessionReply:{scopeId,subscriptionGeneration}` on `session/prompt`, `session/input-status`, and `session/cancel`. The plugin checks current server/workspace/Agent identity and `synced` privacy again after asynchronous input discovery. Host-only interrupts are rejected. Only accepted input IDs with matching Agent and scope activate the reply observer. It never uploads unrelated inbox edits or local session metadata. Cancellation preserves private pending inputs and does not interrupt a private running turn. MCP HTTP configuration carries `X-Loop-Host-Session-ID` per host session; the daemon verifies this against the bearer Process and registered child lineage, not the header alone.
+
+The plugin's public serial `agent/created` hook awaits admission before the host captures first-turn tools. Reconnection enumerates existing live root sessions; failures have bounded retry and appear in status without disabling ordinary DSH chat. Subagents inherit the parent's existing scoped tool authority with their own cwd and do not mint independent daemon identities. Parent/session release and disconnect dispose these capabilities; a late admission response cannot revive a replaced connection.
+
+## 4. Runtime Status and Bindings
+
+### `GET /api/internal/runtimes/deepseek-harness/status`
+
+Returns `{attached, activeStreams, daemonCapabilities:["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"]}` and, when attached, `protocolVersion`, `hostVersion`, optional `dshHome`, `capabilities`, and `attachedAt`. `localTurnSync:{pending, failed, lastError?}` reports daemon-owned upload queue counts and a safe diagnostic, never message content or credentials. `serverConnection:{serverUrl?,workspaceId?,state}` reports the selected native server connection as `connected`, `connecting`, `disconnected`, `revoked`, or `unknown`; local `attached:true` alone does not mean the Loop server is connected. It does **not** return `daemonInstanceId`; instance identity comes from the receipt or `host.welcome`. A healthy daemon with `attached:false` is still reusable.
+
+### `POST /api/internal/runtimes/deepseek-harness/sessions/turn`
+
+Attests a live DSH turn without sending its text. Body: `{serverUrl,workspaceId,agentId,dshSessionId,turnId,phase,parentDshSessionId?,ancestorDshSessionIds?,executionId?}`. `turnId` is the decimal public DSH turn number; `phase` is `start` or `end`. For descendants, the plugin derives the complete, non-repeating `[root,...,directParent]` ancestry from public session headers, bounded to 16 ancestors. The daemon verifies the root's current Process/authorization; idle ancestors need no invented turn.
+
+`start` returns `{executionId}`. Repeated starts renew the same live turn's two-minute lease; after expiry a new opaque identity is minted. The plugin awaits start at public `agent/pre-step`, renews every 30 seconds only while the turn lives, and renews before each `loop_exec`. Each call passes only its own execution identity through the private child environment `LOOP_EXEC_EXECUTION_ID`, which native Exec forwards as `X-Loop-Execution-ID`. Parent and child executions remain distinct even when they share the parent Agent authorization. Native initialization supplies the Process's server/workspace identity; the plugin does not guess it from the currently selected workspace.
+
+`end` must match both `turnId` and `executionId`; a late old end cannot clear a replacement. Completion, cancellation, scope disposal, attachment loss and native revocation release these capabilities. A canceled start is allowed to receive its bounded ACK so the host can immediately end it. A genuinely lost ACK is bounded by the native lease; it is not claimed to be immediately revoked. A failed refresh clears the local execution identity. Ordinary local chat can continue, while KB operations requiring an active execution fail closed. This metadata path also applies to `local_only` and never fabricates a Human message.
+
+### `GET /api/internal/runtimes/deepseek-harness/bindings`
+
+Optional `agentId` and `dshSessionId` queries filter bindings. Returns `{bindings:[...]}`. Before admitting, listing for sharing, or locally syncing a restored DSH session, the plugin reads all bindings for that DSH ID, without filtering away another Agent's ownership. Existing native/foreign bindings and live native runtime context cannot be adopted as a new local root after plugin replacement.
+
+### `POST /api/internal/runtimes/deepseek-harness/bindings`
+
+Requires `agentId` and `dshSessionId`; accepts optional `loopScopeKey`, `scopeId`, `target`, `title`, `cwd`, and `syncMode` (`synced` or `local_only`). Returns `{binding:{agentId, loopScopeKey, dshSessionId, syncMode, updatedAt, ...}}`, including `cwd` when known. The write method is `POST`, not `PUT`. `cwd` must be the absolute original host directory; the same DSH session cannot silently move to another directory.
+
+The daemon owns durable `(agentId, loopScopeKey) ↔ dshSessionId` mappings. Local admission uses the native `session.Key` encoding with the Agent ID, empty channel, DSH session ID as conversation key, and `host` kind; the older `<agentId>:host-session:<dshSessionId>` remains recognizable. Updating an existing session without a key preserves its key and directory. Merely projecting local messages into a Loop DM must not replace the Agent's native main-session binding or redirect inbound work to the newest local session. Selection of native conversation/Agent/Task scope remains daemon-owned. A session title is display text, not a routing identifier.
+
+Resume prefers an exact `loopScopeKey`. A conversation `scopeId` can be adopted only when it resolves to one unambiguous synchronized DSH session; multiple candidates must not be guessed. Agent-wide execution uses only its explicit main-root binding. Synchronizing an arbitrary local session does not promise that subsequent Loop DM input will remotely control that particular local session.
+
+## 5. Local Turn Synchronization
+
+`POST /api/internal/runtimes/deepseek-harness/local-turns` accepts `{serverUrl, workspaceId, agentId, dshSessionId, target, role, content, clientMessageId}` and optional `title`, `cwd`, `syncMode`, `retry`. Role is `user` or `assistant`. The plugin supplies the original `session.header.cwd`, uses stable host message IDs for idempotency and preserves order within a local session. The daemon rejects a relative or conflicting directory and restores the stored directory when resuming that host session.
+
+The destination must be fixed before enqueue. Use the existing binding's target or `dm:@<ownerMemberId>`; `ownerMemberId` comes from OAuth bootstrap context's `memberId`, while `binding.memberId` identifies the Agent and must not be substituted. Server/workspace/Agent identity, target and content are persisted together in the daemon's shared journal. Reusing one `clientMessageId` with changed content or destination is rejected.
+
+- Loop-dispatched user inputs carry `source.kind="loop-runtime"`; the local listener excludes those turns and their assistant replies from upload. A local steering message inside that still-running Loop-owned turn does not open a second mirror to the owner's DM; the next ordinary local turn remains independently synchronizable.
+- Disabled configuration and `local_only` sessions stop in the plugin before sending content to the daemon. Privacy and binding are rechecked after asynchronous discovery. Selecting `local_only` persists even when the daemon is unavailable.
+- A delayed `local-turns` request with `syncMode:synced` cannot override an existing daemon binding's `local_only`. Re-enabling synchronization requires an explicit binding update.
+- Local `synced` user/final assistant messages are forwarded through this endpoint. Live assistant chunks are not separate final messages.
+- The daemon forwards to the Server's standard runtime host-session endpoint. Server applies `OriginAgentFenceID=agentId`, preventing the originating Agent from waking itself while preserving normal teammate mentions.
+
+A durable enqueue returns HTTP **202** with `{synced:false, queued:true, syncMode:"synced", binding}` after the journal write is flushed. This confirms local retention, not delivery. After Server acceptance, replay returns HTTP **200** with `synced:true`, `queued:false`, `replayed:true`, `messageId`, `target`, `scopeId`, `seq`, and `binding`. Canonical message readback is the delivery proof. Privacy suppression returns HTTP 200 with `synced:false` and `syncMode:"local_only"`, without queueing content.
+
+The daemon waits for a fresh host attachment with matching identity/privacy before draining restored records. Detach stops replay. Network failures, 5xx and 429 retry with backoff; terminal authorization/parameter failures remain visible and retain their unsent content. The same unchanged request with `retry:true` explicitly retries a failed record. Choosing `local_only` cancels matching in-flight work and discards unsent content; it cannot recall messages already accepted by Server. A late result cannot reactivate a private binding.
+
+The queue is daemon-owned; the plugin does not create a second upload database. Bounded retention is 512 pending/failed records, 8 MiB total and 256 KiB per record; reaching a limit reports an error and preserves existing unsent data. A local transcript is not delivery proof, and changing back to `synced` does not automatically upload previously private history. For released clients that omit both destination identity fields, the daemon retains the older synchronous forwarding response; new plugins also accept that older daemon response.
+
+Daemon capabilities are native executable metadata, separate from the attached host's `capabilities`. The same array is available from `loop --version -f json` before startup. The plugin requires `host-session-admission`, `durable-local-turns`, `local-execution-epochs`, `machine-connect-recovery`, and `source-session-routing`, rejects a live missing/invalid/older status response without spawning another instance, and delegates upgrades to the native CLI. A packaged update uses a SHA-256-verified temporary helper and local archive; native upgrade retains instance/owner checks, rollback and health ownership.
+
+## 6. Local execution epochs
+
+`initialize.serverUrl` and `initialize.workspaceId` identify the actual native Process connection. They are not inferred from the plugin's currently selected Agent. Public DSH lifecycle hooks await `POST /api/internal/runtimes/deepseek-harness/sessions/turn` before the step or Loop tool runs. Its strict JSON body is `{serverUrl, workspaceId, agentId, dshSessionId, parentDshSessionId?, ancestorDshSessionIds?, turnId, phase, executionId?}`. It accepts no transcript content and uses the same loopback control authentication and Origin rejection as attachment. `turnId` is the canonical decimal DSH turn number; `phase` is `start` or `end`.
+
+Start returns `{executionId}`: an opaque daemon-owned epoch under the exact current native Process authorization and host attachment. Repeated start for the same live turn renews a two-minute lease and returns the same ID. Starting the next turn, renewing after lease expiry, or reconnecting creates a fresh ID. End requires the matching turn and execution ID; a late end cannot clear a newer epoch. Ended turns cannot reopen. Process replacement, authorization revocation, and host detach invalidate all descendants. A genuinely lost start ACK can leave an otherwise unused epoch valid until its bounded lease expires; the host does not guess an ID to cancel it.
+
+Each local child has its own epoch while inheriting only its parent's existing Loop scope and credentials. `ancestorDshSessionIds` is an optional root-to-direct-parent list of at most 16 unique IDs, built from public host session headers. The daemon verifies the root's current native stream and consistent ancestry. It can restore a running grandchild even if an ancestor is idle, without inventing an ancestor turn or creating an independent workspace Agent.
+
+Only the per-call `loop_exec` child environment receives `LOOP_EXEC_EXECUTION_ID`; the native CLI sends it in `X-Loop-Execution-ID`. The daemon validates the ID against the authorized Agent and Process and supplies a stable DSH session scope to the existing KB receipt mechanisms. Without a selector, compatibility lookup succeeds only for one unambiguous live epoch. DSH KB calls without a valid epoch fail closed rather than borrowing a parent's incoming message. Other runtimes retain their existing message-based turn path. No model-authored API input may select an execution ID, authorization ID, or receipt namespace.
+
+Ordinary DSH chat continues if Loop admission or epoch registration fails. The next step/tool can retry registration. `local_only` still uploads no local transcript; explicitly invoking a Loop tool sends only that tool's native business request.
+
+### Machine connect during native shutdown
+
+The plugin checks the existing native `/api/health` instance identity and `draining` flag before reusing a daemon. A known draining owner is allowed to exit naturally within a bounded wait; a temporarily closed listener does not authorize a competing spawn. Native shutdown publishes `draining:true` before suspending profile mutations.
+
+`loop connect --no-start --server-url <url> --token <one-time-token>` performs the normal one-time Machine exchange and saves the result without becoming a foreground daemon. The plugin then uses its existing daemon discovery/start path. The default `loop connect` startup behavior is unchanged. Native connect retains the exchanged result in memory and retries only an explicit `ErrServerRuntimePreparing` rejection after rediscovering the current operator; it never exchanges the token twice or retries an unknown mutation outcome. Readiness/recovery waits have deadlines and preserve the old process and identity on failure.

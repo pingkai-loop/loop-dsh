@@ -2,6 +2,7 @@ import { join } from "node:path";
 
 import { LoopDshService, type LoopDshServiceOptions } from "./service.js";
 import type { CordisLikeContext } from "./runtime-bridge.js";
+import { CONNECTION_UI_CHANNEL, ConnectionUiController, type UiRpcResult } from "./connection-ui.js";
 
 export * from "./config.js";
 export * from "./daemon-manager.js";
@@ -9,8 +10,12 @@ export * from "./local-turn-sync.js";
 export * from "./oauth-bootstrap.js";
 export * from "./runtime-bridge.js";
 export * from "./service.js";
+export * from "./connection-ui.js";
 
 export const name = "loop-dsh";
+// sessionController is optional and read through ctx.get by the adapter;
+// current Cordis inject entries are all required service names.
+export const inject = ["agents", "sessions", "systemPrompt"];
 
 export interface CordisPluginConfig {
   stateDir?: string;
@@ -27,12 +32,14 @@ export interface DshPluginContext extends CordisLikeContext {
   };
   provide?(serviceName: string, value: unknown): void;
   effect?(setup: () => () => void | Promise<void>, label?: string): void;
+  inject?(names: string[], callback: (ctx: DshPluginContext) => void): unknown;
 }
 
 export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): void {
-  const profileHome = ctx.profileContext?.home?.trim();
+  const profile = (ctx.get ? ctx.get("profileContext") : ctx.profileContext) as DshPluginContext["profileContext"];
+  const profileHome = profile?.home?.trim();
   const stateDir =
-    config.stateDir?.trim() ||
+    config.stateDir?.trim() || process.env.LOOP_DSH_STATE_DIR?.trim() ||
     (profileHome ? join(profileHome, "loop-dsh") : undefined);
 
   const options: LoopDshServiceOptions = {
@@ -48,15 +55,16 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
   const service = new LoopDshService(options);
   ctx.provide?.("loopDsh", service);
 
-  const saved = service.configStore.read();
-  if (saved.binding) {
-    void service.ensureConnected().catch(() => {
-      void service.runtimeBridge.start();
-    });
-  } else {
-    // Still opportunistically attach if a local Loop Desktop / CLI daemon is already running.
-    void service.runtimeBridge.start();
-  }
+  void service.start();
+
+  ctx.inject?.(["connection", "webServer"], (uiContext) => {
+    const controller = new ConnectionUiController(service);
+    const connection = uiContext.get?.("connection") as {
+      rpc: { handle(channel: string, handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: { principal?: { kind?: string } }) => Promise<UiRpcResult>): unknown };
+    };
+    connection.rpc.handle(CONNECTION_UI_CHANNEL, (endpoint, payload, _signal, peer) => controller.handle(endpoint, payload, peer));
+    uiContext.effect?.(() => () => controller.dispose(), "loop-dsh: connection UI");
+  });
 
   ctx.effect?.(() => {
     return () => service.dispose();
@@ -65,5 +73,6 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
 export default {
   name,
+  inject,
   apply,
 };

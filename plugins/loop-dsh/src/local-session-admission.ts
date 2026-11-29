@@ -1,0 +1,244 @@
+import { isAbsolute } from "node:path";
+
+import type { ConfigStore } from "./config.js";
+import type { DaemonReceipt } from "./daemon-manager.js";
+import { isLocalSourceSession, type HostSessionBinding } from "./local-turn-sync.js";
+import type { CordisLikeContext, DshAgentHandle, RuntimeBridge } from "./runtime-bridge.js";
+
+interface LocalSessionRequest {
+  serverUrl: string;
+  workspaceId: string;
+  agentId: string;
+  dshSessionId: string;
+  cwd: string;
+}
+interface Attachment {
+  identity: string;
+  request: LocalSessionRequest;
+  receipt?: DaemonReceipt;
+  controller: AbortController;
+  promise: Promise<void>;
+  ready: boolean;
+  attempts: number;
+  retryAt: number;
+}
+
+export interface LocalSessionAdmissionOptions {
+  ctx: CordisLikeContext;
+  configStore: ConfigStore;
+  bridge: Pick<RuntimeBridge, "isConnected" | "currentDaemonInstanceId" | "hasRuntimeSession" | "getSessionContext">;
+  resolveReceipt(): Promise<DaemonReceipt | null>;
+  resolveBindings(sessionId: string): Promise<HostSessionBinding[]>;
+  fetchImpl?: typeof fetch;
+  timeoutMs?: number;
+  onError?: (error: string) => void;
+}
+
+/** Admit host-created root sessions before DSH captures the first model tools.
+ * Loop owns credentials and business authorization; this host owns only the
+ * bounded admission request and its public Cordis lifecycle.
+ */
+export class LocalSessionAdmission {
+  private readonly attachments = new Map<string, Attachment>();
+  private readonly disposers: Array<() => void> = [];
+  private readonly failures = new Map<string, string>();
+  private readonly failurePrompts = new Map<string, () => void>();
+  private readonly fetchImpl: typeof fetch;
+  private disposed = false;
+  private cleanup = Promise.resolve();
+  private reconcileWork = Promise.resolve();
+  private retryTimer?: NodeJS.Timeout;
+
+  constructor(private readonly options: LocalSessionAdmissionOptions) {
+    this.fetchImpl = options.fetchImpl ?? fetch;
+    if (options.ctx.on) {
+      this.disposers.push(options.ctx.on("agent/created", async ({ agent, signal }: { agent: DshAgentHandle; signal?: AbortSignal }) => {
+        await this.ensure(agent, signal);
+      }));
+      this.disposers.push(options.ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
+        void this.remove(agent.session.id);
+      }));
+    }
+  }
+
+  get lastError(): string | undefined {
+    if (!this.identity()) return;
+    for (const [id, entry] of this.attachments) if (entry.ready && !this.options.bridge.getSessionContext(id)) {
+      return `Loop tools were detached from local session ${id}. Reconnect Loop to install them again.`;
+    }
+    for (const [id, error] of this.failures) if (!this.options.bridge.getSessionContext(id)) return error;
+  }
+
+  private identity(): string | undefined {
+    const config = this.options.configStore.read();
+    if (this.disposed || config.enabled === false || !config.binding || !this.options.bridge.isConnected) return;
+    return JSON.stringify([config.connectionGeneration, config.binding.serverUrl, config.binding.workspaceId,
+      config.binding.agentId, this.options.bridge.currentDaemonInstanceId]);
+  }
+
+  async ensure(agent: DshAgentHandle, signal?: AbortSignal): Promise<void> {
+    // A daemon session/open sets this before its agent factory emits created.
+    // The adapter copies the parent's existing capability into subagent scopes;
+    // descendants never mint a separate daemon authority through this path.
+    if (!agent?.session || agent.session.header?.origin === "subagent" || signal?.aborted) return;
+    const sessionId = agent.session.id;
+    const currentContext = this.options.bridge.getSessionContext(sessionId);
+    if (currentContext && !currentContext.hostSessionOnly) {
+      this.failures.delete(sessionId);
+      this.clearFailurePrompt(sessionId);
+      return;
+    }
+    if (this.options.bridge.hasRuntimeSession(sessionId) && !this.attachments.has(sessionId)) return;
+    await this.cleanup;
+    const identity = this.identity();
+    if (!identity || signal?.aborted) return;
+    const previous = this.attachments.get(sessionId);
+    if (previous?.identity === identity && !previous.controller.signal.aborted) {
+      if (previous.ready && !this.options.bridge.getSessionContext(sessionId)?.hostSessionOnly) {
+        await this.remove(sessionId);
+        return this.ensure(agent, signal);
+      }
+      if (previous.ready || previous.retryAt > Date.now() || previous.attempts >= 3) return previous.promise;
+      if (!previous.retryAt) return previous.promise;
+    } else if (previous) {
+      await this.remove(sessionId);
+      return this.ensure(agent, signal);
+    }
+    const cwd = agent.session.header?.cwd;
+    if (!cwd || !isAbsolute(cwd)) return;
+    const binding = this.options.configStore.read().binding!;
+    const entry: Attachment = {
+      identity, request: { serverUrl: binding.serverUrl, workspaceId: binding.workspaceId, agentId: binding.agentId, dshSessionId: sessionId, cwd },
+      controller: new AbortController(), promise: Promise.resolve(), ready: false, attempts: (previous?.attempts ?? 0) + 1, retryAt: 0,
+    };
+    this.attachments.set(sessionId, entry);
+    entry.promise = (async () => {
+      try {
+        const bindings = await this.options.resolveBindings(sessionId);
+        if (this.identity() !== identity || entry.controller.signal.aborted || signal?.aborted) return;
+        if (!isLocalSourceSession(entry.request.agentId, sessionId, bindings, this.options.bridge.getSessionContext(sessionId))) {
+          if (this.attachments.get(sessionId) === entry) this.attachments.delete(sessionId);
+          this.failures.delete(sessionId);
+          this.clearFailurePrompt(sessionId);
+          return;
+        }
+        entry.receipt = await this.options.resolveReceipt() ?? undefined;
+        if (!entry.receipt) throw new Error("Loop daemon is unavailable");
+        if (this.identity() !== identity || entry.controller.signal.aborted) return;
+        const response = await this.fetchImpl(`${entry.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/attach`, {
+          method: "POST", redirect: "error",
+          headers: { "X-Loop-Control-Token": entry.receipt.controlToken, "Content-Type": "application/json" },
+          body: JSON.stringify(entry.request),
+          signal: AbortSignal.any([entry.controller.signal, AbortSignal.timeout(this.options.timeoutMs ?? 12_000), ...(signal ? [signal] : [])]),
+        });
+        if (!response.ok) throw new Error(`Daemon admission returned HTTP ${response.status}`);
+        const result = await response.json() as { attached?: boolean; dshSessionId?: string };
+        if (entry.controller.signal.aborted || signal?.aborted || this.identity() !== identity) return;
+        if (!result.attached || result.dshSessionId !== sessionId || !this.options.bridge.getSessionContext(sessionId)?.hostSessionOnly) {
+          throw new Error("Daemon did not finish installing local session tools");
+        }
+        entry.ready = true;
+        this.failures.delete(sessionId);
+        this.clearFailurePrompt(sessionId);
+      } catch {
+        if (!entry.controller.signal.aborted && !signal?.aborted && this.identity() === identity) {
+          const message = `Loop tools are unavailable in local session ${sessionId}. Check the Loop connection and reconnect to retry; ordinary DSH chat remains available.`;
+          this.failures.set(sessionId, message);
+          this.showFailurePrompt(agent);
+          this.options.onError?.(message);
+          entry.retryAt = Date.now() + 3_000;
+          this.scheduleRetry();
+        }
+      } finally {
+        if (!entry.ready) await this.release(entry);
+      }
+    })();
+    await entry.promise;
+  }
+
+  private scheduleRetry(): void {
+    if (this.disposed || this.retryTimer) return;
+    this.retryTimer = setTimeout(() => { this.retryTimer = undefined; void this.reconcile(); }, 3_100);
+    this.retryTimer.unref?.();
+  }
+
+  private showFailurePrompt(agent: DshAgentHandle): void {
+    const id = agent.session.id;
+    if (this.failurePrompts.has(id)) return;
+    // Session-scoped public prompt service: this conveys capability state, not
+    // an identity or an authorization grant, and never changes ordinary chat.
+    try {
+      const prompt = (agent.ctx.get?.("systemPrompt") ?? agent.ctx.systemPrompt) as CordisLikeContext["systemPrompt"];
+      const dispose = prompt?.section?.({
+        name: "loop-connection-unavailable", order: 620, interpolate: false,
+        text: "Loop tools are currently unavailable in this session because the Loop connection has not completed. For Loop business requests, report the connection problem and ask to reconnect Loop. Do not substitute the owner's login credentials or local database access for the unavailable Loop tools. Ordinary DSH conversation can continue. This notice does not grant a Loop Agent identity or permissions.",
+      });
+      if (dispose) this.failurePrompts.set(id, dispose);
+    } catch { /* A missing prompt service must not reject local conversation. */ }
+  }
+
+  private clearFailurePrompt(id: string): void {
+    const dispose = this.failurePrompts.get(id);
+    this.failurePrompts.delete(id);
+    try { dispose?.(); } catch { /* DSH may already have disposed this scope. */ }
+  }
+
+  /** Explicit reconnect replenishes failed admissions without interrupting
+   * sessions that already have live tools and may be running a local model. */
+  async retryFailed(): Promise<void> {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    for (const [id, entry] of [...this.attachments]) {
+      if (!entry.ready || !this.options.bridge.getSessionContext(id)) await this.remove(id);
+    }
+    await this.reconcile();
+  }
+
+  reconcile(): Promise<void> {
+    this.reconcileWork = this.reconcileWork.then(async () => {
+      const identity = this.identity();
+      if (!identity) { await this.reset(); return; }
+      for (const [id, entry] of this.attachments) if (entry.identity !== identity) await this.remove(id);
+      // Enumerate only live sessions. Opening stored transcripts belongs to DSH.
+      const agents = this.options.ctx.agents?.list?.() ?? [];
+      for (let offset = 0; offset < agents.length; offset += 4) {
+        await Promise.all(agents.slice(offset, offset + 4).map(agent => this.ensure(agent)));
+      }
+    }).catch(() => { /* Per-session errors remain visible without breaking DSH. */ });
+    return this.reconcileWork;
+  }
+
+  private async release(entry: Attachment): Promise<void> {
+    if (!entry.receipt) return;
+    await this.fetchImpl(`${entry.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/release`, {
+      method: "POST", redirect: "error",
+      headers: { "X-Loop-Control-Token": entry.receipt.controlToken, "Content-Type": "application/json" },
+      body: JSON.stringify(entry.request), signal: AbortSignal.timeout(3_000),
+    }).catch(() => {});
+  }
+
+  private remove(sessionId: string): Promise<void> {
+    this.clearFailurePrompt(sessionId);
+    const entry = this.attachments.get(sessionId);
+    if (!entry) return this.cleanup;
+    this.attachments.delete(sessionId);
+    this.failures.delete(sessionId);
+    entry.controller.abort();
+    this.cleanup = this.cleanup.then(async () => { await entry.promise; if (entry.ready) await this.release(entry); });
+    return this.cleanup;
+  }
+
+  reset(): Promise<void> {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
+    for (const id of [...this.attachments.keys()]) void this.remove(id);
+    return this.cleanup;
+  }
+
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    for (const dispose of this.disposers.splice(0)) dispose();
+    await this.reset();
+    await this.reconcileWork;
+  }
+}

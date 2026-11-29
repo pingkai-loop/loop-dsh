@@ -21,7 +21,7 @@ async function readBodyText(req: IncomingMessage): Promise<string> {
 }
 
 test(
-  "E2E with real headless loop binary: OAuth PKCE bootstrap -> SHA-256 auto-download -> loop daemon -> attach & bindings",
+  "Daemon integration with real headless binary and simulated OAuth/DSH host: bootstrap -> download -> attach & bindings",
   { skip: !existsSync(HEADLESS_BIN_PATH) ? `Headless binary not found at ${HEADLESS_BIN_PATH}` : false },
   async () => {
     const workDir = mkdtempSync(join(tmpdir(), "loop-dsh-headless-e2e-"));
@@ -201,6 +201,11 @@ test(
       dshHome: join(workDir, "dsh-home"),
       env: pollutedEnv,
       startupTimeoutMs: 20_000,
+      // This tests the real daemon control plane. Real DSH/model acceptance is a separate lane.
+      hostAdapter: {
+        async openSession() {},
+        async runTurn() {},
+      },
     });
 
     try {

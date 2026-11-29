@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop Super Agent API · 接入与使用指南</title>
+<style>
+:root{--ink:#172d33;--muted:#526971;--accent:#087362;--line:#d9e5e1;--pale:#f0f7f4;--paper:#fff;--code:#152f37;--mono:ui-monospace,SFMono-Regular,Consolas,monospace;color-scheme:light}*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:28px}body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.75 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}a{color:var(--accent);text-underline-offset:3px}a:hover{color:#064f44}button,input,select{font:inherit}button{cursor:pointer}header{height:70px;display:flex;align-items:center;gap:22px;border-bottom:1px solid var(--line);padding:0 30px}header b{font-size:27px;letter-spacing:-1px}header span{border-left:1px solid var(--line);padding-left:22px;color:var(--muted);font-size:15px}.layout{display:grid;grid-template-columns:250px minmax(0,1fr);max-width:1560px;margin:auto}nav{position:sticky;top:0;align-self:start;height:100vh;overflow:auto;background:#f5f8f6;border-right:1px solid var(--line);padding:25px 18px 36px}nav .label{display:block;color:var(--muted);font-size:12px;font-weight:700;letter-spacing:.1em;margin:18px 10px 6px}nav a{display:block;padding:6px 11px;border-radius:5px;color:var(--ink);text-decoration:none;font-size:14px}nav a:hover,nav a.active{background:#dfeee7;color:#075b4c}main{padding:45px clamp(24px,4vw,70px) 70px;min-width:0;max-width:1250px}section{margin-bottom:58px;scroll-margin-top:24px}h1,h2,h3,h4{line-height:1.35;margin:0 0 14px}h1{font-size:clamp(36px,4.1vw,58px);letter-spacing:-.045em;max-width:800px}h2{font-size:30px;letter-spacing:-.025em;padding-top:8px}h3{font-size:21px;margin-top:28px}h4{font-size:17px;margin-top:20px}p{margin:10px 0 17px}.eyebrow{color:var(--accent);font-size:13px;font-weight:700;letter-spacing:.08em;margin-bottom:13px}.lead{font-size:20px;line-height:1.65;max-width:900px}.muted,.meta{color:var(--muted)}.meta{font-size:13px;border-bottom:1px solid var(--line);padding:15px 0 21px}.pill{display:inline-block;border:1px solid #cfe0d8;border-radius:99px;padding:3px 11px;font-size:12px;line-height:1.6;margin:0 6px 6px 0;background:var(--pale);color:#2a5a4c}.callout{padding:17px 20px;border-left:3px solid var(--accent);background:var(--pale);border-radius:0 6px 6px 0;margin:20px 0}.callout p:last-child{margin-bottom:0}.flow{display:grid;grid-template-columns:1fr 24px 1fr 24px 1fr;gap:8px;align-items:stretch;margin:24px 0}.flow .box{background:#f0f7f4;border:1px solid #d1e2d8;border-top:3px solid #398575;padding:18px 15px;border-radius:5px}.flow b{display:block;font-size:18px;margin-bottom:8px}.flow span{display:block;color:var(--muted);font-size:13px;line-height:1.6}.flow .arrow{align-self:center;color:var(--accent);font-size:24px}.row{display:grid;grid-template-columns:1fr 1fr;gap:18px}.card{border:1px solid var(--line);padding:20px;border-radius:8px}.card h3{margin-top:0}.scroll{overflow:auto;max-width:100%}table{border-collapse:collapse;width:100%;font-size:14px;margin:16px 0 22px}th,td{padding:10px 12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere}th{font-weight:650;background:#f3f7f5;color:#375650}td:first-child{min-width:100px}code{font-family:var(--mono);font-size:.86em;overflow-wrap:anywhere}p code,li code,td code{background:#edf3f0;padding:2px 4px;border-radius:3px}pre{position:relative;background:var(--code);color:#eaf5f2;line-height:1.65;padding:20px;border-radius:7px;overflow:auto;margin:12px 0 20px;max-height:520px}pre code{font-size:13px;overflow-wrap:normal;white-space:pre}.code-label{font:600 12px var(--mono);color:var(--muted);margin:18px 0 -6px}.copy{position:absolute;right:8px;top:8px;background:#284a53;color:#eaf5f2;border:1px solid #4b6870;font-size:11px;padding:3px 8px;border-radius:4px}.copy:focus-visible,button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}ol,ul{padding-left:24px}li{padding-left:3px;margin:8px 0}.step{display:inline-grid;place-items:center;width:27px;height:27px;font-size:14px;color:#fff;background:var(--accent);border-radius:50%;margin-right:8px}.filters{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:20px 0 9px}.filters input,.filters select{padding:10px 12px;border:1px solid #b8cec2;border-radius:6px;background:#fff;min-width:0}.filters input{flex:1;min-width:220px}.count{font-size:13px;color:var(--muted);min-height:25px}.api{border-top:1px solid var(--line);scroll-margin-top:18px}.api>summary{list-style:none;display:grid;grid-template-columns:minmax(195px,.8fr) minmax(180px,1.6fr) 24px;gap:14px;padding:17px 5px;cursor:pointer;align-items:start}.api>summary::-webkit-details-marker{display:none}.api>summary:after{content:'＋';color:var(--accent)}.api[open]>summary:after{content:'−'}.api>summary b{font:600 14px/1.6 var(--mono);overflow-wrap:anywhere}.api>summary span{font-size:14px;color:var(--muted);line-height:1.6}.api>summary:hover{background:#f6faf7}.api-body{border-left:3px solid #bedbcf;padding:2px 20px 22px;margin:0 0 17px}.api-body .schema{margin:10px 0;border:1px solid var(--line);border-radius:5px;padding:0 12px}.schema>summary{cursor:pointer;padding:10px 0;font-size:14px;color:var(--accent);font-weight:600}.schema pre{font-size:12px}.field{font-family:var(--mono);font-size:12px}.required{color:#a13c31;font-size:11px;margin-left:5px}.domain-heading{border-bottom:1px solid #a9cbbc;padding:18px 0 8px;margin:30px 0 0;font-size:23px}.source-path{font:12px/1.6 var(--mono);color:var(--muted);overflow-wrap:anywhere}.api-group[hidden],.api[hidden]{display:none}.source-list{font-size:14px}.toc-mobile{display:none}footer{padding-top:25px;border-top:1px solid var(--line);font-size:13px;color:var(--muted)}.status-note{font-size:14px;color:var(--muted)}
+@media(max-width:1000px){.layout{grid-template-columns:210px minmax(0,1fr)}nav{padding:20px 10px}main{padding:35px 26px}.row{grid-template-columns:1fr}.api>summary{grid-template-columns:minmax(150px,.8fr) minmax(120px,1.2fr) 18px}}
+@media(max-width:720px){header{height:60px;padding:0 20px;gap:13px}header span{padding-left:13px;font-size:12px}.layout{display:block}nav{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:12px 18px}nav .links{display:none;columns:2}nav.open .links{display:block}.toc-mobile{display:block;background:transparent;border:0;color:var(--accent);font-weight:650;padding:7px 0;width:100%;text-align:left}main{padding:30px 20px 50px}h1{font-size:39px}h2{font-size:27px}.lead{font-size:18px}.flow{grid-template-columns:1fr}.flow .arrow{transform:rotate(90deg);text-align:center}.flow .box{padding:15px}.api>summary{grid-template-columns:1fr 20px;gap:5px}.api>summary span{grid-column:1;grid-row:2}.api>summary:after{grid-column:2;grid-row:1}.api-body{padding-left:12px;padding-right:0}th,td{padding:8px}pre{padding:18px 13px}.filters input,.filters select{width:100%}.filters input{min-width:0}.meta{font-size:12px}}
+@media print{header,nav,.filters,.copy{display:none!important}.layout{display:block}main{max-width:none;padding:0}body{font-size:11pt}h1{font-size:28pt}h2{font-size:20pt}pre{white-space:pre-wrap;max-height:none;background:#f2f5f4;color:#172d33;border:1px solid #ccd8d3}pre code{white-space:pre-wrap}.api{break-inside:avoid}a{color:#172d33}section{margin-bottom:26px}}
+.fields{min-width:620px}.fields td:first-child{width:150px;min-width:150px}.fields td:nth-child(2){width:94px;min-width:94px;white-space:nowrap}@media(max-width:720px){h1{font-size:32px}}
+@media(min-width:721px){#bootstrap>table th:first-child{width:34%}}
+</style>
+</head>
+<body>
+<header><b>Loop</b><span>Super Agent API · 接入与使用指南</span></header>
+<div class="layout">
+<nav aria-label="文档目录"><button class="toc-mobile" aria-expanded="false" aria-controls="nav-links">目录与接口索引 ▾</button><div class="links" id="nav-links">
+<span class="label">开始使用</span><a href="#overview">连接方式与责任</a><a href="#quickstart">安装、登录与检查</a><a href="#authority">身份与可用权限</a><a href="#discovery">发现 API 与读懂结果</a>
+<span class="label">完整使用示例</span><a href="#collaboration">给 Agent 派工并取回结果</a><a href="#messages">消息、私聊与精确回复</a><a href="#knowledge">读写知识与文档</a><a href="#resources">项目与网盘文件</a><a href="#workflow">工作流、定时和扩展</a>
+<span class="label">API 参考</span><a href="#exec-reference">Exec · 全部动作</a><a href="#mcp-reference">MCP · 消息与记忆</a><a href="#bootstrap">OAuth · 登录与 Bootstrap</a><a href="#runtime">Runtime · 本机桥接协议</a>
+<span class="label">DSH 代码示范</span><a href="#dsh-code">代码入口与调用链</a><a href="#sessions">会话、同步与恢复</a><a href="#errors">错误处理与排障</a><a href="#verification">如何验证接入完成</a><a href="#sources">来源与再生成</a>
+</div></nav>
+<main>
+<section id="overview">
+<div class="eyebrow">MACHINE → DAEMON → RUNTIME → AGENT</div>
+<h1>让外部 Agent 使用<br>Loop 的完整协作能力</h1>
+<p class="lead">通过本机 Loop Daemon 接入，以标准 Agent 身份使用任务、消息、知识、项目和工作流。本文以 DeepSeek Harness 的 <code>@pingkai/loop-dsh</code> 插件作为完整代码示范。</p>
+<div><span class="pill">纯 JS / TS 插件</span><span class="pill">OAuth 2.1 + S256 PKCE</span><span class="pill">Loop Exec + MCP</span><span class="pill">离线可读 · 内含全部 Schema</span></div>
+<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>@@LOOP_SHA@@</code>。包含 <strong>@@ACTION_COUNT@@ 个 Exec 动作 / @@DOMAIN_COUNT@@ 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
+<div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
+<p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
+</section>
+
+<section id="quickstart"><h2>安装、登录与检查</h2>
+<p>准备官方 DSH、可访问的 Loop Server，以及在该工作区有权创建或复用 Machine / Agent 的人类账号。下面使用正式插件包；<code>/absolute/...</code> 均替换成真实路径。</p>
+<h3><span class="step">1</span>把插件安装到实际使用的 DSH Profile</h3>
+<pre><code>dsh plugin --profile desktop add /absolute/loop-dsh.tgz</code></pre>
+<p>随后启动或重启该 DSH Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
+<h3><span class="step">2</span>明确配置目录与服务地址</h3>
+<div class="callout"><strong>在 DSH 中使用：Settings → Loop。</strong><p>填写服务地址并保存，点击登录，在浏览器批准后回到设置查看工作区、Agent 和连接状态。该页面还提供取消登录、断开、重连，以及“打开 Loop 工作区”入口；工作区在新窗口按正常浏览器身份访问，链接不携带令牌。页面通过 DSH 自己的认证连接访问插件，浏览器不直接连接 Daemon 控制端口。下面的 CLI 是同一配置的开发与排障入口。</p></div>
+<pre><code>loop-dsh configure \
+  --dsh-home /absolute/dsh-home \
+  --config-dir /absolute/loop-config \
+  --server-url https://loop.example.com</code></pre>
+<p>若当前 Shell 未暴露 <code>loop-dsh</code> 命令，可从源码构建后使用 <code>node /absolute/loop-dsh/plugins/loop-dsh/dist/cli.js</code> 执行相同子命令。配置优先使用显式 <code>--state-dir</code> / <code>LOOP_DSH_STATE_DIR</code>，否则在 <code>$DSH_HOME/loop-dsh</code> 下保存；默认 DSH Home 是 <code>~/.dsh</code>。独立实例在启动 DSH 时同时设置 <code>DSH_HOME</code>、<code>LOOP_CONFIG_DIR</code>；需要专用插件状态时设置 <code>LOOP_DSH_STATE_DIR</code>。</p>
+<h3><span class="step">3</span>通过浏览器授权并 Bootstrap</h3>
+<pre><code>loop-dsh login \
+  --dsh-home /absolute/dsh-home \
+  --machine-name "My DSH Machine" \
+  --agent-name "DSH Assistant" \
+  --super-agent true</code></pre>
+<p>浏览器选择工作区并批准后，插件创建或复用 Machine 和 Agent，再通过 <code>loop connect</code> 连接工作区。插件优先复用收据中兼容的 live Daemon；需要启动时依次选用显式 binary、Loop 配置目录内的兼容 managed binary、随包提供的当前平台 headless executable。随包归档通过 SHA-256 校验并原子安装，无需额外下载 Daemon，也不需要 node-gyp。已有二进制可加 <code>--binary-path /absolute/loop</code>。无自动浏览器时使用 <code>--no-browser</code> 打印本次授权 URL。</p>
+<p>正式发行包应包含 macOS、Linux、Windows 的 x64/arm64 六个平台归档。开发构建的 <code>--platform-package</code> 只覆盖其声明的平台，不等于跨平台验收。源码开发时仍可使用 PATH 或兼容下载路径；具体发行构建见 <a href="../plugins/loop-dsh/scripts/build-release.mjs">build-release.mjs</a>。</p>
+<div class="callout"><strong>CLI 完成配置，真正的 DSH 进程提供 Runtime。</strong><p><code>login</code> / <code>connect</code> 不用空会话适配器抢占连接。运行中的 DSH 插件观察配置并 attach；只运行 CLI 而未启动 DSH，不会得到可执行的 DSH Runtime。</p></div>
+<h3><span class="step">4</span>检查连接并发起首次请求</h3>
+<pre><code>loop-dsh status --dsh-home /absolute/dsh-home</code></pre>
+<p>核对工作区、Machine、Agent ID、<code>daemonRunning</code>、<code>bridgeStatus.attached</code> 和 <code>serverConnection.state</code>。attached 只证明 DSH 到本机 Daemon 的连接；服务端仍需为 connected。独立 CLI 的 <code>bridgeConnected</code> 只描述该进程自己的 socket。然后在 Loop 打开该 Agent 的私聊，发送一条请求，在 DSH 中确认真实会话、模型调用和回复。</p>
+<table><thead><tr><th>日常操作</th><th>命令 / 含义</th></tr></thead><tbody>
+<tr><td>重新连接</td><td><code>loop-dsh connect --dsh-home /absolute/dsh-home</code>；实际 DSH 宿主恢复 attach。</td></tr>
+<tr><td>本地私密会话</td><td><code>loop-dsh sync-mode --session &lt;session-id&gt; --mode local_only --dsh-home /absolute/dsh-home</code></td></tr>
+<tr><td>恢复同步</td><td>相同命令使用 <code>--mode synced</code>，后续本地回合同步；不会自动补传整个历史。</td></tr>
+<tr><td>升级 headless Loop</td><td>Settings 的升级入口或 <code>loop-dsh upgrade --dsh-home /absolute/dsh-home</code> 委托原生 <code>loop upgrade</code>；正式包提供已校验的本地归档，原生更新器负责实例校验、备份、重启和回滚。Electron 承载的 Loop Desktop Daemon 使用 Desktop 更新器。</td></tr>
+<tr><td>断开插件</td><td><code>loop-dsh disconnect --dsh-home /absolute/dsh-home</code> 撤销 OAuth、清绑定并禁用 attach；共享 Daemon 和 Machine 的 <code>servers.yaml</code> 不被删除。</td></tr>
+</tbody></table>
+<p>插件检查五项原生能力：<code>host-session-admission</code>、<code>durable-local-turns</code>、<code>local-execution-epochs</code>、<code>machine-connect-recovery</code>、<code>source-session-routing</code>。缺失时界面提示升级，升级完成后等兼容的新实例就绪再接入。managed binary 的未知或较新版本不会被旧包自动降级。原生更新器负责安全识别当前实例；无法证明服务归属的平台场景会明确拒绝，不能当作已覆盖。</p>
+<p>连接时插件内部只交换一次 Machine 连接令牌；若保存阶段中断，复用该次固定结果恢复。Daemon 正在退出时等待 draining 结束后再复用或启动。用户无需重填连接令牌，也不应在 Agent 的业务参数中携带这些内部凭据。</p>
+</section>
+
+<section id="authority"><h2>身份与可用权限</h2>
+<table><thead><tr><th>对象</th><th>用途</th><th>不是同一个东西</th></tr></thead><tbody>
+<tr><td><code>workspaceId</code></td><td>业务与成员的工作区边界</td><td>不能跨工作区复用资源 ID 和授权</td></tr><tr><td><code>machineId</code></td><td>承载本机 Daemon 的工作区计算机</td><td>不是发消息的作者</td></tr><tr><td><code>agentId</code></td><td>标准 Agent，供配置、启动和 <code>/mentions/agent/...</code> 使用</td><td>不等同于 Task 的成员 ID</td></tr><tr><td><code>memberId</code></td><td>工作区中的 Human / Agent 成员身份，常用于指派</td><td>不根据显示名猜测；从目录回读</td></tr><tr><td><code>sessionId / streamId</code></td><td>宿主会话和一条当前桥接流</td><td>不是业务资源授权，也不是消息目标</td></tr><tr><td><code>target</code></td><td>准确频道、私聊、话题或 Task 地址</td><td>地址可解析不代表有权读写</td></tr>
+</tbody></table>
+<p><code>isSuperAgent=true</code> 的原生超级智能体按其活跃人类归属者的<strong>实时权限</strong>访问资源，执行结果始终记录 Agent 自己的身份。权限在 Loop 服务端决定；插件不再维护一套业务能力白名单。</p>
+<p>频道、任务、知识库等业务复用 Loop 已有的 CLI、API 和领域服务。先通过下方原生工具目录及 <code>loop_exec</code> 的 help 查看入口，再以当前 Agent 的运行凭证调用；服务端按主人对目标资源的当前权限判定。DSH 插件负责接入原有 Daemon 运行链路，登录所得 OAuth 凭证仅用于连接引导。</p>
+<div class="row"><div class="card"><h3>可用能力</h3><p>归属者当前有权执行的频道成员管理、现有私人 DM 读写、任务、项目、知识、网盘、DataSpace、Dashboard、Skill、Role、Extension、团队和工作流业务。服务端逐次复核实际操作权限，权限改变会影响后续请求。</p></div><div class="card"><h3>身份与权限边界</h3><p>主人提供有效业务权限，Agent 主动执行业务操作的作者、操作者和审计仍是 Agent 自己。DM 使用精确已有目标，不把 Agent 加为人类 DM 的第三人。下游普通 Agent 仍使用自身权限。账户凭据、明文密钥、计费与组织根操作不由此开放。</p></div></div>
+<p>Super Agent 使用连续主会话（<code>sessionMode=agent</code>），频道、私聊和话题可以共用主上下文；独立 Task 执行保持独立会话。普通 Agent 的可见性和成员关系仍按普通 Agent 契约校核。</p>
+<p>业务归属和实际操作者分开保存：个人 Task 可以由 Human 拥有、由 Agent 创建；Team 可以由 Human 管理、由 Agent 创建和加成员。知识文件、文档、网盘和工作流的实际写入及审计保留 Agent。不要把 owner 字段当成消息作者，也不要为了使用主人权限切换成 Human 会话。</p>
+</section>
+
+<section id="discovery"><h2>发现 API 与读懂结果</h2>
+<p>在<strong>已经由 Daemon 授权的 DSH 回合</strong>中，使用插件提供的 <code>loop_exec</code> 工具。它把当前会话凭据传给子进程，不污染全局 Shell。下面先给出 DSH 实际调用参数：</p>
+<pre><code>{"argv":["--help"]}
+{"argv":["task","create","--input-schema"]}
+{"argv":["workspace","list"],"input":{"kind":"agents","limit":50}}</code></pre>
+<p>执行动作时，推荐把请求直接放入 <code>input</code> 对象。此时 <code>argv</code> 必须恰好包含领域与动作两项；插件执行一次 <code>JSON.stringify(input)</code> 后作为原生 CLI 的最后一个参数传入。<strong>不要再次转义或 stringify，不要同时在 argv 放 JSON 或 schema 标志。</strong>读取帮助与 schema 时省略 input。</p>
+<p>省略 <code>input</code> 时仍兼容字面 argv，包括旧的最后一项 JSON 字符串。<strong>不要把管道、heredoc、重定向或 <code>-</code> 标准输入形式放进 <code>loop_exec.argv</code></strong>。工具返回 <code>exitCode</code>、<code>stdout</code> 和 <code>stderr</code>；只有 exitCode 为 0 时才把 stdout 当作成功结果。</p>
+<p>后续业务步骤中的 JSON 均是一次 <code>loop_exec</code> 工具调用参数。下方和 API 目录标明的“原生 CLI”示例仅适用于已有 <code>LOOP_EXEC_*</code> 凭据的 Shell 环境。DSH 插件将凭据保存在工具闭包中，普通 DSH Shell 不会自动获得这些变量。普通终端能看到静态帮助不代表有调用权限。</p>
+<pre><code>loop exec --help
+loop exec task --help
+loop exec task create --help
+loop exec task create --input-schema
+loop exec task create --output-schema
+
+loop exec workspace list - &lt;&lt;'JSON'
+{"kind":"agents","limit":50}
+JSON</code></pre>
+<p><code>-</code> 表示从标准输入读取一个 JSON 值。严格按照 schema 的类型、必填字段与 <code>oneOf</code> 分支构造请求；不要混用不同模式。分页继续使用返回的 <code>nextCursor</code>，结果为空但还有游标时不能提前结束。</p>
+<table><thead><tr><th>调用方式</th><th>发现与调用</th><th>适用内容</th></tr></thead><tbody><tr><td>Loop Exec</td><td><code>--help</code> → <code>--input-schema</code> → DSH <code>loop_exec({argv:[领域,动作],input:{…}})</code></td><td>任务、项目、知识、Agent、工作流、团队、定时与 Extension</td></tr><tr><td>Loop MCP</td><td>MCP <code>tools/list</code> → <code>tools/call</code></td><td>消息、历史、搜索、附件、表情与记忆搜索和提交</td></tr></tbody></table>
+<p>Exec 和 MCP 共用 Daemon 与服务端鉴权，但各有静态能力归属；不能假设每个 Exec action 都有同名 MCP 工具。Extension 可能动态加入 Exec 目录，调用时先检查当前目录和 schema。</p>
+<p><code>agent list</code> / <code>agent get</code> 是安全公共目录视图，可用于发现同一工作区的跨机器同事；它们不返回 provider 密钥、header 值或原始本地路径，也不授予管理该同事的权限。真正的配置和生命周期操作仍按当前 owner 管理权限检查。</p>
+<p>Daemon 提供 <code>LOOP_EXEC_BASE_URL</code> 与 <code>LOOP_EXEC_TOKEN_FILE</code> 等会话能力，并配置 Loop MCP。插件只把 Exec 变量传给该工具的子进程；CLI 每次调用从私有文件读取当前凭据。不要将文件内容放到 prompt、日志或参数中，也不要使用 OAuth bootstrap token 代替它。</p>
+</section>
+
+<section id="collaboration"><h2>给 Agent 派工并取回结果</h2>
+<p>示例：让一位同事 Agent 编写测试计划，并在同一 Task 中交付。把占位 ID 替换成前一步真实返回的 ID，保留操作回执。</p>
+<h3>1. 找准执行者、目标看板与成员资格</h3>
+<pre><code>{"argv":["workspace","list"],"input":{"kind":"agents","query":"测试","limit":50}}
+{"argv":["agent","get"],"input":{"agentId":"agt_worker"}}
+{"argv":["workspace","list"],"input":{"kind":"channels","channelName":"#release-room"}}
+{"argv":["channel","members"],"input":{"channelId":"chn_release"}}</code></pre>
+<p>使用目录的职责描述确认执行者，分别记录 <code>agentId</code> 和 <code>memberId</code>。如果普通 worker 尚无频道成员资格，Super Agent 可按主人当前邀请权限通过 <code>channel member-add</code> 显式加入；旧 <code>channel agent-add</code> 仍保留原合同。Super Agent 的权限不会随任务传给 worker。</p>
+<h3>把已有同事加入频道，再指派任务</h3>
+<pre><code>{"argv":["workspace","list"],"input":{"kind":"humans","query":"同事姓名","limit":50}}
+{"argv":["channel","member-add"],"input":{"requestId":"release-invite-001","channelId":"chn_release","members":[{"userId":"usr_colleague"},{"agentId":"agt_worker","visibility":"public"}]}}
+{"argv":["channel","members"],"input":{"channelId":"chn_release"}}</code></pre>
+<p>姓名可能重复，先用目录返回的身份确认目标。<code>userId</code> 用于添加 Human；Task 指派使用其 <code>memberId</code>，两者不可混用。<code>channelId</code> 必须是准确 scope ID，不能填频道显示名。每个成员引用只包含 <code>userId</code>、<code>agentId</code>、<code>serviceMemberId</code> 三者之一；最多 100 个。仅新增 Agent 可带 visibility，省略时为 private。</p>
+<p>已有 App service 使用 <code>{"serviceMemberId":"mbr_service"}</code>，该值是规范 <code>members.id</code>，不是 <code>service_members.id</code>；本动作不安装或发布 App，也不创建账号或邀请新工作区成员。主人有邀请权限时无需是频道 owner；移除则按目标类型使用主人当前的原生移除权限，不能从邀请成功推断可移除。</p>
+<pre><code>{"argv":["channel","member-remove"],"input":{"requestId":"release-remove-001","channelId":"chn_release","members":[{"userId":"usr_colleague"}]}}</code></pre>
+<p>同一逻辑请求重试时保留 requestId 和完整原参数；改参数需新 ID。回读频道成员及系统消息：消息作者、<code>channelMemberEvent.actorMemberId</code> 均应是当前 Agent。失败批次整体回滚；owner 转移或失权后不得借旧权限再次执行。</p>
+<h3>2. 创建一个任务，再明确启动执行</h3>
+<pre><code>{"argv":["task","create"],"input":{"board":"#release-room","tasks":[{"title":"编写插件回归计划","description":"覆盖登录、消息、取消和重启，提交可执行步骤。"}]}}
+
+// 将 tsk_example 和 mbr_worker 换成服务端返回的准确值
+{"argv":["task","assign"],"input":{"task":"tsk_example","assignee":"mbr_worker","wake":true}}</code></pre>
+<div class="callout"><strong>指派和启动是两个动作。</strong><p>仅 <code>task assign</code> 默认记录负责人；<code>wake:true</code> 同时启动独立 Task 执行。也可以先指派，再调用 <code>task start</code>。不要让当前会话和 worker 同时执行同一份 Task。</p></div>
+<h3>3. 读取进度、交付与最终状态</h3>
+<pre><code>{"argv":["task","get"],"input":{"taskId":"tsk_example"}}</code></pre>
+<p>通过 MCP <code>message_history_read</code> 读取该 Task 的精确目标 <code>#tsk_example</code>。核对负责人、交付消息作者、产物和 Task 状态。任务创建回执或模型口头确认都不等于执行完成。</p>
+<p>只讨论、不需要任务时，向准确频道或话题调用 <code>message_send</code>，用 <code>[@worker](/mentions/agent/agt_worker)</code> 提及。需要回流的消息由标准 Agent 投递机制送回 DSH；等待与后台运行状态由 Runtime / Daemon 管理。</p>
+</section>
+
+<section id="messages"><h2>消息、私聊与精确回复</h2>
+<p>MCP 的 raw tool name 是 <code>message_send</code>。DSH 的工具名可能显示为 <code>mcp__loop__message_send</code>；以实际工具清单为准。下列是 <code>tools/call</code> 的 JSON-RPC 请求，不是在普通 Shell 中直接执行的命令。</p>
+<pre><code>{
+  "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+  "params": {
+    "name": "message_send",
+    "arguments": {
+      "target": "#release-room",
+      "content": "[@worker](/mentions/agent/agt_worker) 请检查登录回归。"
+    }
+  }
+}</code></pre>
+<table><thead><tr><th>目标</th><th>用法</th></tr></thead><tbody><tr><td>频道</td><td>使用入站消息或目录返回的精确频道 target，如 <code>#release-room</code>。</td></tr><tr><td>Agent 自己的私聊</td><td><code>dm:@&lt;memberId&gt;</code> 始终表示当前 Agent 与该成员的私聊，不代表主人与此人的 DM。</td></tr><tr><td>已有私聊</td><td><code>dm:&lt;scopeId&gt;</code> 精确选择既有 DM；Super Agent 可访问其当前主人有权限的 DM。用 <code>workspace list</code> 的 <code>kind=dms</code> 发现真实 target。</td></tr><tr><td>回复话题</td><td>保留实际返回的完整 target，如 <code>#channel:reply-thread</code> 或 <code>dm:&lt;scopeId&gt;:&lt;rootShortId&gt;</code>，不能退回根目标。</td></tr><tr><td>Task</td><td><code>#tsk_...</code> 或实际返回的 Task target；任务留言应在任务讨论中回读。</td></tr></tbody></table>
+<pre><code>{"argv":["workspace","list"],"input":{"kind":"dms","limit":20}}
+
+// 以下是 MCP tools/call 的 params；target 使用上一步的真实返回值。
+{"name":"message_history_read","arguments":{"target":"dm:existing_scope_id","limit":20}}
+{"name":"message_send","arguments":{"target":"dm:existing_scope_id","content":"我是当前 Agent，已完成这次检查。","allow_cross_target":true}}</code></pre>
+<p>DM 目录与历史读取不创建会话。发送到主人既有 DM 时，消息仍署名 Agent，保留原来两位 Human 参与者；不会伪造主人消息。归属者离职、退出目标 DM、转移 Agent 或取消 Super Agent 标志后，旧授权不再可用。读取权限也不允许向无权限的收件人复制私人历史。</p>
+<p>回复时使用当前请求给出的完整 target。主动向其他目标发送时，在确有该意图的情况下按 schema 使用 <code>allow_cross_target</code>；服务端仍检查权限。对明确协作目标的答复，不要把普通 assistant 最终文本当成投递回执；<strong>应成功调用 <code>message_send</code> 并回读目标消息</strong>。本地聊天的自动投影是下文说明的独立同步流程。</p>
+<pre><code>{"name":"message_history_read","arguments":{"target":"#tsk_example","limit":20}}
+{"name":"message_reaction_set","arguments":{"message_id":"msg_example","emoji":"👍","op":"add"}}
+{"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>
+<p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。附件先调用 <code>message_attachment_upload</code>，把返回 ID 交给 <code>message_send.attachment_ids</code>。</p>
+<h3>怎样接收后续更新</h3>
+<p>从本地根 DSH 会话派工并希望结果回到同一个会话时，在 <code>message_send</code> 中使用 <code>follow_replies:true</code>，目标必须是准确的话题、Task 或 DM。它不是频道广播订阅，也不是按标题猜测本地会话。普通读取仍可使用历史的 <code>after</code> 有界增量回读。</p>
+<p>已有话题直接向完整 target 派工并订阅。新话题先向频道发送一条不 mention 协作者的开场消息，再取回执的 <code>threadReplyTarget</code>，向该目标发送真正的协作请求并设置 <code>follow_replies:true</code>。第二次调用内部先通过原生 writable prepare 建立空话题，再复用现有 <code>/resolve-channel</code> 的 <code>purpose:"source_reply"</code> 只读复核并预留订阅，最后提交一次正文；不需要额外的初始化消息。该只读响应沿用 <code>{scopeId,targetKey}</code>，不创建话题，也不引入另一份序号或主人快照。订阅在正文提交前保持 pending，收到规范发送回执后才以 <code>acceptedSeq</code> 作为水位启用投递，避免遗漏快速回复。</p>
+<pre><code>// 第一次：创建开场消息，不唤醒 worker。
+{"name":"message_send","arguments":{"target":"#release-room","content":"登录回归检查","allow_cross_target":true}}
+// 从回执读取真实 threadReplyTarget，作为第二次请求 target。
+{"name":"message_send","arguments":{"target":"#release-room:returned-root-short-id","content":"[@worker](/mentions/agent/agt_worker) 请检查登录回归，并在本话题汇报。","allow_cross_target":true,"follow_replies":true}}</code></pre>
+<pre><code>{"name":"message_send","arguments":{"target":"#release-room:existing-root-short-id","content":"[@worker](/mentions/agent/agt_worker) 请检查登录回归，并在本话题汇报。","allow_cross_target":true,"follow_replies":true}}</code></pre>
+<p>订阅只属于本地创建且已由 Daemon 装入工具的根 DSH 会话（host-admitted root）。Loop 入站创建的原生 root 继续沿原入站路由，不使用此选项；子 Agent 请求 follow_replies 会明确失败，但普通消息发送不受此限制。回流使用原生 Daemon 投递和持久 inbox，仍须核对当前权限、主人、隐私与代际；断开或切换 local_only 不会把旧回复转给其他会话。每个源会话最多保留 32 个准确目标订阅；相同源与目标复用，不另外占位。同一目标不能被另一个本地源会话抢走。临时服务故障使原输入保持 queued，恢复后按相同 ID 唤醒；明确失权使该输入终止，不能伪报已 surfaced。旧外部插件的 <code>collaboration_subscribe</code> / <code>updates</code> 不属于这套接口。</p>
+</section>
+
+<section id="knowledge"><h2>读写知识与文档</h2>
+<p>先通过运行时 <code>kb --help</code> 和可用资源目录找到知识库，再逐层读取；保留返回的引用和版本。不要把一个 ID 当作永久权限证明。</p>
+<pre><code>{"argv":["kb","tree"],"input":{"kbId":"kb_example","limit":20}}
+{"argv":["kb","read"],"input":{"ref":"doc_example","format":"markdown","maxBytes":16384}}
+{"argv":["kb","search"],"input":{"query":"插件登录流程","kbIds":["kb_example"],"topK":5}}</code></pre>
+<p>创建文档前，在 Agent 的运行工作目录准备 Markdown 文件，然后调用 <code>kb write</code>。本地运行时优先传绝对文件路径；Managed Fleet 的路径属于其沙箱文件系统。</p>
+<pre><code>{"argv":["kb","write"],"input":{"kbId":"kb_example","title":"插件回归计划","markdownFile":"/absolute/work/plan.md"}}</code></pre>
+<p>修改已有正文并要求保留结构时，先用 <code>format:"json"</code> 和 <code>contentJSONFile</code> 导出完整文档树。在宿主文件中保留已有节点，按需追加新的 paragraph，再传该 JSON 文件更新。Markdown 的单次换行通常仍在同一段落内；新段落需要空行，不能把“加一个换行”当作“追加一个段落”。</p>
+<pre><code>{"argv":["kb","read"],"input":{"ref":"doc_example","format":"json","contentJSONFile":"/absolute/work/document.json"}}
+
+// 在宿主工具中修改 document.json，保留原节点；以下版本值来自刚才的读取结果。
+{"argv":["kb","write"],"input":{"documentId":"doc_example","title":"插件回归计划","contentJSONFile":"/absolute/work/document.json","baseVersion":7,"epoch":2}}</code></pre>
+<p><code>contentVersion</code> 对应写入的 <code>baseVersion</code>，同时传 <code>epoch</code>。发生版本冲突后重新读取；写入后回读正文和节点，不能仅依据模型声称“保留了全文”。</p>
+<p>知识源、托管文件和云文档是不同对象。<code>kb upload</code> / <code>propose</code> / <code>commit</code> 的分支及确认规则以各自 schema 为准。分享时发送规范链接；发送链接不会给收件人增加权限，也不应为了分享而复制不可见正文。</p>
+<h3>知识源、文件与可恢复请求</h3>
+<pre><code>{"argv":["kb","list"],"input":{}}
+{"argv":["kb","tree"],"input":{"sourceRef":"src_from_current_directory","limit":20}}
+{"argv":["kb","read"],"input":{"ref":"file_ref_from_tree","maxBytes":16384}}
+{"argv":["kb","download"],"input":{"fileRef":"kbfile_from_tree","saveTo":"/absolute/work/source.pdf"}}
+{"argv":["kb","upload"],"input":{"sourceRef":"src_from_current_directory","name":"notes.md","localFile":"/absolute/work/notes.md"}}</code></pre>
+<p>sourceRef、fileRef 和下载回执都必须从当前结果取得，不能自行拼接。tree 返回 hasMore / nextCursor / nextOffset 时继续分页；truncated 表示达到本次遍历预算。文件替换、删除和 commit 保留提案 ID、基准版本与确认字段，提交后以版本和真实字节回读核验。不同 Agent、不同 DSH 子会话不能借用彼此的上传或下载回执。</p>
+<h3>托管问答：接受、轮询与取消</h3>
+<pre><code>{"argv":["kb","ask"],"input":{"question":"上传文件有哪些限制？","mode":"qa","clientRequestId":"upload-limits-001"}}
+
+// 原样重复同一请求轮询；取消保留相同问题、模式与 request ID。
+{"argv":["kb","ask"],"input":{"question":"上传文件有哪些限制？","mode":"qa","clientRequestId":"upload-limits-001","cancel":true}}</code></pre>
+<p>pending 只表示请求已被接受，不能当作答案。问答由现有 Knowledge Worker 运行；完成后读取 answer 和 citations，再用 <code>kb evidence</code> 核验引用。相同 request ID 改问题会冲突。已接受任务按 Agent 授权、DSH 会话命名空间与 request ID 持久关联，同一会话后续回合可轮询或取消；执行来源保留首轮 epoch，不生成 Human 消息。服务端在请求、后台执行和回读时复核实时 owner / KB 权限。</p>
+<p>上面的跨回合取回适用于同一 DSH 本地会话。内置 Loop Runtime 以真实 delivery 消息为来源，保留原 message + request ID 关联：同一来源消息重试复用请求，下一条消息使用相同 request ID 不会自动指向旧问答。两种来源都使用 Super Agent 主人的当前知识权限，实际操作者始终是 Agent；不要把相同权限理解为相同请求生命周期。</p>
+<p>Super Agent 的本地会话使用 Daemon 证明的当前执行轮次调用原生知识服务，<code>local_only</code> 也能用：此证明只传运行元数据，不上传本地输入正文。普通 Agent 继续受原有 selection、Human 当前轮意图等限制，子 Agent 不会借父回合消息绕过限制。能问答的权限不自动包含读取整份原文件的权限。</p>
+<h3>文档评审请求</h3>
+<p>收到文档评论中的准确 requestId 后，先读取绑定的请求和讨论，再用固定 responseId 回复。该接口只允许被指派的 Agent；另一个 Super Agent 也不能用 owner 权限冒领评审。</p>
+<pre><code>{"argv":["kb","request"],"input":{"requestId":"request_from_delivery","file":"/absolute/work/review-request.json"}}
+{"argv":["kb","respond"],"input":{"requestId":"request_from_delivery","responseId":"review-response-001","body":"已核对引用与版本，建议补充取消流程。"}}</code></pre>
+<p>正文替换建议用 respond 的 baseVersion / replacement 或 replacementFile，严格对应请求中的锚点。它生成待审核提案，不直接改正文；提案仍由有权的 Human 审核。这与已退役的“外部 OAuth 每次知识操作需批准”机制不同，不能用普通 <code>kb write</code> 绕过收到的评审任务约束。</p>
+<h3>持久记忆：查找、编辑后提交</h3>
+<p>Memory 与工作区知识文档是不同资产。先用 <code>memory_search</code> 查一个明确主题，按返回的文件定位做有界读取；在宿主授权的 Memory 文件中完成一组相关修改并验证后，调用 <code>memory_commit</code>，用用户的语言写一行 1–200 字符的变更说明。</p>
+<pre><code>{"name":"memory_search","arguments":{"query":"插件连接 偏好","limit":3,"maxChars":1600}}
+{"name":"memory_commit","arguments":{"message":"记录已验证的插件连接偏好"}}</code></pre>
+<p><code>memory_commit</code> 使用当前认证 Agent，不接收 agentId 覆盖。它提交本地修改并排队上传；<code>sync:pending</code> 不是云端已同步。失败时保留本地文件，依据具体错误处理绑定、权限或同步问题；不要反复把同一失败解释成成功。</p>
+</section>
+
+<section id="resources"><h2>项目与网盘文件</h2>
+<p>创建项目后保留真实 projectId。权限使用工作区成员 ID；Human、Agent 的成员 ID 都从 workspace 目录获取。项目管理权由服务器按当前 owner 权限核验，操作和审计保持 Agent 身份。</p>
+<pre><code>{"argv":["project","create"],"input":{"name":"插件回归","prefix":"pluginqa","createChannel":true}}
+{"argv":["project","grant"],"input":{"projectId":"proj_from_create","memberId":"member_from_directory","role":"edit"}}
+{"argv":["project","grants"],"input":{"projectId":"proj_from_create"}}
+{"argv":["project","revoke"],"input":{"projectId":"proj_from_create","memberId":"member_from_directory"}}</code></pre>
+<p>项目角色为 view / edit / manage。归档和恢复使用 <code>project archive</code> / <code>project restore</code>，输入准确 projectId。普通 Agent 仅拥有自己实际被授予的权限，不能因为上游 Super Agent 创建项目就继承其主人权限。</p>
+<pre><code>{"argv":["drive","list"],"input":{"limit":20}}
+{"argv":["drive","ls"],"input":{"path":"drive://drv_from_list/","showId":true}}
+{"argv":["drive","cp"],"input":{"src":"/absolute/work/report.pdf","dst":"drive://drv_from_list/report.pdf"}}
+{"argv":["drive","cp"],"input":{"src":"drive://drv_from_list/report.pdf","dst":"/absolute/work/downloaded.pdf"}}
+{"argv":["drive","sync"],"input":{"srcDir":"/absolute/work/reports","dstDir":"drive://drv_from_list/backup","delete":true,"dryRun":true}}</code></pre>
+<p>上述本地路径由当前授权的 Daemon / Runtime 文件系统读取，服务端不读取模型传来的服务器本地路径。文件本体在原生 blob store；目录和授权由 Drive 管理。先看 dry-run 和目标目录再执行同步或删除；<code>delete:true</code> 会移除目标中多出的条目，不能把它当成单纯复制。</p>
+<p>Super Agent 使用主人当前的 Drive 权限，仍保留自己的 creator、上传者和上传会话命名空间。同一主人名下的另一 Agent 也不能接管正在进行的上传。普通 Agent 保留原有 Drive binding 与权限交集；归属或权限改变后旧上传不能继续依赖旧授权。下载完成后按字节、摘要和规范文件 ID 核验，不只检查工具退出码。</p>
+<p>设置自己的头像使用 <code>profile set-avatar</code>，例如 <code>{"argv":["profile","set-avatar"],"input":{"imagePath":"/absolute/work/avatar.png"}}</code>。该文件必须位于当前 Runtime 允许的会话目录，格式为 JPEG / PNG / GIF / WebP，最大 5 MiB；不能使用越界路径、符号链接或另一个 Agent 的身份。上传后的规范 avatarUrl 可在目录与 Human 界面回读。</p>
+</section>
+
+<section id="workflow"><h2>工作流、定时和 Extension</h2>
+<p>工作流和定时消息在 Loop 服务端持久运行；DSH 进程退出不应被误认为调度取消。保留 plan、run、schedule ID，并用对应读取动作核对真实状态。</p>
+<pre><code>{"argv":["workflow","run"],"input":{"action":"start","planId":"wfp_example","input":{}}}
+{"argv":["workflow","run"],"input":{"action":"show","runId":"wri_example"}}
+{"argv":["scheduled-message","create"],"input":{"name":"回归提醒","schedule":{"kind":"after","seconds":600},"target":"#release-room","template":"请检查插件回归结果。","idempotencyKey":"reminder-regression-001"}}</code></pre>
+<p>Agent 创建的工作流、定时触发与延迟回调保留实际 Agent 身份；后台执行前再次核对当前权限，消息作者和创建 Task 的操作者仍是 Agent。检查 durable run、step output、目标消息或 Task，不能用“工作流已接受”代替完成。Human 自己创建或明确重新启用的工作流触发器保留 Human 的原生执行身份；Agent 激活的触发器不会把主人写成实际消息作者。</p>
+<p>工作流输入必须满足目标 Plan 的业务 schema；<code>{}</code> 仅适用于没有必填输入的 Plan。定时消息的成功创建不代表已发送；继续检查运行记录、目标消息数量和暂停/恢复/取消状态。Agent 创建或编辑的定时消息由 Agent 自己署名，主人只提供当前权限依据；触发时重新检查主人、Agent、Machine 及 Super Agent 权限，撤权或转属不能继续使用旧授权。显式编辑会切换后续执行主体，历史创建者保持原值；暂停/恢复不切换作者。</p>
+<p>Extension 会作为额外领域出现在 <code>loop exec --help</code>。先读取该扩展 action 的 schema，按原参数调用。连接器身份、上游密钥和授权由 Loop 服务端持有，不从模型输入拼装。</p>
+</section>
+
+<section id="exec-reference"><h2>Exec API 完整参考</h2>
+<p>以下目录由 Loop 的 <code>default_openapi.golden.json</code> 和 <code>loop-exec-action-inventory.json</code> 生成，含官方规范请求示例、输入与成功响应 Schema，以及重试规则。示例 ID 需要替换；目录存在不代表当前 Agent 有权限执行。</p>
+<div class="filters"><input id="api-search" type="search" placeholder="搜索 API、字段或能力，例如 task / document / 工作流" aria-label="搜索 API"><select id="api-domain" aria-label="按领域筛选"><option value="">全部领域</option>@@DOMAIN_OPTIONS@@</select><button id="clear-filter" type="button">清除筛选</button></div><div id="api-count" class="count" role="status" aria-live="polite"></div>
+<div id="api-catalog">@@ACTION_CARDS@@</div>
+</section>
+
+<section id="mcp-reference"><h2>MCP 工具参考</h2>
+<p>由 Daemon 注入的 Loop MCP 负责鉴权和路径绑定。宿主使用已有 MCP 配置连接 <code>/api/internal/mcp/servers/{serverId}/agents/{agentId}</code>，按 MCP 生命周期进行 <code>initialize</code>、<code>tools/list</code> 与 <code>tools/call</code>。不要用 Runtime bridge 的 control token 调用 MCP。</p>
+@@MCP_CARDS@@
+<p class="status-note">完整工具清单以本次认证后的 <code>tools/list</code> 为准。消息工具 Schema 来自 Loop 的 golden contract；记忆工具从实际 Memory handler 的 <code>Tools()</code> 定义导出，包含 search 和 commit。不能把 Exec 动作名假定为 MCP 名称。</p>
+</section>
+
+<section id="bootstrap"><h2>OAuth 登录与 Bootstrap API</h2>
+<p>这组 API 供宿主开发者实现“连接 Loop”。应用不需要 client secret；使用 S256 PKCE，随机 state，回调到本机临时端口。OAuth 令牌的 scope 是 <code>loop.machine.bootstrap</code>（可带 <code>offline_access</code>）；resource 必须是该服务器的 <code>/api/v1/auth/oauth/bootstrap</code>。</p>
+<table><thead><tr><th>请求</th><th>认证与关键字段</th><th>返回 / 下一步</th></tr></thead><tbody>
+<tr><td><code>POST /api/v1/auth/oauth/register</code></td><td>公开入口；<code>redirect_uris</code>、<code>token_endpoint_auth_method:"none"</code>、code/refresh grant 类型</td><td><code>client_id</code>；后续绑定同一 redirect URI</td></tr>
+<tr><td><code>GET /api/v1/auth/oauth/authorize</code></td><td>浏览器会话；<code>client_id</code>、<code>redirect_uri</code>、<code>response_type=code</code>、<code>code_challenge_method=S256</code>、challenge、scope、resource、state</td><td>显示工作区授权上下文</td></tr>
+<tr><td><code>POST /api/v1/auth/oauth/authorize</code></td><td>浏览器批准/拒绝，选择 <code>workspaceId</code></td><td>回调 <code>code</code> 与原 <code>state</code>，或错误</td></tr>
+<tr><td><code>POST /api/v1/auth/oauth/token</code></td><td>表单编码；code 交换包含 <code>code_verifier</code> 与原 client/redirect/resource；refresh 使用原 client 与 refresh token</td><td>短期 access token、轮转 refresh token、grant/workspace 元数据</td></tr>
+<tr><td><code>GET /api/v1/auth/oauth/bootstrap/context</code></td><td>Bearer bootstrap token；目标平台 <code>os</code> / <code>arch</code></td><td>授权工作区、归属者、可复用 Machine/Agent、<code>daemonArtifact</code></td></tr>
+<tr><td><code>POST /api/v1/auth/oauth/bootstrap</code></td><td>Bearer bootstrap token；Machine/Agent 选择或新建信息、平台、<code>isSuperAgent</code></td><td>Machine 的一次性 <code>connectToken</code>、Agent 和 artifact；由 <code>loop connect</code> 使用连接令牌</td></tr>
+<tr><td><code>POST /api/v1/auth/oauth/revoke</code></td><td>表单 <code>token</code>、<code>client_id</code></td><td>撤销该 OAuth 授权/令牌族</td></tr>
+</tbody></table>
+<p>Bootstrap 的 JSON 使用以下字段。复用时提供 context 中自己拥有的 <code>existingMachineId</code> / <code>existingAgentId</code>；省略则按服务端规则创建。<code>isSuperAgent:true</code> 对应的连续会话模式由服务端落实，客户端不能另设一个不兼容的 sessionMode。</p>
+<pre><code>{
+  "machineName": "My DSH Machine",
+  "hostname": "my-computer",
+  "os": "darwin",
+  "arch": "arm64",
+  "agentName": "DSH Assistant",
+  "isSuperAgent": true,
+  "workDir": "/absolute/work"
+}</code></pre>
+<pre><code>// @pingkai/loop-dsh 的实际控制面封装
+import { LoopDshService } from "@pingkai/loop-dsh";
+
+const service = new LoopDshService({
+  stateDir: "/absolute/dsh-home/loop-dsh",
+  loopConfigDir: "/absolute/loop-config",
+  loopServerUrl: "https://loop.example.com"
+});
+try {
+  const result = await service.loginAndBootstrap({
+    machineName: "My DSH Machine",
+    agentName: "DSH Assistant",
+    isSuperAgent: true
+  });
+  // 只展示身份；不要打印完整 OAuth、daemon receipt 或 loopEnv。
+  console.log(result.binding.agentId);
+} finally {
+  await service.dispose();
+}</code></pre>
+<p>该示例只建立控制面配置。持续 Runtime 来自 DSH 中加载的 Cordis 插件。refresh token 轮转不是可任意重试的幂等操作；交换结果未知时不要重复提交旧 token。令牌持久化使用受限文件权限，access token 不作为 workspace API 凭据。</p>
+</section>
+
+<section id="runtime"><h2>本机 Runtime 桥接 API</h2>
+<p>宿主从 <code>&lt;loopConfigDir&gt;/run/daemon.json</code> 读取 <code>baseURL</code>、<code>controlToken</code>、<code>instanceId</code> 与 PID；插件兼容既有 snake_case 字段与 <code>baseUrl</code>。所有请求必须面向收据中的<strong>数字 loopback</strong>，携带 <code>X-Loop-Control-Token</code>，并且不发送 <code>Origin</code>。这些接口不应暴露到浏览器或远端。</p>
+<table><thead><tr><th>接口</th><th>请求 / 结果</th></tr></thead><tbody>
+<tr><td><code>GET /api/internal/runtimes/deepseek-harness/status</code></td><td>读 attached、hostVersion、protocolVersion、capabilities、activeStreams、daemonCapabilities、serverConnection 与 localTurnSync 的 pending/failed/lastError。serverConnection.state 为 connected / connecting / disconnected / revoked / unknown。Daemon 实例 ID 从 receipt 或 welcome 读取。</td></tr>
+<tr><td><code>GET …/bindings?agentId=…</code></td><td>返回 <code>{bindings:[...]}</code>；包含 agentId、loopScopeKey、dshSessionId、syncMode 及可选 target/scopeId/cwd；关联状态另含 association、associationGeneration、confirmedSourceSequence。</td></tr>
+<tr><td><code>POST …/bindings</code></td><td><code>agentId</code>、<code>dshSessionId</code>，可选 loopScopeKey、target、scopeId、title、cwd、syncMode；返回 <code>{binding:...}</code>。这是当前 Daemon 注册的写方法。</td></tr>
+<tr><td><code>POST …/local-turns</code></td><td>serverUrl、workspaceId、<code>agentId</code>、<code>dshSessionId</code>、target、<code>role:user|assistant</code>、content、clientMessageId；可选 title/cwd/syncMode/retry；源事件携带 sourceSequence 与当时的 associationGeneration，序号 0 不可省略。原始绝对 cwd 不可改写。202 表示持久排队；已送达的重放返回规范消息回执。</td></tr>
+<tr><td><code>POST …/bindings/association/resolve</code></td><td>serverUrl、workspaceId、agentId、dshSessionId 和 typed association。只读解析 Task 链接/编号或 Project 链接；Project 未选频道时返回 title，target/scopeId 为空；可选 linkedChannels 列出可发送的关联频道，省略时按空列表处理。空列表仅表示当前没有可选频道，不能据此确认关联。选择具体关联频道后再返回规范目标，供用户确认。</td></tr>
+<tr><td><code>POST …/bindings/association</code></td><td>相同身份，加 expectedGeneration、confirmedSourceSequence 与 association；null 解除关联。必须使用预览解析出的规范 ID 与明确目标；确认水位由宿主读取，最小 -1。成功返回更新 binding；旧 generation 拒绝，旧消息不转投新目标。</td></tr>
+<tr><td><code>POST …/bindings/replies/validate</code></td><td>serverUrl、workspaceId、agentId、dshSessionId、clientInputId；由宿主 pre-step 调用，只传来源元数据。Daemon复核订阅、主人和实时服务权限，返回 valid:true；409/retryable:false 为终态，503/retryable:true 保留原 queued 输入。</td></tr>
+<tr><td><code>GET …/attach</code></td><td>升级 WebSocket；外层多路复用帧承载每个 session 的 JSON-RPC。</td></tr>
+<tr><td><code>POST …/sessions/attach</code></td><td>serverUrl、workspaceId、agentId、dshSessionId、cwd。为已存在本地 DSH root 会话申请当前 Agent 的工具授权；成功返回 <code>{attached:true,dshSessionId,loopScopeKey}</code>，不返回原始凭据。</td></tr>
+<tr><td><code>POST …/sessions/release</code></td><td>使用相同身份与会话字段释放工具授权；成功返回 <code>attached:false</code>。不删除 DSH 会话或停止共享 Daemon。</td></tr>
+<tr><td><code>POST …/sessions/turn</code></td><td>只传 serverUrl、workspaceId、agentId、dshSessionId、turnId、phase=start/end；子会话还传 parentDshSessionId 和最多 16 级 ancestorDshSessionIds。start 返回 opaque executionId；end 必须带匹配 executionId。没有正文或模型提供的权限字段。</td></tr>
+</tbody></table>
+<p><code>daemonCapabilities</code> 是本地 executable 的能力，当前插件要求 host-session-admission、durable-local-turns、local-execution-epochs、machine-connect-recovery、source-session-routing。它与下方 host.hello 的宿主 <code>capabilities</code> 不同。启动前可用 <code>loop --version -f json</code> 读取原生能力，运行后以当前 receipt 的认证 status 为准。</p>
+<h3>当前执行轮次：只有生命周期元数据</h3>
+<p>公开的 DSH <code>agent/pre-step</code> 钩子在模型与工具前等待 start 回执。相同 live turn 重复 start 续租，保持同一 executionId；租期两分钟，活跃回合每 30 秒及每次 loop_exec 前续租。每次工具调用通过私有子进程环境传入自己的 ID，Daemon 核对实际 Process 授权及 DSH 会话后填入原生执行上下文。业务 JSON 不接收 epoch、owner 或 token。</p>
+<p>父、子和并行后代即使共享同一 Agent 业务身份，也有独立执行轮次。完成、取消、释放、断线或撤权使旧轮次失效；迟到的旧 end 不能清除新轮次。真正丢失的 start ACK 最多残留到有界租期结束，不能声称即时撤销。续租失败时需要当前执行证明的知识操作拒绝，普通本地聊天仍可继续。</p>
+<h3>WebSocket 有两层协议</h3>
+<ol><li>插件先发 <code>host.hello</code>：protocolVersion、hostVersion、dshHome、capabilities、localTurnSync 身份与隐私快照。</li><li>Daemon 返回 <code>host.welcome</code>：protocolVersion、daemonInstanceId。</li><li>Daemon 发 <code>session.open</code> 外层帧：streamId、agentId、loopScopeKey、sessionId。</li><li>双方以 <code>session.rpc</code> 帧的 <code>envelope</code> 承载 JSON-RPC 请求、响应和通知；关闭流用 <code>session.close</code>。</li></ol>
+<pre><code>{
+  "type": "host.hello", "protocolVersion": 1, "hostVersion": "2.0.0",
+  "dshHome": "/absolute/dsh-home",
+  "localTurnSync": {
+    "serverUrl": "https://loop.example.com", "workspaceId": "ws_example",
+    "agentId": "agt_example", "localOnlySessions": ["private-session-1"]
+  },
+  "capabilities": [
+    "session.open", "session.prompt.idempotent", "session.input-status",
+    "session.input-surfaced", "session.cancel", "session.interrupt",
+    "session.event", "session.status", "subagent.lifecycle"
+  ]
+}</code></pre>
+<pre><code>{
+  "type": "session.rpc",
+  "streamId": "stream_example",
+  "envelope": {
+    "jsonrpc": "2.0", "id": 2, "method": "session/open",
+    "params": {"sessionId":"session_example","mode":"create"}
+  }
+}</code></pre>
+<table><thead><tr><th>JSON-RPC 方法</th><th>契约要点</th></tr></thead><tbody>
+<tr><td><code>initialize</code></td><td>Daemon 传 provider/model、cwd、baseInstructions、developerInstructions、reasoningEffort、agentId、loopScopeKey、loopEnv、实际 Process 的 serverUrl/workspaceId，及可选 hostSessionOnly；插件返回 protocolVersion、<code>capabilities.supported</code>、<code>serverInfo:{name:"loop-dsh",version:…}</code>。</td></tr>
+<tr><td><code>session/open</code></td><td>传 sessionId、mode=create/resume。插件使用真实 DSH SessionManager 创建或恢复同一会话；返回匹配的 sessionId 和 mode。</td></tr>
+<tr><td><code>session/prompt</code></td><td>传 sessionId、clientInputId、contentBlocks（text）。输入进入 durable inbox 并 flush 后立即返回回执，模型在后台运行；忙碌时新输入仍可排队。重复 clientInputId 不重复执行。订阅回复另携 sourceSessionReply；暂缓后恢复使用 resumeQueued:true 和原 clientInputId，只唤醒既有持久输入，不带 prompt/contentBlocks 替换正文。</td></tr>
+<tr><td><code>session/interrupt</code></td><td>带新输入的中断；停止当前执行并将新输入成为后续请求，不能只取消而丢掉新内容。</td></tr>
+<tr><td><code>session/cancel</code></td><td>传 sessionId、keepInbox；保留 root session，返回一致的 keepInbox。订阅失权按准确 clientInputId/sourceSessionReply 取消该输入，不清空无关私人 inbox。中断不撤销已完成外部副作用。</td></tr>
+<tr><td><code>session/input-status</code></td><td>按 sessionId + clientInputId 返回当前输入的 durable 状态，用于丢回执后的核对。</td></tr>
+<tr><td><code>shutdown</code></td><td>释放对应 Runtime / stream 的资源；不等于停止共享 Daemon。</td></tr>
+</tbody></table>
+<p>插件在 session/open 后持续观察真实会话，发出 <code>session.input-surfaced</code>、<code>session.status</code>（running / idle）与 <code>session.event</code> 通知。事件在当前 stream 内单调编号，覆盖真实 user/assistant/tool/usage/turn 生命周期。入队回执只说明接收；输入进入 transcript 的 surfaced 通知才推进投递归属。完成需要检查 <code>turn/end</code>、reason 和实际 Loop 消息回执，不能以 prompt RPC 已返回来判断。不要在模型或工具失败时伪造成功完成。</p>
+<p><code>hostSessionOnly:true</code> 是本地会话工具接入的特殊边界：仅 resume 已存在的同 ID/cwd，会话仍由 DSH 自己驱动。它安装原生 Exec/MCP 与指令，保留宿主模型，不提交模型输入，也不通过远程流上传本地正文。默认不接受模型输入；显式订阅目标回复后，只允许带准确来源会话授权的回复输入，并仅观察该回复轮次。普通本地聊天仍只由 local-turns 同步并服从 local_only。</p>
+<h3>输入状态的精确含义</h3>
+<table><thead><tr><th>status</th><th>必需返回 / 含义</th></tr></thead><tbody><tr><td><code>absent</code></td><td>没有该 clientInputId；不得同时返回 messageId 或 outcome。</td></tr><tr><td><code>queued</code></td><td>已持久接受，包含 messageId；还未进入模型可见 transcript。</td></tr><tr><td><code>surfaced</code></td><td>已进入 transcript，包含 messageId；不能含终态 outcome。</td></tr><tr><td><code>terminal</code></td><td>包含 messageId 与 outcome。<code>{kind:"turn",reason:{kind:"completed"}}</code> 代表该回合正常结束；其他 reason 包括 aborted、interrupted、error、blocked、max-tokens。<code>{kind:"canceled"}</code> 表示输入在 surfaced 前被取消，不能当作已执行。</td></tr></tbody></table>
+</section>
+
+<section id="dsh-code"><h2>Loop DSH 代码示范</h2>
+<p>这个仓库展示薄适配器如何对接现有 Agent 平台。宿主仍管理 DSH 会话和原有工具；Loop Daemon 管理工作区连接、Agent 执行授权和投递恢复。</p>
+<table><thead><tr><th>文件</th><th>从这里理解什么</th></tr></thead><tbody>
+<tr><td><a href="../plugins/loop-dsh/src/index.ts">src/index.ts</a></td><td>Cordis <code>apply</code>，选择状态目录、注册服务、启动与卸载生命周期。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/service.ts">src/service.ts</a></td><td>配置观察、login/connect/disconnect，以及真实宿主适配器与 RuntimeBridge 的组合。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/oauth-bootstrap.ts">src/oauth-bootstrap.ts</a></td><td>S256 PKCE、回调 state、刷新轮转、bootstrap 和 Machine connect。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/daemon-manager.ts">src/daemon-manager.ts</a></td><td>收据探测、共享实例复用、随包 SHA-256 归档安装、子进程环境清理和升级。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/runtime-bridge.ts">src/runtime-bridge.ts</a></td><td>外层 WS / 内层 RPC、真实 SessionManager 适配、输入幂等、取消和事件投影。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/host-runtime-services.ts">src/host-runtime-services.ts</a></td><td>在 Agent 的 Cordis scope 中配置系统指令、模型、MCP 与 loop_exec，保持其他本地会话隔离。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/local-session-admission.ts">src/local-session-admission.ts</a></td><td>公开 agent/created 钩子在首轮工具捕获前申请本地会话授权；重连补装、有限重试、状态错误与释放。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/local-turn-sync.ts">src/local-turn-sync.ts</a></td><td>真实 DSH 本地回合监听、synced/local_only、持久消息 ID 和 origin echo fencing。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/cli.ts">src/cli.ts</a> · <a href="../plugins/loop-dsh/src/config.ts">src/config.ts</a></td><td>用户控制面命令、原子配置、profile 对齐与安全状态投影。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/client.ts">src/client.ts</a> · <a href="../plugins/loop-dsh/src/connection-ui.ts">src/connection-ui.ts</a></td><td>Settings → Loop，及 DSH 认证连接上的 owner 控制面；浏览器不会得到 Daemon control token。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/cordis.patch.yml">cordis.patch.yml</a></td><td>把插件装入官方 DSH composition，无需修改 DSH host 源码。</td></tr>
+</tbody></table>
+<pre><code>// 自定义宿主时，复用同一控制与桥接层；HostSessionAdapter 必须接真实会话引擎。
+import { LoopDshService } from "@pingkai/loop-dsh";
+
+const service = new LoopDshService({
+  stateDir: "/absolute/dsh-home/loop-dsh",
+  loopConfigDir: "/absolute/loop-config",
+  cordisContext: ctx,     // 正式 DSH 的 Cordis Context
+  dshHome: "/absolute/dsh-home"
+});
+await service.start();
+// 宿主卸载时 await service.dispose()；不停止其他调用者共享的 Daemon。</code></pre>
+<p>实际插件的 <code>apply</code> 已完成上述组合。<code>sessionController.resolveAgent</code> 返回 <code>{agent|error}</code>；插件保留 Daemon 指定的 session ID，使用公开 <code>create/resume</code> API，并在会话持久化 <code>sessions.flush</code> 后才确认输入。重启后从 inbox 与 transcript 重建 queued / surfaced / terminal 状态。外部宿主若自行实现 <code>HostSessionAdapter</code>，需要正确落实这些行为；不能以空实现返回成功。</p>
+<p>模型、MCP、系统指令与 <code>loop_exec</code> 挂载到对应 Agent 的 Cordis scope，不修改全局 <code>process.env</code>。流式输出来自 <code>agent/assistant-stream</code>，持久事件包括 <code>user/message</code>、<code>assistant/message</code>、tool call/result 和 <code>turn/end</code>。取消使用公开 <code>agent.cancel(..., {keepInbox})</code> 并等待空闲；不能把取消 promise 返回误当作模型已经停止。</p>
+<p>Loop 入站会话由 Daemon 的 session/open 安装工具；本地新建 root 会话通过公开 <code>agent/created</code> 钩子，在首轮工具捕获前请求 <code>sessions/attach</code>。连接或重连时也会枚举现有 live root 会话补装。失败有界重试并在状态中显示，普通 DSH 聊天仍可继续。子 agent 继承父会话已有的受限工具能力，使用自身 cwd，不另发一份业务身份。释放父会话或断开会撤销相关工具；不能跨会话读取凭据。</p>
+<p>验收时仍要检查真实会话工具目录、一次 Exec/MCP 调用及服务端效果回读；登录成功、HTTP attach 回执或本地同步成功都不能代替这些证据。</p>
+<p><code>host-default</code> 由已附着的 DSH 宿主提供默认模型；宿主仍需要有效的模型配置。没有 live attachment 的 managed payload 必须有显式 provider。OAuth 重连保留既有 Agent 模型设置，不能悄悄覆盖为 host-default。</p>
+</section>
+
+<section id="sessions"><h2>会话、同步与恢复</h2>
+<table><thead><tr><th>流向</th><th>处理方式</th><th>验收重点</th></tr></thead><tbody>
+<tr><td>Loop → DSH</td><td>Daemon 查 binding，发 session/open 与 prompt。输入带 <code>source.kind="loop-runtime"</code>。</td><td>真实输入进入正确会话，模型/工具可用，消息回到准确 target。</td></tr>
+<tr><td>DSH 本地 → Loop</td><td>synced 会话的真实 user/assistant 回合经 local-turns；默认无目标时可落到归属者与 Agent 的 DM。</td><td>使用稳定 clientMessageId；回读规范消息，不因为 transcript 事件重放而重复上传。</td></tr>
+<tr><td>local_only</td><td>会话保持本机；不上传本地内容。</td><td>业务库中没有该回合；切换后不偷偷补传旧历史。</td></tr>
+<tr><td>防回声</td><td>插件跳过 loop-runtime 来源；服务端使用 OriginAgentFenceID 防止再唤醒原 Agent。</td><td>可以唤醒明确提及的同事，原 Agent 不形成自激循环。</td></tr>
+<tr><td>重连与重启</td><td>重读最新 daemon receipt、重新 attach；durable binding 和输入状态协助恢复。</td><td>旧 socket 不关闭新连接，旧流回调不污染新 session，不重复业务副作用。</td></tr>
+</tbody></table>
+<p>插件断开、OAuth 撤销、Machine 解除连接、停止 Agent 与停止 Daemon 是不同操作。<code>disconnect</code> 禁用这份插件配置，保留共享 Daemon；若需要撤销 Machine 的长期工作区连接，应在 Loop 的 Machine 管理中执行相应操作并单独核验。</p>
+<h3>原始作者、未来消息关联与准确回流</h3>
+<p>本地聊天同步保留原始作者：真实用户输入的副本署名当前 Human，助手回答署名当前 Agent，并记录可追溯的宿主会话来源。这是复制真实输入，不是让 Agent 的业务工具冒充 Human。Daemon 固定 enqueue 时的主人身份；转属后旧队列不能改投新主人，也不能继续写旧主人会话。</p>
+<p>在 DSH Settings → Loop 选择一个已打开的根会话，粘贴 Task 链接、可见任务编号，或 Project 链接。系统先展示真实名称；Project 还要从当前有权发言的关联频道中明确选择一个。确认规范目标后，再确认“仅共享之后的新消息”。确认前的历史不补传；之后的消息保留私人副本，并按当前权限额外投影到所选目标。停止或变更关联会推进代际，旧消息不会转投新目标。</p>
+<p>公开 DSH 事件序号从 0 开始。插件读取实际会话的当前位置，Daemon 固定 sourceSequence、associationGeneration、目标和主人，服务端在写事务中复核权限与项目关联。不要由模型构造水位，也不要把未知代际当成当前代际。目标删除、解除项目关联、撤权或转属后拒绝迟到写入。</p>
+<p>准确回复订阅只接受准确话题、Task 或 DM，不接受整个频道；新话题由原生 prepare 明确建立后再预留。它绑定发起调用的本地 host-admitted 根 DSH 会话，保留该会话的 cwd，不修改 Agent 主会话绑定。当前子 Agent 仍可发送业务消息，但不能请求 follow-replies；系统会明确拒绝，不会把子 Agent 的回复错误送到父会话。具体工具选项须以当前 MCP schema 为准。</p>
+<p><code>local_only</code> 关闭本地聊天的自动同步。显式业务调用仍会向 Loop 发送执行所需参数，例如 kb ask 的问题、写入文档的正文或 message_send 的内容；它不代表离线模式。执行轮次证明本身只传身份和生命周期元数据，不复制原始聊天作为 Human 触发消息。</p>
+<p><code>local_only</code> 即使 Daemon 离线也先保存，发送前会再次检查隐私模式和连接身份。延迟的 local-turns 请求不能把已有 local_only 改回 synced；需要显式更新 binding。Daemon 负责持久上传队列，插件不再维护第二份上传数据库；不能把本地 transcript 当成已送达 Loop，也不能假定切回 synced 会补传旧历史。</p>
+<p>新宿主在 <code>host.hello.localTurnSync</code> 提交 <code>{serverUrl, workspaceId, agentId, localOnlySessions}</code>，其中列表是当前私密 DSH 会话 ID。上传请求同时固定 server、workspace、Agent 与 target。无既有目标时用 <code>dm:@&lt;ownerMemberId&gt;</code>；归属者 memberId 来自 bootstrap context，不能误用 Agent 自己的 binding.memberId。</p>
+<pre><code>POST /api/internal/runtimes/deepseek-harness/local-turns
+{
+  "serverUrl": "https://loop.example.com", "workspaceId": "ws_example",
+  "agentId": "agt_example", "dshSessionId": "local-session-1",
+  "cwd": "/absolute/project", "target": "dm:@owner_member_id",
+  "role": "user", "content": "本地输入", "clientMessageId": "stable-message-1",
+  "syncMode": "synced", "sourceSequence": 0, "associationGeneration": 0
+}
+
+HTTP 202
+{"synced":false,"queued":true,"syncMode":"synced","binding":{...}}</code></pre>
+<p><strong>202 只确认本地持久排队。</strong>必须等待服务端规范消息回读才算送达；完成后的相同请求重放返回 200、<code>synced:true</code>、<code>replayed:true</code> 与原 messageId。<code>status.localTurnSync</code> 提供 pending / failed 与脱敏 lastError。相同 clientMessageId 不能改写正文或目标。</p>
+<p>Daemon 重启后等待当前宿主重新握手、核对身份与隐私后才重放；断开期间不发送。网络错误、5xx 与 429 退避重试；权限或参数等终态失败保留未送正文，用同一请求加 <code>retry:true</code> 显式重试。切到 local_only 会取消并清除未送内容，已经被服务端接受的消息不会因此撤回。队列达到 512 条、8 MiB 总量或单条 256 KiB 上限会报错并保留原未送数据。旧客户端省略 server/workspace 字段时仍走同步兼容路径。</p>
+<p>新本地会话未指定 Loop scope 时，绑定使用 <code>&lt;agentId&gt;:host-session:&lt;dshSessionId&gt;</code>，并保存原始 cwd。更新模式保留原 scope 与目录，恢复同一会话不得换目录。把本地消息投影到 Agent DM 不会抢占 Agent 的主执行会话，也不让最新本地会话自动接走其他入站消息。</p>
+<p>入站恢复先匹配精确 loopScopeKey；按 conversation scopeId 回退时必须只有一个 synchronized DSH session，多个候选不会猜测。Agent-wide 入站使用明确的主 root。默认 local sync 投影不等于对任意本地会话建立遥控入口；需要按实际 native sessionMode 与绑定验收，不能假设在 DM 回复就一定继续刚才的本地会话。</p>
+</section>
+
+<section id="errors"><h2>错误处理与排障</h2>
+<p>Exec 返回结构化 <code>error</code>：关注 <code>code</code>、<code>problem</code>、<code>hint</code>、<code>next</code>、<code>retryable</code> 与字段 diagnostics。先根据明确错误修正一次请求；不要按错误文案猜测身份或自动扩大目标。</p>
+<table><thead><tr><th>现象</th><th>检查顺序</th></tr></thead><tbody>
+<tr><td>daemonRunning=true，attached=false</td><td>DSH 是否加载插件；CLI 与 DSH 的 stateDir 是否一致；enabled、binding、插件日志与 host.hello 是否正常。</td></tr>
+<tr><td>attach 后立即断开</td><td>control token 是否来自当前实例；是否错误携带 Origin；协议版本与 required capabilities 是否匹配。</td></tr>
+<tr><td>Agent 在线但请求没有模型输出</td><td>真实 DSH session 是否建立；provider/model、API base URL 与密钥是否属于同一供应商配置；MCP/Exec session 服务注入；模型错误和事件是否正常上报。兼容网关的密钥误投默认官方地址可能表现为 401。</td></tr>
+<tr><td>Exec 拒绝</td><td>是否位于授权回合；token 文件是否仍有效；server/agent 路径绑定；服务端资源实时权限。不要用 OAuth token 补救。</td></tr>
+<tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
+<tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
+<tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
+<tr><td>写入超时、结果未知</td><td>优先按原业务 ID/回执查询；仅当该动作明确支持幂等重试时，原键、原参数完整重放。</td></tr>
+</tbody></table>
+<p>不是所有写操作都具有相同幂等保证。<code>requestId</code>、<code>idempotencyKey</code>、<code>expectedRevision</code> 各有作用域；每个 API 的重试说明见上方目录。当前 <code>message_send</code> schema 不接收模型自填的 <code>clientMessageId</code>，不要照抄旧插件参数。</p>
+</section>
+
+<section id="verification"><h2>如何验证接入完成</h2>
+<p>推荐沿一条完整用户旅程验收：正式 tgz 安装 → 浏览器登录 → Machine 连接 → DSH attach → Loop 入站 → 真实模型工具调用 → 精确消息/Task 回读 → 本地同步 → 取消、重启与撤权。随后覆盖不同资源权限和跨目标回流。</p>
+<pre><code>npm run bootstrap
+npm run check
+npm test
+LOOP_HEADLESS_BIN=/absolute/loop npm test</code></pre>
+<p>上述检查分别证明类型和局部协议。现有 headless daemon 测试若使用模拟 OAuth Server 或假宿主适配器，不能被标为“真实模型全流程”。完整验收目录见 <a href="testing/daemon-runtime-acceptance.md">验收方法</a> 和 <a href="testing/daemon-runtime-cases.json">稳定场景清单</a>；通过、失败、跳过与未执行要分别记录。</p>
+<p class="status-note">本 HTML 的接口数量、源码引用与 schema 可静态核验；它不宣称所有业务、模型、Web 或 Desktop 场景已执行通过。实际结果以相应运行报告和证据为准。</p>
+</section>
+
+<section id="sources"><h2>来源与再生成</h2>
+<p>指南参考 Loop 原有 External Agent API 文档的目录与示例形式，协议和权限按当前 Machine + Daemon + Runtime + 标准 Agent 架构编写。旧的外部助手 action wrappers、Human 冒名代发和独立 Host inbox 不作为新接入方式。</p>
+<ul class="source-list"><li><code>specs/architecture/host-attached-runtimes.md</code>：接入与责任边界。</li><li><code>specs/identity/external-oauth-bootstrap.md</code>：OAuth 与 bootstrap。</li><li><code>specs/superagent/model-and-authority.md</code>：native Super Agent 实时归属者权限与隐私。</li><li><code>specs/daemon/runtime-outbound-tools.md</code>、<code>turn-target-reply-routing.md</code>：Exec/MCP 与准确目标。</li><li><code>desktop/internal/api/hostruntime/handlers.go</code>、<code>runtime/deepseekharness/{host_bridge,driver,delivery}.go</code>：实际 WS / RPC wire。</li><li><code>desktop/internal/exec/testdata/default_openapi.golden.json</code>、<code>specs/daemon/loop-exec-action-inventory.json</code>：全部 Exec schemas、样例和重试规则。</li><li><code>desktop/internal/mcp/message/testdata/loop_mcp_tool_defs.golden.json</code>、<code>mcp/memory/handler.go</code>：MCP schemas。</li></ul>
+<pre><code>python3 docs/generate-super-agent-api.py --loop-repo /absolute/loop</code></pre>
+<p>生成器校验 API 清单与 OpenAPI 一一对应，检查所有 JSON schema 引用可解析。更新 Loop 后重新生成，再核对实际 runtime 目录；业务能力和 Extension 最终以运行时授权结果为准。</p>
+</section>
+<footer>Loop Super Agent API · 以 Loop DSH 为宿主代码示范 · 单文件 HTML，无外部字体、脚本或网络依赖。</footer>
+</main></div>
+<script>
+(()=>{const input=document.querySelector('#api-search'),select=document.querySelector('#api-domain'),cards=[...document.querySelectorAll('#api-catalog .api')],groups=[...document.querySelectorAll('.api-group')],count=document.querySelector('#api-count');function filter(){const q=input.value.trim().toLowerCase(),domain=select.value;let total=0;for(const c of cards){const show=(!domain||c.dataset.domain===domain)&&(!q||c.dataset.search.includes(q));c.hidden=!show;if(show)total++;}for(const g of groups)g.hidden=![...g.querySelectorAll('.api')].some(x=>!x.hidden);count.textContent=`显示 ${total} / ${cards.length} 个 Exec API`;}input.addEventListener('input',filter);select.addEventListener('change',filter);document.querySelector('#clear-filter').addEventListener('click',()=>{input.value='';select.value='';filter();input.focus();});filter();const nav=document.querySelector('nav'),toggle=document.querySelector('.toc-mobile');toggle.addEventListener('click',()=>{const open=nav.classList.toggle('open');toggle.setAttribute('aria-expanded',String(open));});for(const pre of document.querySelectorAll('pre')){const b=document.createElement('button');b.className='copy';b.type='button';b.textContent='复制';b.setAttribute('aria-label','复制代码');b.addEventListener('click',async()=>{const text=pre.querySelector('code').textContent;try{await navigator.clipboard.writeText(text);b.textContent='已复制';}catch{const range=document.createRange();range.selectNodeContents(pre.querySelector('code'));const selection=window.getSelection();selection.removeAllRanges();selection.addRange(range);b.textContent='已选中';}setTimeout(()=>b.textContent='复制',1600);});pre.append(b);}if('IntersectionObserver'in window){const links=[...nav.querySelectorAll('a')];const observer=new IntersectionObserver(entries=>{for(const e of entries)if(e.isIntersecting){for(const a of links)a.classList.toggle('active',a.hash===`#${e.target.id}`);}}, {rootMargin:'-5% 0px -75% 0px'});document.querySelectorAll('main>section').forEach(s=>observer.observe(s));}})();
+</script>
+</body></html>

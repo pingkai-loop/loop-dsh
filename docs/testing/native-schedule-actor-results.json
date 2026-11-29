@@ -1,0 +1,343 @@
+{
+  "status": "pass",
+  "level": "real-loop-http-and-tidb",
+  "realModel": false,
+  "realDsh": false,
+  "database": {
+    "host": "127.0.0.1",
+    "port": 14329,
+    "runtime": "unistore",
+    "isolatedSchema": true,
+    "serverMemoryLimit": 4294967296,
+    "informationSchemaMemoryLimit": 4294967296
+  },
+  "runs": [
+    {
+      "file": "native-schedule-actor-r5.jsonl",
+      "testResults": [
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/agent-create-fire-thread-and-replay",
+          "Action": "pass",
+          "Elapsed": 0.2
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-private-dm-keeps-agent-author",
+          "Action": "pass",
+          "Elapsed": 0.08
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/demoted",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-revoked",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/agent-revoked",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/machine-revoked",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-transfer",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/explicit-edits-switch-principal-not-historical-creator",
+          "Action": "pass",
+          "Elapsed": 0.13
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/task-discussion-agent-author-and-source",
+          "Action": "pass",
+          "Elapsed": 0.22
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/explicit-mentions-and-started-thread-routing",
+          "Action": "pass",
+          "Elapsed": 0.15
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/renamed-target-never-retargets-another-channel",
+          "Action": "pass",
+          "Elapsed": 0.07
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB",
+          "Action": "pass",
+          "Elapsed": 4.51
+        }
+      ],
+      "topLevelCounts": {
+        "pass": 1
+      },
+      "allCounts": {
+        "pass": 12
+      }
+    },
+    {
+      "file": "native-schedule-actor-race.jsonl",
+      "testResults": [
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/agent-create-fire-thread-and-replay",
+          "Action": "pass",
+          "Elapsed": 0.13
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-private-dm-keeps-agent-author",
+          "Action": "pass",
+          "Elapsed": 0.06
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/demoted",
+          "Action": "pass",
+          "Elapsed": 0.04
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-revoked",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/agent-revoked",
+          "Action": "pass",
+          "Elapsed": 0.03
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/machine-revoked",
+          "Action": "pass",
+          "Elapsed": 0.04
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/owner-transfer",
+          "Action": "pass",
+          "Elapsed": 0.04
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/explicit-edits-switch-principal-not-historical-creator",
+          "Action": "pass",
+          "Elapsed": 0.15
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/task-discussion-agent-author-and-source",
+          "Action": "pass",
+          "Elapsed": 0.32
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/explicit-mentions-and-started-thread-routing",
+          "Action": "pass",
+          "Elapsed": 0.23
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB/renamed-target-never-retargets-another-channel",
+          "Action": "pass",
+          "Elapsed": 0.05
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/server/api/testkit",
+          "Test": "TestNativeScheduleAgentAuthorExternalTiDB",
+          "Action": "pass",
+          "Elapsed": 5.2
+        }
+      ],
+      "topLevelCounts": {
+        "pass": 1
+      },
+      "allCounts": {
+        "pass": 12
+      }
+    },
+    {
+      "file": "native-schedule-regression.jsonl",
+      "testResults": [
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/manage",
+          "Test": "TestTargetViewCanonicalScopeIDPrefersResolvedChannel",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/manage",
+          "Test": "TestReplayUsesRequestedSchedulePrecision",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/manage",
+          "Test": "TestReplayWithUnknownFingerprintFormatComparesStoredFields",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestUpdateDefinitionRejectsWriterUsingSameObservedToken",
+          "Action": "pass",
+          "Elapsed": 3.47
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestNextDefinitionUpdatedAtAdvancesWithinSameSecond",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestNextDefinitionUpdatedAtUsesLaterClock",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestUpdateDefinitionRejectsLostConditionalWrite",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestActivationPreservesRevisionConflictAndNotFound",
+          "Action": "pass",
+          "Elapsed": 3.31
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestTriggerListPreservesTimeFilterDescendingTieAndLimit",
+          "Action": "pass",
+          "Elapsed": 3.33
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestManagementMethodsRejectUnconfiguredStore/nil_store",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestManagementMethodsRejectUnconfiguredStore/nil_database",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestManagementMethodsRejectUnconfiguredStore",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestTriggerListRejectsNonPositiveLimitBeforeQuery",
+          "Action": "pass",
+          "Elapsed": 3.26
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestReservationRetryAndMessageBindingShareTransaction",
+          "Action": "pass",
+          "Elapsed": 3.29
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestConcurrentReservationHasOneWinner",
+          "Action": "pass",
+          "Elapsed": 3.07
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/store",
+          "Test": "TestStaleRunRecoveryPreservesRetryLimitAndIdempotency",
+          "Action": "pass",
+          "Elapsed": 3.45
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceReservesBeforeWritingAndUsesImmutableSnapshot",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures/transient",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures/attempt_limit",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures/permission_lost",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures/target_removed",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures/invalid_content",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/run",
+          "Test": "TestRunOnceRetryAndTerminalPermissionFailures",
+          "Action": "pass",
+          "Elapsed": 0
+        },
+        {
+          "Package": "go.pingkai.cn/loop/internal/schedule/delivery",
+          "Test": "TestMessageOptionsPreserveCompatibilityAndNormalizeMentions",
+          "Action": "pass",
+          "Elapsed": 0
+        }
+      ],
+      "topLevelCounts": {
+        "pass": 17
+      },
+      "allCounts": {
+        "pass": 24
+      }
+    }
+  ],
+  "review": "independent runtime_adapter skeptical review: no remaining blocker",
+  "limitations": [
+    "These tests are not real-model DSH acceptance.",
+    "Native reply-thread created_by_member_id is unset for both Human and Agent; root author and Agent subscription were verified.",
+    "Owner-visible exact DM is covered; owner-inaccessible Agent-only DMs retain native schedule authorization restrictions."
+  ]
+}
