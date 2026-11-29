@@ -127,7 +127,7 @@ JSON</code></pre>
 {"argv":["agent","get"],"input":{"agentId":"agt_worker"}}
 {"argv":["workspace","list"],"input":{"kind":"channels","channelName":"#release-room"}}
 {"argv":["channel","members"],"input":{"channelId":"chn_release"}}</code></pre>
-<p>使用目录的职责描述确认执行者，分别记录 <code>agentId</code> 和 <code>memberId</code>。如果普通 worker 尚无频道成员资格，Super Agent 可按主人当前邀请权限通过 <code>channel member-add</code> 显式加入；旧 <code>channel agent-add</code> 仍保留原合同。Super Agent 的权限不会随任务传给 worker。</p>
+<p>使用目录的职责描述确认执行者，分别记录 <code>agentId</code> 和 <code>memberId</code>。如果普通 worker 尚无频道成员资格，Super Agent 可按主人当前邀请权限通过 <code>channel member-add</code> 或 Agent 专用的 <code>channel agent-add</code> 显式加入；两者复用同一套服务端成员管理权限，不要求 Super Agent 先入群，各自请求字段以 schema 为准。Super Agent 的权限不会随任务传给 worker。</p>
 <h3>把已有同事加入频道，再指派任务</h3>
 <pre><code>{"argv":["workspace","list"],"input":{"kind":"humans","query":"同事姓名","limit":50}}
 {"argv":["channel","member-add"],"input":{"requestId":"release-invite-001","channelId":"chn_release","members":[{"userId":"usr_colleague"},{"agentId":"agt_worker","visibility":"public"}]}}
@@ -442,6 +442,7 @@ HTTP 202
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
 <tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
+<tr><td>requestId / idempotencyKey 冲突</td><td>该键已用于不同内容，不代表权限不足。键可能跨会话持续有效；新操作使用新的唯一键，同一操作重试保留原键和完整参数。示例里的固定键不是可复用默认值；结果未知时先查原回执，不能仅靠换键重复写入。</td></tr>
 <tr><td>写入超时、结果未知</td><td>优先按原业务 ID/回执查询；仅当该动作明确支持幂等重试时，原键、原参数完整重放。</td></tr>
 </tbody></table>
 <p>不是所有写操作都具有相同幂等保证。<code>requestId</code>、<code>idempotencyKey</code>、<code>expectedRevision</code> 各有作用域；每个 API 的重试说明见上方目录。当前 <code>message_send</code> schema 不接收模型自填的 <code>clientMessageId</code>，不要照抄旧插件参数。</p>
