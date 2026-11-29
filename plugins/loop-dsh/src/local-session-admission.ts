@@ -5,6 +5,8 @@ import type { DaemonReceipt } from "./daemon-manager.js";
 import { isLocalSourceSession, type HostSessionBinding } from "./local-turn-sync.js";
 import type { CordisLikeContext, DshAgentHandle, RuntimeBridge } from "./runtime-bridge.js";
 
+const MAX_ADMISSION_ATTEMPTS = 3;
+
 interface LocalSessionRequest {
   serverUrl: string;
   workspaceId: string;
@@ -18,6 +20,7 @@ interface Attachment {
   receipt?: DaemonReceipt;
   controller: AbortController;
   promise: Promise<void>;
+  pending: boolean;
   ready: boolean;
   attempts: number;
   retryAt: number;
@@ -70,6 +73,15 @@ export class LocalSessionAdmission {
     for (const [id, error] of this.failures) if (!this.options.bridge.getSessionContext(id)) return error;
   }
 
+  /** An automatic admission attempt is still pending, including retry backoff. */
+  get connecting(): boolean {
+    const identity = this.identity();
+    if (!identity) return false;
+    return [...this.attachments.values()].some(entry => entry.identity === identity &&
+      !entry.controller.signal.aborted && !entry.ready &&
+      (entry.pending || (entry.retryAt > 0 && entry.attempts < MAX_ADMISSION_ATTEMPTS)));
+  }
+
   private identity(): string | undefined {
     const config = this.options.configStore.read();
     if (this.disposed || config.enabled === false || !config.binding || !this.options.bridge.isConnected) return;
@@ -99,7 +111,7 @@ export class LocalSessionAdmission {
         await this.remove(sessionId);
         return this.ensure(agent, signal);
       }
-      if (previous.ready || previous.retryAt > Date.now() || previous.attempts >= 3) return previous.promise;
+      if (previous.ready || previous.retryAt > Date.now() || previous.attempts >= MAX_ADMISSION_ATTEMPTS) return previous.promise;
       if (!previous.retryAt) return previous.promise;
     } else if (previous) {
       await this.remove(sessionId);
@@ -110,7 +122,7 @@ export class LocalSessionAdmission {
     const binding = this.options.configStore.read().binding!;
     const entry: Attachment = {
       identity, request: { serverUrl: binding.serverUrl, workspaceId: binding.workspaceId, agentId: binding.agentId, dshSessionId: sessionId, cwd },
-      controller: new AbortController(), promise: Promise.resolve(), ready: false, attempts: (previous?.attempts ?? 0) + 1, retryAt: 0,
+      controller: new AbortController(), promise: Promise.resolve(), pending: true, ready: false, attempts: (previous?.attempts ?? 0) + 1, retryAt: 0,
     };
     this.attachments.set(sessionId, entry);
     entry.promise = (async () => {
@@ -151,6 +163,7 @@ export class LocalSessionAdmission {
           this.scheduleRetry();
         }
       } finally {
+        entry.pending = false;
         if (!entry.ready) await this.release(entry);
       }
     })();

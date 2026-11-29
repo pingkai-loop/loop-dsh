@@ -16,6 +16,15 @@ test("connection UI distinguishes local attachment from the selected server's re
     assert.deepEqual(connectionPresentation(view), { connected: state === "connected", label });
     assert.ok(en[label] && zh[label]);
   }
+  view.status.bridgeStatus!.serverConnection = { serverUrl: "https://loop.example/prefix", workspaceId: "workspace", state: "connected" };
+  view.status.localSessionsConnecting = true;
+  assert.deepEqual(connectionPresentation(view), { connected: false, label: "toolsConnecting" });
+  assert.ok(en.toolsConnecting && zh.toolsConnecting);
+  view.status.connectionError = "Admission retries exhausted";
+  view.status.localSessionsConnecting = false;
+  assert.deepEqual(connectionPresentation(view), { connected: false, label: "error" });
+  delete view.status.connectionError;
+  assert.deepEqual(connectionPresentation(view), { connected: true, label: "connected" });
   view.status.bridgeStatus!.serverConnection = { serverUrl: "https://loop.example/prefix", workspaceId: "other-workspace", state: "connected" };
   assert.equal(connectionPresentation(view).label, "serverUnknown");
   view.status.bridgeConnected = false; assert.equal(connectionPresentation(view).label, "daemonReady");

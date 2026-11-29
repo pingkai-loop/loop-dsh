@@ -59,11 +59,13 @@ test("local creation waits for daemon-installed tools, shares admission and pres
     await tick();
     const repeated = admission.ensure(f.agent);
     assert.equal(creationFinished, false, "first tool capture must wait for the serial created hook");
+    assert.equal(admission.connecting, true);
     assert.equal(requests.length, 1);
     assert.deepEqual(requests[0]?.body, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", dshSessionId: "local", cwd: f.root });
     complete();
     await Promise.all([creating, repeated]);
     assert.equal(creationFinished, true);
+    assert.equal(admission.connecting, false);
     assert.equal(admission.lastError, undefined);
     assert.equal(f.configStore.read().sessionSyncModes.local, "local_only");
     await admission.dispose();
@@ -113,6 +115,7 @@ test("failed admission remains visible and reconnect reinstalls tools into exist
     assert.match(String(sections.get("loop-connection-unavailable")?.text), /Ordinary DSH conversation can continue/);
     await admission.ensure(f.agent);
     assert.equal(attachments, 1, "a failure must not cause an immediate retry loop");
+    assert.equal(admission.connecting, true, "automatic retry backoff is still preparation, not a terminal connection failure");
     assert.equal(sections.size, 1);
     await admission.reset();
     assert.equal(sections.size, 0, "disconnect removes the session-scoped failure notice");
@@ -196,6 +199,7 @@ test("explicit reconnect retries exhausted failures without releasing ready sess
     await admission.reconcile();
     for (let i = 0; i < 3; i++) { now += 4_000; await admission.reconcile(); }
     assert.equal(attached.filter(id => id === "local").length, 3);
+    assert.equal(admission.connecting, false, "exhausted retries must expose the connection failure");
     assert.equal(attached.filter(id => id === "ready").length, 1);
     assert.match(admission.lastError!, /unavailable/);
     fail = false;

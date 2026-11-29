@@ -12,6 +12,7 @@ export const en = {
   popup: "If the browser did not open, use the authorization link below.", loading: "Loading…",
   starting: "Preparing sign-in…", authorizing: "Waiting for browser authorization…", connecting: "Connecting to Loop…",
   connected: "Connected", disconnected: "Not connected", daemonReady: "Waiting for the DSH runtime",
+  toolsConnecting: "Preparing Loop tools…",
   serverConnecting: "Local runtime attached; connecting to the Loop server…",
   serverDisconnected: "Local runtime attached; the Loop server connection is offline",
   serverRevoked: "Loop server authorization was revoked. Sign in again.",
@@ -48,6 +49,7 @@ export const zh: Record<keyof typeof en, string> = {
   popup: "如果浏览器没有打开，请点击下方授权链接。", loading: "正在加载…",
   starting: "正在准备登录…", authorizing: "等待浏览器授权…", connecting: "正在连接 Loop…",
   connected: "已连接", disconnected: "未连接", daemonReady: "等待 DSH 运行时接入",
+  toolsConnecting: "正在准备 Loop 工具…",
   serverConnecting: "本地运行时已接入，正在连接 Loop 服务器…",
   serverDisconnected: "本地运行时已接入，Loop 服务器连接已离线",
   serverRevoked: "Loop 服务器授权已撤销，请重新登录。",
@@ -180,7 +182,11 @@ export function connectionPresentation(view?: ConnectionView): { label: LocaleKe
     const binding = status.config.binding;
     const matches = binding && server?.serverUrl?.replace(/\/+$/, "") === binding.serverUrl.replace(/\/+$/, "") && server.workspaceId === binding.workspaceId;
     const state = matches ? server?.state : "unknown";
-    if (state === "connected") return { label: "connected", connected: true };
+    if (state === "connected") {
+      if (status.connectionError) return { label: "error", connected: false };
+      if (status.localSessionsConnecting) return { label: "toolsConnecting", connected: false };
+      return { label: "connected", connected: true };
+    }
     return { label: state === "revoked" ? "serverRevoked" : state === "connecting" ? "serverConnecting"
       : state === "disconnected" ? "serverDisconnected" : "serverUnknown", connected: false };
   }
