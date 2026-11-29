@@ -40,6 +40,10 @@ export async function auditBusinessTools(calls, cwd) {
     // native Loop tool results and independently checks canonical server state.
     // Keep host schedule mutations excluded; they cannot satisfy a Loop task.
     if (name === "list_agents" || name === "schedule_list" || name === "schedule_view") continue;
+    // MCP catalog discovery is metadata, not resource content or business
+    // evidence. Native Loop results and canonical effects are checked below
+    // by each scenario regardless of these optional discovery calls.
+    if (name === "list_mcp_resources" || name === "list_mcp_resource_templates") continue;
     if (name === "bash") {
       // Sequential literal directory observations still reveal no Loop data.
       // Each command must independently match; substitutions, pipelines, file

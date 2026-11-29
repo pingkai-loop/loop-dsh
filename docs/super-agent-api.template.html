@@ -433,7 +433,7 @@ HTTP 202
 {"synced":false,"queued":true,"syncMode":"synced","binding":{...}}</code></pre>
 <p><strong>202 只确认本地持久排队。</strong>必须等待服务端规范消息回读才算送达；完成后的相同请求重放返回 200、<code>synced:true</code>、<code>replayed:true</code> 与原 messageId。<code>status.localTurnSync</code> 提供 pending / failed 与脱敏 lastError。相同 clientMessageId 不能改写正文或目标。</p>
 <p>Daemon 重启后等待当前宿主重新握手、核对身份与隐私后才重放；断开期间不发送。网络错误、5xx 与 429 退避重试；权限或参数等终态失败保留未送正文，用同一请求加 <code>retry:true</code> 显式重试。切到 local_only 会取消并清除未送内容，已经被服务端接受的消息不会因此撤回。队列达到 512 条、8 MiB 总量或单条 256 KiB 上限会报错并保留原未送数据。旧客户端省略 server/workspace 字段时仍走同步兼容路径。</p>
-<p>新本地会话未指定 Loop scope 时，绑定使用 <code>&lt;agentId&gt;:host-session:&lt;dshSessionId&gt;</code>，并保存原始 cwd。更新模式保留原 scope 与目录，恢复同一会话不得换目录。把本地消息投影到 Agent DM 不会抢占 Agent 的主执行会话，也不让最新本地会话自动接走其他入站消息。</p>
+<p>本地会话使用 Daemon 返回的 <code>loopScopeKey</code>，与 <code>dshSessionId</code> 和原始 cwd 一起保存。把 scope key 当作不透明标识，不自行拼接或解析其格式。更新模式保留原 scope 与目录，恢复同一会话不得换目录。把本地消息投影到 Agent DM 不会抢占 Agent 的主执行会话，也不让最新本地会话自动接走其他入站消息。</p>
 <p>入站恢复先匹配精确 loopScopeKey；按 conversation scopeId 回退时必须只有一个 synchronized DSH session，多个候选不会猜测。Agent-wide 入站使用明确的主 root。默认 local sync 投影不等于对任意本地会话建立遥控入口；需要按实际 native sessionMode 与绑定验收，不能假设在 DM 回复就一定继续刚才的本地会话。</p>
 </section>
 
