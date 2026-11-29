@@ -439,6 +439,7 @@ HTTP 202
 <tr><td>attach 后立即断开</td><td>control token 是否来自当前实例；是否错误携带 Origin；协议版本与 required capabilities 是否匹配。</td></tr>
 <tr><td>Agent 在线但请求没有模型输出</td><td>真实 DSH session 是否建立；provider/model、API base URL 与密钥是否属于同一供应商配置；MCP/Exec session 服务注入；模型错误和事件是否正常上报。兼容网关的密钥误投默认官方地址可能表现为 401。</td></tr>
 <tr><td>Exec 拒绝</td><td>是否位于授权回合；token 文件是否仍有效；server/agent 路径绑定；服务端资源实时权限。不要用 OAuth token 补救。</td></tr>
+<tr><td>名称或简称匹配多个资源</td><td>目录信息仍无法唯一确定用户所指对象时，先确认目标，再读取正文或修改。不能因为都有权限，就把“查这个对象”扩大为查全部候选；可展示候选名称帮助用户选择。</td></tr>
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
 <tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
