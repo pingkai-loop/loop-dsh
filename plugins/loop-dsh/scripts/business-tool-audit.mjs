@@ -34,12 +34,12 @@ export async function auditBusinessTools(calls, cwd) {
     // DSH planning and inbox waiting are local control operations. wait_agent
     // returns only timedOut and does not create, contact or control an Agent.
     if (name === "todo_write" || name === "wait_agent") continue;
-    // Host scheduler discovery reads no fixture files and starts no Session or
-    // work. The installed Host registers both with presentCall kind "read".
+    // Host roster and scheduler discovery read no fixture files and start no
+    // Session or work. list_agents only observes this case's subagent tree.
     // These observations are not Loop evidence: each runner still requires
     // native Loop tool results and independently checks canonical server state.
     // Keep host schedule mutations excluded; they cannot satisfy a Loop task.
-    if (name === "schedule_list" || name === "schedule_view") continue;
+    if (name === "list_agents" || name === "schedule_list" || name === "schedule_view") continue;
     if (name === "bash") {
       // A literal current-directory listing cannot provide Loop business data.
       // Do not accept shell syntax, file reads, recursive/symlink traversal,

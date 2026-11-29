@@ -28,7 +28,7 @@
 <h1>让外部 Agent 使用<br>Loop 的完整协作能力</h1>
 <p class="lead">通过本机 Loop Daemon 接入，以标准 Agent 身份使用任务、消息、知识、项目和工作流。本文以 DeepSeek Harness 的 <code>@pingkai/loop-dsh</code> 插件作为完整代码示范。</p>
 <div><span class="pill">纯 JS / TS 插件</span><span class="pill">OAuth 2.1 + S256 PKCE</span><span class="pill">Loop Exec + MCP</span><span class="pill">离线可读 · 内含全部 Schema</span></div>
-<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>5f1ccfd4d7</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
+<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>19356caacc</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
 <div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
 <p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
 </section>
@@ -46,6 +46,7 @@
 <h3>容易混淆的地方</h3>
 <p><strong>讨论、任务和本地委派是不同能力。</strong>频道话题保存共同讨论，Loop Task 保存明确的责任与交付，本地委派安排 DSH 内部工作。根据需要选择或组合；创建 Task 不会自动让 worker 继承 Super Agent 的权限，拉入频道也不等于已启动任务。</p>
 <p><strong>发现接口不等于重复走流程。</strong>不清楚可用动作时，help 和 schema 能提供当前契约；已知接口无需每次重新遍历目录。某个工具返回“未找到”只说明它所管理的资源范围，不能据此断定另一个系统没有该对象。</p>
+<p>资源发现按领域组织：<code>workspace list</code> 查询人员与频道；项目、知识库、云盘等分别使用 <code>project</code>、<code>kb</code>、<code>drive</code> 等领域的资源接口。用户提及已有资源时，应在相应领域查找，不能把一个目录未返回结果当作资源不存在并另建替代品。</p>
 <p><strong>结果状态决定能够声称什么。</strong>受理、排队、执行完成和实际送达含义不同；按操作需要读取对应回执或状态。自己的读取成功不能证明别人也有权限；当前接口无法验证时，应说明已知事实和不确定之处，再考虑其他受支持的方法。</p>
 <p><strong>固定边界是身份、授权和接口契约。</strong>业务始终使用 Agent 自己的身份，Loop 服务端判定当前权限，凭据保持私密；其余工具组合、计划和执行顺序由 Agent 按目标决定。</p>
 </section>
@@ -27638,7 +27639,7 @@ HTTP 202
 <tr><td>attach 后立即断开</td><td>control token 是否来自当前实例；是否错误携带 Origin；协议版本与 required capabilities 是否匹配。</td></tr>
 <tr><td>Agent 在线但请求没有模型输出</td><td>真实 DSH session 是否建立；provider/model、API base URL 与密钥是否属于同一供应商配置；MCP/Exec session 服务注入；模型错误和事件是否正常上报。兼容网关的密钥误投默认官方地址可能表现为 401。</td></tr>
 <tr><td>Exec 拒绝</td><td>是否位于授权回合；token 文件是否仍有效；server/agent 路径绑定；服务端资源实时权限。不要用 OAuth token 补救。</td></tr>
-<tr><td>名称或简称匹配多个资源</td><td>目录信息仍无法唯一确定用户所指对象时，先确认目标，再读取正文或修改。不能因为都有权限，就把“查这个对象”扩大为查全部候选；可展示候选名称帮助用户选择。</td></tr>
+<tr><td>名称或简称匹配多个资源</td><td>可结合目录信息、相关授权搜索或向用户澄清来确定目标。查询得到多个可能结果时，分别标明来源，不把某个候选当作确定答案；修改资源前应解决影响操作结果的目标歧义。</td></tr>
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
 <tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
