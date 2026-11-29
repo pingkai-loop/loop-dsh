@@ -340,6 +340,21 @@ export class LoopDshService {
     return await this.localTurnSync.listBindings(agentId);
   }
 
+  /** Navigation metadata only. Loop's normal browser session authorizes the resource read. */
+  async sessionResourceOrigin(dshSessionId: string): Promise<{ serverUrl: string; workspaceId: string }> {
+    const context = this.runtimeBridge.getSessionContext(dshSessionId);
+    if (context?.serverUrl && context.workspaceId) return { serverUrl: context.serverUrl, workspaceId: context.workspaceId };
+    const origins = new Map<string, { serverUrl: string; workspaceId: string }>();
+    for (const binding of await this.listBindings()) {
+      if (binding.dshSessionId !== dshSessionId || !binding.syncServerUrl || !binding.syncWorkspaceId) continue;
+      const origin = { serverUrl: binding.syncServerUrl, workspaceId: binding.syncWorkspaceId };
+      origins.set(JSON.stringify(origin), origin);
+    }
+    if (origins.size === 1) return origins.values().next().value!;
+    // Never send an old session's relative link to whichever workspace happens to be selected now.
+    throw new Error("The Loop workspace for this session is unavailable. Reconnect Loop and reopen this session.");
+  }
+
   async listLocalSessions(): Promise<LocalSessionView[]> {
     const config = this.configStore.read();
     if (!config.binding || config.enabled === false) return [];

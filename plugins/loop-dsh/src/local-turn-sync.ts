@@ -10,6 +10,9 @@ export type SessionAssociationPreview = SessionAssociationSelection & { target?:
 export type ResolvedSessionAssociation = SessionAssociation & { target: string; scopeId: string; title?: string };
 
 export interface HostSessionBinding {
+  /** Existing native journal metadata; also identifies the origin of displayed resource references. */
+  syncServerUrl?: string;
+  syncWorkspaceId?: string;
   agentId: string;
   loopScopeKey: string;
   scopeId?: string;
