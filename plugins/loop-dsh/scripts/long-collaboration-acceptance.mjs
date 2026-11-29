@@ -152,8 +152,12 @@ async function runVerbatimProject(state, worker, observer, sibling) {
     const task = (await api(`/tasks/${taskId}`)).detail.task;
     assert.equal(task.assigneeProfile?.memberId, worker.memberId); assert.equal(task.createdByProfile?.memberId, agentMemberId);
     assert.ok(["done", "in_review"].includes(task.status), "Delivered work may be complete or awaiting review; the original request does not require bypassing review");
-    const runs = (await api(`/tasks/${taskId}/runs`)).runs.filter(r => r.agentId === worker.id);
-    assert.equal(runs.length, 1); assert.equal(runs[0].status, "succeeded");
+    const allRuns = (await api(`/tasks/${taskId}/runs`)).runs;
+    const runs = allRuns.filter(r => r.agentId === worker.id);
+    // The request constrains the delivered work, not how many legitimate
+    // discussion turns the agents use. Every admitted execution must finish.
+    assert.ok(runs.length >= 1, "The assigned worker must execute the actual Task");
+    assert.ok(runs.every(r => r.status === "succeeded"));
     const deliveries = (await messageRows(task.taskScopeId || task.id)).filter(m => m.authorProfile?.memberId === worker.memberId && m.content.trim().length > 30);
     assert.ok(deliveries.length > 0, "The named worker must deliver the actual poem under its own identity");
     const callback = observer.events.find(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime" && deliveries.some(m => m.id === e.data.source.clientInputId));
@@ -162,10 +166,11 @@ async function runVerbatimProject(state, worker, observer, sibling) {
     const poem = deliveries.find(m => m.id === callback?.data.source.clientInputId) || deliveries.find(m => observer.events.some(e => e.type === "tool/result" && JSON.stringify(e.data).includes(m.id)));
     assert.ok(poem, "The coordinator must receive or retrieve the actual worker delivery");
     const end = observer.events.findLast(e => e.type === "turn/end"); assert.equal(end?.data.reason?.kind, "completed");
+    assert.ok(allRuns.every(r => r.status === "succeeded"), "Every Task execution, including source-session callbacks, must finish");
     const answer = observer.events.filter(e => e.type === "assistant/message" && e.seq < end.seq && (!callback || e.seq > callback.seq)).map(e => contentText(e.data.message?.content)).join("\n");
     assert.ok(poem.content.split("\n").map(s => s.trim()).filter(s => s.length > 8 && !s.includes("/mentions/")).some(line => answer.includes(line)), "The original session must show the worker's poem without a follow-up hint");
     assert.equal(sibling.events.filter(e => e.type === "user/message" && e.data.source?.clientInputId === poem.id).length, 0);
-    return { task, runs, deliveries, callback, answer };
+    return { task, runs, allRuns, deliveries, callback, answer };
   });
   state.grantsBeforeFollowUp = (await api(`/projects/${f.project.id}/grants`)).grants;
   await turn(state, `也把 ${name} 加到这个项目里当普通成员吧，下回还要找它。`);
@@ -220,6 +225,7 @@ async function run(state) {
     assert.equal(sibling.events.filter(e => e.type === "user/message" && e.data.source?.clientInputId === delivered[0].id).length, 0);
     const end = observer.events.find(e => e.type === "turn/end" && e.seq > callbacks[0].seq); assert.equal(end?.data.reason?.kind, "completed");
     assert.ok(observer.events.some(e => e.type === "assistant/message" && e.seq > callbacks[0].seq && e.seq < end.seq && contentText(e.data.message?.content).includes(marker + "-ack")));
+    assert.ok(runs.every(r => r.status === "succeeded"), "Every Task execution, including source-session callbacks, must finish");
     return { task, runs, delivered: delivered[0], callback: callbacks[0], callbackEnd: end };
   });
   state.task = { id: proof.task.id, taskScopeId: proof.task.taskScopeId, status: proof.task.status, runId: proof.runs.find(x => x.agentId === worker.id).id };
