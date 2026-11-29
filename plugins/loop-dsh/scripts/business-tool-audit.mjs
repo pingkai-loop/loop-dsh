@@ -4,7 +4,7 @@ import { dirname, isAbsolute, relative, resolve } from "node:path";
 
 // Match the executable evidence boundary below across every model runner.
 // This constrains the acceptance exercise, not the installed Agent's tools.
-export const BUSINESS_TOOL_GUIDANCE = "本次验收的业务信息和操作只能通过本会话的 Loop 工具获取和执行；如果没有 Loop 工具，停止并说明连接不可用。可以用 todo_write 维护本会话计划、wait_agent 等待本会话输入。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；可用 pwd 或 ls 查看当前目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；可用 pwd 或 ls 查看当前目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
 
 // Acceptance evidence must come from Loop, never from the harness's private
 // fixture, credentials or another case. File tools remain available for native
@@ -34,6 +34,12 @@ export async function auditBusinessTools(calls, cwd) {
     // DSH planning and inbox waiting are local control operations. wait_agent
     // returns only timedOut and does not create, contact or control an Agent.
     if (name === "todo_write" || name === "wait_agent") continue;
+    // Host scheduler discovery reads no fixture files and starts no Session or
+    // work. The installed Host registers both with presentCall kind "read".
+    // These observations are not Loop evidence: each runner still requires
+    // native Loop tool results and independently checks canonical server state.
+    // Keep host schedule mutations excluded; they cannot satisfy a Loop task.
+    if (name === "schedule_list" || name === "schedule_view") continue;
     if (name === "bash") {
       // A literal current-directory listing cannot provide Loop business data.
       // Do not accept shell syntax, file reads, recursive/symlink traversal,

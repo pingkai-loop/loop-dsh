@@ -12,6 +12,10 @@ test("business evidence rejects private fixture reads and keeps local document a
   const call = (name, args) => ({ data: { name, arguments: JSON.stringify(args) } });
   await auditBusinessTools([call("todo_write", { todos: [{ content: "Read the Loop document", status: "in_progress" }] })], cwd);
   await auditBusinessTools([call("wait_agent", { timeout_ms: 15000 })], cwd);
+  await auditBusinessTools([call("schedule_view", { id: "sch_test" }), call("schedule_list", { active: false })], cwd);
+  for (const name of ["schedule_create", "schedule_edit"]) {
+    await assert.rejects(auditBusinessTools([call(name, { id: "sch_test" })], cwd), /non-Loop tool/);
+  }
   await auditBusinessTools([call("bash", { command: "ls -la" }), call("bash", { command: "pwd -P", workdir: "." })], cwd);
   for (const command of ["ls ../", "ls -RL", "ls; cat ../business-fixtures.json", "pwd && curl localhost", "ls $(cat secret)", "cat document.md"]) {
     await assert.rejects(auditBusinessTools([call("bash", { command })], cwd), /literal current-directory/);
