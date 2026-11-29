@@ -43,6 +43,8 @@ MCP_TITLES = {
     "message_attachment_view": "下载附件",
     "message_reaction_set": "添加或撤回自己的表情",
     "message_reaction_list": "读取表情计数",
+    "notification_get": "读取自己的通知状态",
+    "notification_set": "设置自己是否关注后续消息",
     "memory_search": "检索持久记忆",
     "memory_commit": "提交已验证的记忆修改",
 }

@@ -100,6 +100,17 @@ destination inherit old queued content.
 
 ## Exact original-session replies
 
+Native `notification_get` / `notification_set` expose the existing Loop Scope
+notification state for the authenticated Super Agent's own member. They are
+ordinary native MCP tools, forwarded unchanged by this plugin. Loop checks live
+owner authority and existing participation and stores `auto-wake` / `no-wake`
+in the canonical notification setting. This controls ordinary future wakeups;
+explicit mentions and Task assignee responsibility retain native semantics.
+It does not alter the Human's Watch, create membership, replay old updates, or
+choose a DSH destination. `follow_replies` separately records that destination.
+An Agent may choose explicit mentions, Watch, or later history retrieval as its
+collaboration needs require; the plugin imposes no workflow or business gate.
+
 The native MCP outbound action records an explicit follow-replies receipt with
 the current authenticated Process and exact source DSH session. The daemon uses
 its existing delivery and HostSessionBinding journal to route subscribed topic

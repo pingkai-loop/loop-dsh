@@ -8,6 +8,13 @@
 
 历史真实模型业务的 51 个 checkpoint 加 1 个新增负例均有可执行入口；独立断言、数据准备与运行方式见 [DSH 业务场景执行器](business-acceptance.md)。实现状态不替代执行结果。
 
+多人讨论另有两个执行入口，不能用单 worker 的回流测试代替：
+
+- `plugins/loop-dsh/scripts/topic-cooperation-acceptance.mjs` 使用同一协调 Agent 的两个本地源会话、两名普通 worker，以及另一 Human 在独立 DSH/Daemon 上管理的普通 guest。`DSH_BUSINESS_ROOT` 指向独立验收目录，`DSH_BUSINESS_DSH_PORT` 指向协调者的实际端口，`DSH_TOPIC_PEER_PROFILE` 指向目录内独立 peer profile。先通过真实邀请和 OAuth 完成两位用户的准备。执行器验证跨主人入群边界、互评引用、准确回流、原身份、原生 HTTP 幂等重放、父频道隔离、讨论不创建任务，以及撤员后历史读取被拒绝。
+- `plugins/loop-dsh/scripts/fresh-workspace-acceptance.mjs` 在 peer 工作全部结束后，由同一 Human 新建 workspace 并经真实 Desktop OAuth 切换，使用新工作目录中的真实模型确认旧工作区同名 worker 不可见，再创建新工作区同名 worker。该步骤只记为准备及目录验证。随后用 `source-session-acceptance.mjs`、`DSH_SOURCE_PROFILE=<peer profile>` 和 `DSH_SOURCE_DISCOVER_WORKER_NAME=1` 验证名称发现、准确派发和两条真实回流；`DSH_BUSINESS_DSH_PORT` 此时必须是 peer DSH 的端口。切换准备还需要 `DSH_PLAYWRIGHT_MODULE` 与 `DSH_CLEAN_CDP_PORT`。保留原 workspace、Machine、会话和全部失败报告，不删除数据来获得成功。
+
+跨主人执行器的 Human 请求只用于合成 fixture 和规范回读；讨论稿、审阅、修订与协调总结必须由真实模型通过自身 Loop 工具产生。HTTP 重放检查单独记录，不伪装成第二次模型创作。每份报告只证明该次实际执行的项目，入口存在不等于通过。
+
 原生频道成员管理的真实 TiDB/HTTP 权限、幂等、Agent 署名与 owner 转移证据见 [成员管理结果](results/channel-member-parity-20261129.json)。最新 R6 含 9 个新行为子测试、2 个原自助入群回归和 4 个旧 Human 成员变更/事务重试测试；17 个 Go PASS 记录包含两个父测试，不能当作 17 个独立业务场景，更不等于真实模型通过。App service binding/subscription 的 Agent 创建署名与 Human 原添加者权限均有独立断言。
 
 ## 验收层级
@@ -87,3 +94,11 @@ JSON 中还保留全部真实模型组及稳定 checkpoint ID，包括 discovery
 - `new.local.reply-routing`：两个独立本地 DSH 会话及其话题回流分别命中自己的原 session/cwd；不得按最近使用会话猜测。还要验证 local_only、重连、迟到回复和取消关联。服务 HTTP 的关联校验不能替代真实 Daemon/DSH 回流验收。
 
 - `new.schedule.identity`：真实 Agent API 创建/编辑 → native scheduler fire →规范消息、run snapshot与贡献来源回读；覆盖channel/thread、已有owner DM、Task、mention路由、重放唯一、不得回送自身，以及撤权/降级/转属零写入。`TaskRun.succeeded` 与 Task 的 `done` 分开验证；不得只凭模型称完成验收。当前该独立服务测试的11组证据见 `native-schedule-actor-results.md`，不等于真实模型通过。
+
+The native Scope notification lifecycle runner uses the same explicit isolated
+`DSH_BUSINESS_ROOT`, `DSH_BUSINESS_LOOP_PORT`, and `DSH_BUSINESS_DSH_PORT`:
+`node plugins/loop-dsh/scripts/notification-acceptance.mjs`. A real DSH model
+reads/changes only its own Watch; canonical Human controls verify one shared
+state, ordinary updates and direct mentions exercise native wake routing, and
+Unwatch stops ordinary delivery without changing the Human setting. It requires
+a server and native daemon exposing `notification_get` / `notification_set`.
