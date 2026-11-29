@@ -11,6 +11,9 @@ import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audi
 
 assert.ok(process.env.DSH_BUSINESS_ROOT, "Use an explicit isolated acceptance root");
 const root = await realpath(process.env.DSH_BUSINESS_ROOT);
+const retireConfig = process.env.DSH_SOURCE_CONFIG_RETIRE === "1";
+const daemonLog = retireConfig ? await realpath(process.env.DSH_SOURCE_DAEMON_LOG || "") : undefined;
+if (daemonLog) assert.ok(daemonLog.startsWith(join(root, "logs") + "/"), "Read only the isolated acceptance daemon log");
 const scripts = dirname(fileURLToPath(import.meta.url));
 const json = async path => JSON.parse(await readFile(path, "utf8"));
 const config = await json(join(root, "runtime/dsh-home/loop-dsh/config.json"));
@@ -37,6 +40,16 @@ await mkdir(evidence, { recursive: true, mode: 0o700 });
 const report = { runId, status: "running", startedAt: new Date().toISOString(),
   verificationLevel: "real-model-dsh-exact-source", sessions: [], cases: [] };
 const save = async () => writeFile(join(evidence, "report.private.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
+async function nativeBindings() {
+  const receipt = await json(join(root, "runtime/loop-home/run/daemon.json"));
+  const url = new URL(receipt.baseURL);
+  assert.equal(url.protocol, "http:"); assert.equal(url.hostname, "127.0.0.1");
+  const response = await fetch(`${receipt.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {
+    headers: { "X-Loop-Control-Token": receipt.controlToken }, redirect: "error", signal: AbortSignal.timeout(10000),
+  });
+  assert.ok(response.ok);
+  return (await response.json()).bindings;
+}
 const api = async (path, body) => {
   const response = await fetch(`${server}/api/v1/workspaces/${workspace}${path}`, {
     method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(20000),
@@ -144,13 +157,59 @@ try {
   const turns = await Promise.allSettled(items.map(item => modelTurn(item,
     `你是本地源会话 ${item.label}。只通过本会话的Loop工具，以自己的Agent身份在频道 #${channel.slug} 发起一个真实协作话题。` +
     `先用 message_send 发一条无mention的根消息，正文严格为 ${item.anchor}。读取其返回的threadReplyTarget。` +
-    `然后向这个准确的threadReplyTarget发送一次协作正文，并设置follow_replies:true；正文用结构化mention [@worker](/mentions/agent/${fixture.worker.id}) 联系worker。` +
-    `给worker的工作指令是：立即用message_send在同一回复串发一条结果，正文为“[@coordinator](/mentions/agent/${agent}) ${item.reply}”；只发一次，不要再转发，不要创建其他话题。` +
+    (retireConfig
+      ? `然后向这个准确的threadReplyTarget发送一次准备消息，正文严格为 source-ready-${item.label}，设置follow_replies:true，不要mention任何人。稍后主人会在这个话题里请worker回报结果。`
+      : `然后向这个准确的threadReplyTarget发送一次协作正文，并设置follow_replies:true；正文用结构化mention [@worker](/mentions/agent/${fixture.worker.id}) 联系worker。` +
+        `给worker的工作指令是：立即用message_send在同一回复串发一条结果，正文为“[@coordinator](/mentions/agent/${agent}) ${item.reply}”；只发一次，不要再转发，不要创建其他话题。`) +
     `完成委派后结束当前回合，不轮询、不sleep。以后这个源会话收到该worker的Loop回调时，只在本地最终回答 ${item.ack}，不要再次调用发送工具，不继续派工。` +
     `业务信息仅来自Loop工具；不要使用shell、文件、数据库或其他会话；禁止换身份。`)));
   for (let n = 0; n < turns.length; n++) {
     items[n].report.initialTurn = items[n].turn;
     if (turns[n].status === "rejected") throw turns[n].reason;
+  }
+  if (retireConfig) {
+    // Release the worker outside the subscribed topics so the fixture's own
+    // instruction cannot masquerade as the worker's callback to a local root.
+    const workerInboxes = new Map();
+    for (const item of items) {
+      const inbox = await api("/channels", { name: `${runId}-${item.label}-worker-inbox` });
+      assert.ok(inbox.id);
+      await api(`/channels/${inbox.id}/members`, { agentId: fixture.worker.id });
+      workerInboxes.set(item.sessionId, inbox.id);
+    }
+    const bindings = await nativeBindings();
+    const sources = items.map(item => {
+      const binding = bindings.find(b => b.dshSessionId === item.sessionId);
+      assert.ok(binding?.loopScopeKey);
+      const subscription = binding.replySubscriptions?.find(s => !s.pending && s.scopeType === "thread");
+      assert.ok(subscription?.scopeId);
+      return { item, binding, subscription };
+    });
+    const before = (await readFile(daemonLog, "utf8")).length;
+    // Fixture setup uses the ordinary Human Team API to change the native
+    // launch configuration. The model receives no fixture credentials.
+    const team = await api("/teams", { handle: runId, visibility: "private", idempotencyKey: runId,
+      initialMembers: [{ actorKind: "agent", actorId: fixture.agentMemberId, role: "leader" }] });
+    assert.ok(team.id);
+    report.configurationRetirement = { teamId: team.id, sources: [] };
+    await waitFor(async () => {
+      const lines = (await readFile(daemonLog, "utf8")).slice(before).split("\n");
+      for (const source of sources) {
+        const line = lines.find(line => line.includes('msg="retiring live agent session"') &&
+          line.includes(`session_key=${source.binding.loopScopeKey} `) && line.includes("reason=runtime_start_config_changed"));
+        assert.ok(line, `${source.item.label}: require actual native configuration retirement before releasing the worker`);
+        source.retirement = line;
+      }
+      return true;
+    }, 120000);
+    for (const { item, subscription, retirement } of sources) {
+      report.configurationRetirement.sources.push({ sessionId: item.sessionId, scopeId: subscription.scopeId, retirement });
+      await api(`/scopes/${workerInboxes.get(item.sessionId)}/messages`, {
+        content: `[@worker](/mentions/agent/${fixture.worker.id}) 请用Loop工具读取目标话题 ${item.replyTarget}，然后立即用message_send向该准确话题发一条结果，正文包含结果标记 ${item.reply}，并用结构化mention提及协调者Agent ID ${agent}。只发一次，然后结束，不在本频道回报，不再转发或创建话题。`,
+        clientMessageId: `${runId}-${item.label}-release`,
+      });
+    }
+    await save();
   }
   for (const item of items) {
     await waitFor(() => {
@@ -190,7 +249,7 @@ try {
     assert.equal(actual.length, 1, "Worker result must exist exactly once with the worker's own identity");
     const firstWrites = messages.filter(m => m.authorProfile?.memberId === fixture.agentMemberId && m.seq < actual[0].seq);
     assert.equal(firstWrites.length, 1, "Native topic prepare must not add a placeholder body before the one real collaboration message");
-    assert.ok(firstWrites[0].content.includes(`/mentions/agent/${fixture.worker.id}`));
+    assert.ok(retireConfig ? firstWrites[0].content === `source-ready-${item.label}` : firstWrites[0].content.includes(`/mentions/agent/${fixture.worker.id}`));
     const roots = (await api(`/scopes/${channel.id}/messages?limit=100`)).messages.filter(m => m.content === item.anchor);
     assert.equal(roots.length, 1); assert.equal(roots[0].authorProfile?.memberId, fixture.agentMemberId);
     assert.equal(item.replyTarget, `#${channel.slug}:${roots[0].id.slice(0, 8)}`, "Returned reply target must derive from this canonical new root");
@@ -216,6 +275,7 @@ try {
   }
   assert.notEqual(items[0].report.canonical.scopeId, items[1].report.canonical.scopeId);
   report.cases = ["new-topic-without-placeholder-message", "two-independent-local-root-sessions", "real-worker-native-mention-return", "exact-source-no-cross-talk", "one-callback-and-completed-model-turn-per-source", "worker-and-coordinator-retain-own-identity"].map(name => ({ name, status: "passed" }));
+  if (retireConfig) report.cases.push({ name: "real-callback-after-native-configuration-retirement", status: "passed" });
   report.status = "passed";
 } catch (error) {
   report.status = "failed"; report.error = error.message; process.exitCode = 1;
