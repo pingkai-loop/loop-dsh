@@ -95,7 +95,7 @@ The session guidance explains capability ownership and composition, not a fixed 
 | `session/interrupt` | Same input fields as prompt | Interrupts the running turn while retaining other inbox work, promotes the new input, and acknowledges durable acceptance. |
 | `session/cancel` | `{sessionId, keepInbox}` | Returns the same fields after cancellation settles. `keepInbox:true` preserves pending inputs for resume. |
 | `session/input-status` | `{sessionId, clientInputId}` | Returns identity fields and the durable status below. |
-| `shutdown` | `{}` | Returns `{}` after closing this stream's session resources. |
+| `shutdown` | `{}` | Disposes this stream's session resources, returns `{}`, then sends `session.close` on the same attachment. The daemon joins stream EOF; other streams stay attached. A replacement attachment must not receive the old stream's shutdown completion. |
 
 `clientInputId` identifies one logical input across retries and reconnects. Replaying the same input reuses its `messageId`; the plugin must not run the model again for an already accepted identical input. The DSH inbox and transcript are the persistence authority; plugin memory is not a substitute for restart recovery.
 
