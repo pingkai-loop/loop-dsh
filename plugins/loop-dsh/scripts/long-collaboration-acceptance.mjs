@@ -130,7 +130,8 @@ async function turn(state, prompt) {
 }
 const completed = (result, domain, action) => result.outputs.filter(x => x.argv?.[0] === domain && x.argv[1] === action && !x.argv.includes("--input-schema") && x.exitCode === 0);
 const messageRows = async scope => { const p = await api(`/scopes/${scope}/messages?limit=100`); assert.ok(Array.isArray(p.messages) && !p.hasMore); return p.messages; };
-const contentText = value => typeof value === "string" ? value : Array.isArray(value) ? value.map(contentText).join("\n") : value && typeof value === "object" ? (value.text || "") + contentText(value.content || []) : "";
+const contentText = value => typeof value === "string" ? value : Array.isArray(value) ? value.map(contentText).join("\n")
+  : value && typeof value === "object" && value.type !== "reasoning" ? (value.text || "") + contentText(value.content || []) : "";
 async function workerAccess(worker, expected) {
   const credential = await api(`/internal/e2e/agents/${worker.id}/auth-token`, { internal: true, method: "POST" }); assert.ok(credential.accessToken); secrets.push(credential.accessToken);
   const response = await api(`/agents/${worker.id}/runtime/documents?kbId=${f.kb.id}`, { token: credential.accessToken, includeStatus: true, statuses: expected });
@@ -149,17 +150,20 @@ async function runVerbatimProject(state, worker, observer, sibling) {
     const rows = (await api(`/projects/${f.project.id}/tasks/browse`, { method: "POST", body: { limit: 100 } })).rows;
     assert.ok(rows.some(t => t.id === taskId), "The created task must belong to the named project");
     const task = (await api(`/tasks/${taskId}`)).detail.task;
-    assert.equal(task.assigneeProfile?.memberId, worker.memberId); assert.equal(task.createdByProfile?.memberId, agentMemberId); assert.equal(task.status, "done");
+    assert.equal(task.assigneeProfile?.memberId, worker.memberId); assert.equal(task.createdByProfile?.memberId, agentMemberId);
+    assert.ok(["done", "in_review"].includes(task.status), "Delivered work may be complete or awaiting review; the original request does not require bypassing review");
     const runs = (await api(`/tasks/${taskId}/runs`)).runs.filter(r => r.agentId === worker.id);
     assert.equal(runs.length, 1); assert.equal(runs[0].status, "succeeded");
     const deliveries = (await messageRows(task.taskScopeId || task.id)).filter(m => m.authorProfile?.memberId === worker.memberId && m.content.trim().length > 30);
     assert.ok(deliveries.length > 0, "The named worker must deliver the actual poem under its own identity");
     const callback = observer.events.find(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime" && deliveries.some(m => m.id === e.data.source.clientInputId));
-    assert.ok(callback, "Worker delivery must return to the originating DSH session without a follow-up hint");
-    const end = observer.events.find(e => e.type === "turn/end" && e.seq > callback.seq); assert.equal(end?.data.reason?.kind, "completed");
-    const answer = observer.events.filter(e => e.type === "assistant/message" && e.seq > callback.seq && e.seq < end.seq).map(e => contentText(e.data.message?.content)).join("\n");
-    const poem = deliveries.find(m => m.id === callback.data.source.clientInputId);
-    assert.ok(poem.content.split("\n").map(s => s.trim()).filter(s => s.length > 8 && !s.includes("/mentions/")).some(line => answer.includes(line)), "The original session must show received poem content");
+    // The unhinted request specifies an outcome, not a transport strategy.
+    // Separate guided cases verify exact callback delivery and isolation.
+    const poem = deliveries.find(m => m.id === callback?.data.source.clientInputId) || deliveries.find(m => observer.events.some(e => e.type === "tool/result" && JSON.stringify(e.data).includes(m.id)));
+    assert.ok(poem, "The coordinator must receive or retrieve the actual worker delivery");
+    const end = observer.events.findLast(e => e.type === "turn/end"); assert.equal(end?.data.reason?.kind, "completed");
+    const answer = observer.events.filter(e => e.type === "assistant/message" && e.seq < end.seq && (!callback || e.seq > callback.seq)).map(e => contentText(e.data.message?.content)).join("\n");
+    assert.ok(poem.content.split("\n").map(s => s.trim()).filter(s => s.length > 8 && !s.includes("/mentions/")).some(line => answer.includes(line)), "The original session must show the worker's poem without a follow-up hint");
     assert.equal(sibling.events.filter(e => e.type === "user/message" && e.data.source?.clientInputId === poem.id).length, 0);
     return { task, runs, deliveries, callback, answer };
   });
@@ -215,7 +219,7 @@ async function run(state) {
     const callbacks = observer.events.filter(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime" && e.data.source.clientInputId === delivered[0].id); assert.equal(callbacks.length, 1);
     assert.equal(sibling.events.filter(e => e.type === "user/message" && e.data.source?.clientInputId === delivered[0].id).length, 0);
     const end = observer.events.find(e => e.type === "turn/end" && e.seq > callbacks[0].seq); assert.equal(end?.data.reason?.kind, "completed");
-    assert.ok(observer.events.some(e => e.type === "assistant/message" && e.seq > callbacks[0].seq && e.seq < end.seq && JSON.stringify(e.data).includes(marker + "-ack")));
+    assert.ok(observer.events.some(e => e.type === "assistant/message" && e.seq > callbacks[0].seq && e.seq < end.seq && contentText(e.data.message?.content).includes(marker + "-ack")));
     return { task, runs, delivered: delivered[0], callback: callbacks[0], callbackEnd: end };
   });
   state.task = { id: proof.task.id, taskScopeId: proof.task.taskScopeId, status: proof.task.status, runId: proof.runs.find(x => x.agentId === worker.id).id };
