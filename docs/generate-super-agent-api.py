@@ -151,7 +151,7 @@ def build(loop: Path, template: Path) -> str:
         body = f'<p><span class="pill">{escaped(RISK.get(policy["risk"], policy["risk"]))}</span><span class="pill">{escaped(policy["mutationReplay"])}</span></p>'
         if operation.get("description"):
             body += f'<p>{escaped(operation["description"])}</p>'
-        body += '<p class="code-label">DSH · 先读取当前输入 Schema</p>'
+        body += '<p class="code-label">需要确认字段时 · 读取当前输入 Schema</p>'
         body += code({"argv": [domain, action, "--input-schema"]})
         body += schema_fields(input_schema)
         body += '<p class="code-label">推荐 · DSH loop_exec 工具参数；替换示例 ID / 路径</p>'
