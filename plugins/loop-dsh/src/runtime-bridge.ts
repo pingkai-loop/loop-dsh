@@ -1031,10 +1031,14 @@ export class RuntimeBridge {
         }
 
         case "shutdown": {
-          const sessionId = stream.sessionId;
+          const socket = this.ws;
           this.teardownStream(streamId);
           await stream.closeTask;
+          if (this.ws !== socket || socket?.readyState !== WebSocket.OPEN) return;
           this.sendResult(streamId, req.id, {});
+          // The daemon's native driver joins this stream's EOF after shutdown.
+          // An RPC acknowledgement alone leaves it waiting for its timeout.
+          socket.send(JSON.stringify({ type: "session.close", streamId, reason: "shutdown" }));
           return;
         }
 

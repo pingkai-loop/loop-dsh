@@ -187,11 +187,13 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
   };
 
   let promptExecutions = 0;
+  const closedSessions: string[] = [];
   const bridge = new RuntimeBridge({
     resolveReceipt: () => receipt,
     resolveLocalTurnSync: () => ({ serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] }),
     hostAdapter: {
       async openSession() {},
+      async closeSession(sessionId) { closedSessions.push(sessionId); },
       async runTurn(req) {
         promptExecutions++;
         req.onAccepted?.();
@@ -225,11 +227,11 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     assert.equal(bridge.isConnected, true);
     assert.deepEqual(receivedHello?.localTurnSync, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] });
 
-    const sendRpc = (id: string, method: string, params: Record<string, unknown>) => {
+    const sendRpc = (id: string, method: string, params: Record<string, unknown>, streamId = "stream-1") => {
       activeHostSocket!.send(
         JSON.stringify({
           type: "session.rpc",
-          streamId: "stream-1",
+          streamId,
           agentId: "agt_1",
           loopScopeKey: "agt_1:conv:scope:dm:dm_1",
           envelope: { jsonrpc: "2.0", id, method, params },
@@ -306,6 +308,24 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     await waitForFrames(() => inboundFrames.length > countBeforeStatus);
     const statusReply = inboundFrames[inboundFrames.length - 1]!.envelope as Record<string, unknown>;
     assert.equal((statusReply.result as Record<string, unknown>).status, "surfaced");
+
+    sendRpc("other-open", "session/open", { sessionId: "dsh_sess_2", mode: "create" }, "stream-2");
+    await waitForFrames(() => inboundFrames.some(f => (f.envelope as Record<string, unknown>)?.id === "other-open"));
+    sendRpc("shutdown-1", "shutdown", {});
+    await waitForFrames(() => inboundFrames.some(f => f.type === "session.close" && f.streamId === "stream-1"));
+    const shutdownReply = inboundFrames.findIndex(f => (f.envelope as Record<string, unknown>)?.id === "shutdown-1");
+    const streamClose = inboundFrames.findIndex(f => f.type === "session.close" && f.streamId === "stream-1");
+    assert.ok(shutdownReply >= 0 && shutdownReply < streamClose, "Shutdown acknowledges resource disposal before EOF");
+    assert.deepEqual(closedSessions, ["dsh_sess_1"]);
+    assert.equal(bridge.isConnected, true, "Closing one session preserves the shared attachment");
+    sendRpc("other-prompt", "session/prompt", {
+      sessionId: "dsh_sess_2", clientInputId: "other-input", contentBlocks: [{ type: "text", text: "Still connected" }],
+    }, "stream-2");
+    await waitForFrames(() => inboundFrames.some(f => f.streamId === "stream-2" &&
+      (f.envelope as Record<string, unknown>)?.method === "session.status" &&
+      ((f.envelope as Record<string, unknown>)?.params as Record<string, unknown>)?.status === "idle"));
+    assert.equal(promptExecutions, 2);
+    assert.ok(!inboundFrames.some(f => f.type === "session.close" && f.streamId === "stream-2"));
   } finally {
     await bridge.stop();
     wss.close();
