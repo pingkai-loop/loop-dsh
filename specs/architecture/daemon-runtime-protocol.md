@@ -87,6 +87,8 @@ The DSH `loop_exec` tool accepts literal `argv` and an optional JSON object `inp
 
 The session guidance explains capability ownership and composition, not a fixed workflow. Native groups, actions and schemas are discoverable through `loop_exec` when needed; known interfaces do not require repeated discovery. Similarly named DSH scheduling, task or coordination tools manage separate host objects, so a host not-found result is not evidence that a Loop object is absent. Shared channel threads are a common fit for multi-Agent discussion, while Loop Tasks are a common fit for a defined assignment, owner, progress and delivery record. These are recommendations with reasons, not mandatory routing rules. Explain information the available interfaces cannot establish rather than inferring another principal's access. The Agent remains free to plan and combine supported capabilities; Loop owns authorization, and the plugin adds neither a local permission filter nor a business action whitelist.
 
+The guidance also distinguishes local DSH waiting from Loop delivery: `wait_agent` observes local delegates, whereas incoming Loop replies enter the DSH inbox and are processed after the current turn finishes. Ending a turn after arranging asynchronous receipt allows those replies to run; Loop read APIs remain available for current status and results. This explanation does not filter tools or change the host's scheduling semantics.
+
 ### 3.2 Input Delivery, Cancellation, and Recovery
 
 | Method | Parameters | Result / behavior |
