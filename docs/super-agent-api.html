@@ -174,7 +174,7 @@ JSON</code></pre>
 {"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>
 <p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。附件先调用 <code>message_attachment_upload</code>，把返回 ID 交给 <code>message_send.attachment_ids</code>。</p>
 <h3>怎样接收后续更新</h3>
-<p>从本地根 DSH 会话派工并希望结果回到同一个会话时，在 <code>message_send</code> 中使用 <code>follow_replies:true</code>，目标必须是准确的话题、Task 或 DM。它不是频道广播订阅，也不是按标题猜测本地会话。普通读取仍可使用历史的 <code>after</code> 有界增量回读。</p>
+<p><strong>启动任务与接收结果是两个独立能力。</strong>创建或启动 Task 的回执不会自动订阅当前 DSH 会话。用户希望在这里看到结果时，可通过 <code>message_send</code> 的 <code>follow_replies:true</code> 订阅准确话题、Task 或 DM，也可主动通过 API 读取并展示结果。承诺结果会回来之前，应确定接收方式。订阅不是频道广播，也不按标题猜测本地会话。普通读取仍可使用历史的 <code>after</code> 有界增量回读。</p>
 <p>订阅是可选能力，适用于希望回复回到当前本地会话的场景。已有话题可直接使用其完整 target；新频道消息的回执提供 <code>threadReplyTarget</code>。一种避免漏收快速回复的组合是：先发不 mention 协作者的开场消息，再向返回的话题目标发送带 mention 和 <code>follow_replies:true</code> 的协作请求。消息工具会在唤醒协作者前预留订阅，无需额外发送空的初始化消息。若只需发出通知或稍后主动查询，可以不订阅。</p>
 <details><summary>接入实现：订阅如何避免竞争</summary><p>Daemon 使用原生 writable prepare 建立话题，复用 <code>/resolve-channel</code> 的 <code>purpose:"source_reply"</code> 复核目标并预留订阅，再提交正文；该只读响应沿用 <code>{scopeId,targetKey}</code>。订阅在正文提交前保持 pending，取得规范回执后以 <code>acceptedSeq</code> 为水位启用投递。宿主插件不再实现一套成员权限判定或业务投递系统。</p></details>
 <pre><code>// 第一次：创建开场消息，不唤醒 worker。
