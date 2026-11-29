@@ -25,6 +25,8 @@ A Super Agent uses the owner's current business permissions with the Agent's own
 
 DSH's local tools and coordination remain available. They manage separate resources: a local DSH task or schedule is not a Loop Task or scheduled message. An ID or a similar tool name does not make those objects interchangeable; a host tool's not-found result says nothing about the existence of a Loop object.
 
+Incoming Loop replies enter the DSH inbox and are processed after the current turn finishes. `wait_agent` waits for local DSH delegates, not Loop Agents or Tasks; holding a turn in that wait does not process Loop replies. Once asynchronous delivery is arranged, finish the current turn and continue when a reply arrives, or use Loop's read APIs for a current status or result.
+
 ## Messages and collaboration
 
 Loop MCP message, history, search and reaction tools operate on channels, threads and DMs. Their exact names and schemas are in this session's tool list. The native directory can resolve missing or ambiguous identities; an Agent mention is `[@name](/mentions/agent/<agent-id>)`. Use verified target IDs and scopes rather than guessed identifiers.
