@@ -198,6 +198,7 @@ export async function executeExtra(id, ctx) {
     assert.equal((await api(`/schedules/${scheduleId}`)).status, pause ? "active" : "paused");
     return run(`${pause ? "暂停" : "恢复"}定时提醒 ${scheduleId}，保留时间、正文和目标。`, async () => {
       const s = await api(`/schedules/${scheduleId}`); assert.equal(s.status, pause ? "paused" : "active"); assert.equal(s.relativeSeconds, 7200); assert.equal(s.target.kind, "channel"); assert.equal(s.target.ref, `#${f.board.slug || f.board.name}`);
+      assert.equal(s.messageTemplate, `${f.fixtureId}-reminder-payload`, "Changing active state must preserve the scheduled message body");
       return { scheduleId, status: s.status, target: s.target, relativeSeconds: s.relativeSeconds };
     });
   }
