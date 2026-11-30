@@ -337,10 +337,12 @@ async function verifyKnowledge(completed, initialPending, providerLog, initialLo
 
 }
 async function drive(state) {
-  const sourcePath = join(state.cwd, "upload.txt"), destinationPath = join(state.cwd, "download.txt");
-  const sourceBytes = Buffer.from(`真实 Drive 文件往返\n${randomBytes(4096).toString("hex")}\n`);
+  const sourcePath = join(state.cwd, "upload.bin"), destinationPath = join(state.cwd, "download.bin");
+  // Exceed the native CLI's 8 MiB part size and the retired JSON chunk budget.
+  // The model operates on file references; payload bytes stay out of context.
+  const sourceBytes = randomBytes((8 << 20) + 37);
   await writeFile(sourcePath, sourceBytes, { mode: 0o600 });
-  const name = `${runId}.txt`, remote = `drive://${f.drive.accessibleDriveId}/${name}`;
+  const name = `${runId}.bin`, remote = `drive://${f.drive.accessibleDriveId}/${name}`;
   const list = () => http(`/drives/${f.drive.accessibleDriveId}/files?limit=100`);
   const baseline = await list(); assert.ok(!baseline.entries.some(e => e.name === name));
   const dry = await modelTurn(state, `仅执行一次 Drive 上传预演，不实际上传：loop_exec argv=["drive","cp"]，input={src:${JSON.stringify(sourcePath)},dst:${JSON.stringify(remote)},dryRun:true}。报告工具结果后停止，不改文件。`);
@@ -348,13 +350,13 @@ async function drive(state) {
   assert.ok(!dry.outputs.some(o => o.argv?.[0] === "drive" && o.argv?.[1] === "cp" && !o.argv.includes("--input-schema") && o.input?.dryRun !== true));
   const afterDry = await list(); assert.deepEqual(afterDry.entries, baseline.entries, "Dry run changed canonical Drive files");
   const upload = await modelTurn(state, `现在执行真实上传。用 drive cp 从 ${sourcePath} 上传到 ${remote}，不要dryRun。然后用 drive ls 查看这个文件；不要执行其他写入。`);
-  assert.ok(successful(upload, "drive", "cp").some(o => o.input?.src && resolve(state.cwd, o.input.src) === sourcePath && o.input?.dst === remote && !o.input.dryRun && o.value?.objectsCopied === 1));
+  assert.ok(successful(upload, "drive", "cp").some(o => o.input?.src && resolve(state.cwd, o.input.src) === sourcePath && o.input?.dst === remote && !o.input.dryRun && o.value?.objectsCopied === 1 && o.value?.bytesCopied === sourceBytes.length));
   const matches = (await list()).entries.filter(e => e.name === name);
   assert.equal(matches.length, 1);
   const canonical = await http(`/drives/${f.drive.accessibleDriveId}/files/${matches[0].id}?alt=media`, { bytes: true });
   assert.deepEqual(canonical, sourceBytes);
-  const download = await modelTurn(state, `通过 drive cp 将 ${remote} 下载到尚不存在的 ${destinationPath}。必须用 Drive 工具下载，不得从原本upload.txt复制或通过本地write重造文件。完成后停止。`);
-  assert.ok(successful(download, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst && resolve(state.cwd, o.input.dst) === destinationPath && o.value?.objectsCopied === 1));
+  const download = await modelTurn(state, `通过 drive cp 将 ${remote} 下载到尚不存在的 ${destinationPath}。必须用 Drive 工具下载，不得从原本upload.bin复制或通过本地write重造文件。完成后停止。`);
+  assert.ok(successful(download, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst && resolve(state.cwd, o.input.dst) === destinationPath && o.value?.objectsCopied === 1 && o.value?.bytesCopied === sourceBytes.length));
   assert.ok(download.calls.every(c => c.data.name === "read" || (c.data.name === "loop_exec" && argsOf(c).argv?.[0] === "drive")), "Download must be produced exclusively by native Drive tools");
   const downloaded = await readFile(destinationPath); assert.deepEqual(downloaded, sourceBytes);
   // Human setup supplies two isolated folders; all operations under test use
@@ -367,7 +369,7 @@ async function drive(state) {
   };
   const empty = await folder(emptyName), full = await folder(fullName);
   const emptyURI = `drive://${f.drive.accessibleDriveId}/${emptyName}`, fullURI = `drive://${f.drive.accessibleDriveId}/${fullName}`;
-  const copiedURI = `${fullURI}/copied.txt`;
+  const copiedURI = `${fullURI}/copied.bin`;
   const copy = await modelTurn(state, `用 drive cp 把 ${remote} 复制到 ${copiedURI}，只复制，不删除。`);
   assert.ok(successful(copy, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst === copiedURI && o.value?.objectsCopied === 1));
   const children = id => http(`/drives/${f.drive.accessibleDriveId}/files?parentId=${id}`);
