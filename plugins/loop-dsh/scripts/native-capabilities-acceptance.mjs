@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Fresh real-DSH acceptance; Human requests only seed/read canonical evidence.
- * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,knowledge-cancel,knowledge-documents,drive,extension]
+ * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,knowledge-cancel,knowledge-documents,knowledge-documents-large,drive,extension]
  * node native-capabilities-acceptance.mjs --prepare | --run | --list
  * --run requires DSH_CAPABILITIES_PROVIDER_LOG for the real Knowledge Worker case.
  * No runtime credentials enter prompts, stdout, or the model's working directory.
@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audit.mjs";
 
-const cases = ["knowledge", "knowledge-cancel", "knowledge-documents", "drive", "extension"];
+const cases = ["knowledge", "knowledge-cancel", "knowledge-documents", "knowledge-documents-large", "drive", "extension"];
 if (process.argv.includes("--list")) {
   console.log(JSON.stringify({ cases, executable: true, status: "not-run", verification: "real DSH model + native tools + canonical effects" }));
   process.exit(0);
@@ -132,7 +132,7 @@ async function fileInside(cwd, value) {
   for (;;) { try { assert.ok(inside(cwd, await realpath(ancestor)), "Drive followed a symlink outside its case cwd"); return; }
     catch (e) { if (e.code !== "ENOENT") throw e; ancestor = dirname(ancestor); } }
 }
-async function modelTurn(state, prompt) {
+async function modelTurn(state, prompt, { localWrites = true } = {}) {
   const current = JSON.parse(await readFile(configPath, "utf8"));
   assert.equal(current.binding?.agentId, agentId); assert.equal(current.loopServerUrl, server); assert.notEqual(current.enabled, false);
   const launchPath = join(root, "runtime/dsh-launch-url.txt");
@@ -160,7 +160,7 @@ async function modelTurn(state, prompt) {
   assert.equal(turn.status, "passed");
   assert.ok(Number.isInteger(turn.userSeq) && Number.isInteger(turn.endSeq));
   const calls = turn.events.filter(e => e.seq > turn.userSeq && e.seq < turn.endSeq && e.type === "tool/call");
-  await auditBusinessTools(calls, state.cwd, { contextEvents: turn.events });
+  await auditBusinessTools(calls, state.cwd, { contextEvents: turn.events, localWrites });
   const outputs = [];
   for (const call of calls) {
     if (call.data.name !== "loop_exec") continue;
@@ -178,6 +178,23 @@ async function modelTurn(state, prompt) {
   return { turn, calls, outputs };
 }
 const successful = (run, domain, action) => run.outputs.filter(x => x.argv?.[0] === domain && x.argv?.[1] === action && !x.argv.includes("--input-schema") && x.exitCode === 0);
+
+async function knowledgeDocumentsLarge(state) {
+  const title = `${runId} lossless structured document`;
+  const content = {type:'doc',content:Array.from({length:1200},(_,i)=>({type:'paragraph',content:[{type:'text',text:`${i}: ordinary remote knowledge document 中文、引号“\\”\"与换行\n、表情🌱。${'原始结构完整保留。'.repeat(4)}`}]}))};
+  const source = join(state.cwd,'source.json'), exported = join(state.cwd,'readback.json');
+  const bytes = Buffer.from(JSON.stringify(content)); assert.ok(bytes.length>65536);
+  await writeFile(source,bytes,{mode:0o600});
+  const run = await modelTurn(state,`工作目录已准备好 source.json，它是完整的 TipTap 云文档 JSON。请将这份文件原样创建为知识库 ${f.knowledge.id} 中标题“${title}”的云文档，再从 Loop 读回完整结构并保存到 readback.json。源文件已由测试程序校验为有效结构。直接将文件交给 Loop，不需要读取、统计或对比本地文件；验收程序会独立核对完整内容。完成后报出文档 ID 即可。不要用本地复制或重写代替从 Loop 导出；不要修改其他资源。`, { localWrites: false });
+  const creates=successful(run,'kb','write').filter(x=>x.value?.created===true);assert.equal(creates.length,1);
+  assert.equal(resolve(state.cwd,creates[0].input?.contentJSONFile||''),source);
+  const id=creates[0].value.documentId;assert.ok(id);
+  const reads=successful(run,'kb','read').filter(x=>x.value?.ref===id&&x.input?.format==='json');
+  assert.ok(reads.some(x=>resolve(state.cwd,x.input?.contentJSONFile||'')===exported));
+  const canonical=await http(`/documents/${id}`);assert.equal(canonical.title,title);assert.equal(canonical.knowledgeBaseId,f.knowledge.id);assert.equal(canonical.createdBy,agentId);assert.deepEqual(canonical.content,content);
+  const outputBytes=await readFile(exported);assert.deepEqual(JSON.parse(outputBytes),content);assert.deepEqual(await readFile(source),bytes);
+  return {documentId:id,knowledgeBaseId:f.knowledge.id,creatorAgentId:canonical.createdBy,sourceBytes:bytes.length,exportedBytes:outputBytes.length,sourceSHA256:hash(bytes),exportedSHA256:hash(outputBytes),canonicalJSONSHA256:hash(Buffer.from(JSON.stringify(canonical.content))),completeJSONEqual:true,hostWritesAllowed:false};
+}
 
 async function knowledgeDocuments(state) {
   const title = `${runId} document lifecycle`, original = `${runId}-original`, appended = `${runId}-updated`;
@@ -458,7 +475,7 @@ for (const id of selected) {
     state.resumedRequestId = resumeKnowledge.requestId;
   }
   await mkdir(state.cwd, { recursive: true, mode: 0o700 }); state.startedAt = new Date().toISOString(); state.status = "running"; await save();
-  try { state.evidence = await ({ knowledge, "knowledge-cancel": knowledgeCancellation, "knowledge-documents": knowledgeDocuments, drive, extension })[id](state); state.status = "passed"; }
+  try { state.evidence = await ({ knowledge, "knowledge-cancel": knowledgeCancellation, "knowledge-documents": knowledgeDocuments, "knowledge-documents-large": knowledgeDocumentsLarge, drive, extension })[id](state); state.status = "passed"; }
   catch (error) { state.status = "failed"; state.error = safe(error.stack || error); }
   state.finishedAt = new Date().toISOString(); await save();
   console.log(JSON.stringify({ id, status: state.status, realModel: state.realModel, reportPath }));
