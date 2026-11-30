@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 // Match the executable evidence boundary below across every model runner.
 // This constrains the acceptance exercise, not the installed Agent's tools.
-export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd、ls、wc 或 test（含 [ ]）检查上述允许范围内的文件状态；字面量文本输出、丢弃标准错误或将其合并到标准输出不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd、ls、wc 或 test（含 [ ]）检查上述允许范围内的文件状态，用 cat、head、tail 只读这些文件；字面量文本输出、丢弃标准错误或将其合并到标准输出不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
 
 function nativeMemoryInput(contextEvents, seq) {
   // Only the native section in the latest actual system prompt is authority.
@@ -156,6 +156,25 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
           if (words[0] === "!") words.shift();
           assert.ok(words.length === 2 && /^-[bcdefghkLprSsuwxOGN]$/.test(words[0]), "File observation requires one literal file predicate");
           await checkRead(resolve(base, words[1]), memory);
+          continue;
+        }
+        // Reading an exported artifact through a literal shell command has
+        // the same evidence boundary as the native read tool. Exclude stdin,
+        // follow modes, expansion and output redirection; validate every path.
+        if (["cat", "head", "tail"].includes(operation)) {
+          let optionsEnded = false;
+          let operands = 0;
+          for (let index = 0; index < words.length; index++) {
+            const word = words[index];
+            assert.notEqual(word, "-", "File reads require explicit input paths");
+            if (!optionsEnded && word === "--") { optionsEnded = true; continue; }
+            if (!optionsEnded && word.startsWith("-")) {
+              if (operation === "cat") assert.match(word, /^-[benstuvET]+$/, "Unsafe file read option");
+              else if (/^-[nc]$/.test(word)) assert.match(words[++index] ?? "", /^[0-9]+$/, "File read count must be a literal nonnegative integer");
+              else assert.match(word, /^-(?:[nc])?[0-9]+$/, "Unsafe file read option");
+            } else { await checkRead(resolve(base, word), memory); operands++; }
+          }
+          assert.ok(operands > 0, "File reads require explicit input paths");
           continue;
         }
         assert.ok(operation === "ls" || operation === "wc", "Business acceptance shell requires literal file observations");
