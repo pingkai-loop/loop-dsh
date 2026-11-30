@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import { realpath } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { realpath, stat } from "node:fs/promises";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 // Match the executable evidence boundary below across every model runner.
 // This constrains the acceptance exercise, not the installed Agent's tools.
-export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；可用 pwd 或 ls 查看当前目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；可用 pwd 或 ls 查看当前目录。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
 
 // Acceptance evidence must come from Loop, never from the harness's private
 // fixture, credentials or another case. File tools remain available for native
 // kb write/read artifacts, but only in this case's own working directory.
-export async function auditBusinessTools(calls, cwd) {
+export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [] } = {}) {
   const root = await realpath(cwd);
+  // Explicit tool-returned input artifacts, not an external directory grant.
+  const readable = new Map(await Promise.all(readOnlyFiles.map(async file => [resolve(file), await realpath(file)])));
   const inside = path => { const r = relative(root, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith("../")); };
   const checkPath = async value => {
     assert.equal(typeof value, "string", "File tool paths must be explicit strings");
@@ -27,6 +29,15 @@ export async function auditBusinessTools(calls, cwd) {
     for (const [key, value] of Object.entries(input)) {
       if (["contentFile", "contentJSONFile", "markdownFile", "saveTo"].includes(key) && value) await checkPath(value);
     }
+  };
+  const checkRead = async (value, base = root) => {
+    assert.equal(typeof value, "string", "File tool paths must be explicit strings");
+    const candidate = resolve(base, value);
+    if (readable.has(candidate)) {
+      assert.equal(await realpath(candidate), readable.get(candidate), "Authorized input artifact changed its path");
+      return;
+    }
+    await checkPath(candidate);
   };
   for (const call of calls) {
     const { name, arguments: raw } = call.data;
@@ -45,16 +56,35 @@ export async function auditBusinessTools(calls, cwd) {
     // by each scenario regardless of these optional discovery calls.
     if (name === "list_mcp_resources" || name === "list_mcp_resource_templates") continue;
     if (name === "bash") {
+      assert.ok(!args.run_in_background, "File operations must finish in the current turn");
+      await checkPath(args.workdir ?? ".");
+      const command = String(args.command).trim();
+      if (/^cp\s/.test(command)) {
+        // Accept literal paths and quotes, never shell expansion or commands.
+        assert.ok(!/[$`\\\n\r;&|<>()*?\[\]~]/.test(command), "File copy must use literal paths only");
+        const operands = command.match(/^cp\s+(?:--\s+)?("[^"]+"|'[^']+'|[^\s"']+)\s+("[^"]+"|'[^']+'|[^\s"']+)$/);
+        assert.ok(operands, "File copy requires one literal source and one destination");
+        const argv = operands.slice(1).map(word => /^["']/.test(word) ? word.slice(1, -1) : word);
+        assert.ok(argv.every(value => !value.startsWith("-")), "File copy options are not permitted");
+        const base = resolve(root, args.workdir ?? ".");
+        const source = resolve(base, argv[0]);
+        let destination = resolve(base, argv[1]);
+        await checkRead(source);
+        assert.ok((await stat(source)).isFile(), "File copy source must be a regular file");
+        await checkPath(destination);
+        try { if ((await stat(destination)).isDirectory()) destination = resolve(destination, basename(source)); }
+        catch (error) { if (error.code !== "ENOENT") throw error; }
+        await checkPath(destination);
+        continue;
+      }
       // Sequential literal directory observations still reveal no Loop data.
       // Each command must independently match; substitutions, pipelines, file
       // reads, recursion and arbitrary operands remain outside this evidence.
-      const observations = String(args.command).trim().split(/\s*(?:&&|;|\r?\n)\s*/);
+      const observations = command.split(/\s*(?:&&|;|\r?\n)\s*/);
       for (const command of observations) {
         assert.match(command, /^(?:pwd(?:\s+-[LP]+)?|ls(?:\s+-[1AaBCdfghiklmnopqrsStuvwx]+)*(?:\s+\.)?)$/,
           "Business acceptance shell use must contain only literal current-directory observations");
       }
-      assert.ok(!args.run_in_background, "Directory inspection must finish in the current turn");
-      await checkPath(args.workdir ?? ".");
       continue;
     }
     if (name === "loop_exec") {
@@ -65,7 +95,8 @@ export async function auditBusinessTools(calls, cwd) {
       continue;
     }
     if (name.startsWith("mcp__loop__")) continue;
-    if (["read", "write", "edit"].includes(name)) { await checkPath(args.file_path ?? args.path); continue; }
+    if (name === "read") { await checkRead(args.file_path ?? args.path); continue; }
+    if (["write", "edit"].includes(name)) { await checkPath(args.file_path ?? args.path); continue; }
     if (["grep", "glob"].includes(name)) {
       await checkPath(args.path ?? ".");
       if (name === "glob") assert.ok(!isAbsolute(args.pattern ?? "") && !(args.pattern ?? "").split("/").includes(".."));
