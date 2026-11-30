@@ -125,7 +125,10 @@ export class LoopModelCatalog {
           },
           ...(Object.keys(contract.reasoning_effort_map).length ? { reasoningEfforts: contract.reasoning_effort_map } : {}),
         } : {};
-        const profile = { displayName: `Loop · ${entry.name || entry.model}`, api, baseURL:this.baseURL(receipt), models: [{ id:entry.model, name:entry.name || entry.model,
+        // A profile name may describe its provider (and be shared by several
+        // models). Keep the actual model visible without changing its route.
+        const modelName = entry.name && entry.name !== entry.model ? `${entry.name} (${entry.model})` : entry.model;
+        const profile = { displayName: `Loop · ${entry.name || entry.model}`, api, baseURL:this.baseURL(receipt), models: [{ id:entry.model, name:modelName,
           ...compatibility,
           ...(entry.contextWindow && entry.contextWindow > 0 ? {contextWindow:entry.contextWindow} : {}),
           ...(entry.inputModalities?.length ? {input:entry.inputModalities} : {}) }] };

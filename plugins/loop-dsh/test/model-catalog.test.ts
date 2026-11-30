@@ -28,6 +28,7 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(registered.size,1);
     const [route,profile]=[...registered][0]!;
     assert.equal(profile.displayName,"Loop · My model");
+    assert.equal(profile.models[0].name,"My model (deepseek-v4-pro)");
     assert.equal(profile.models[0].contextWindow,64000);
     assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
     const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
