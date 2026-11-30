@@ -5,6 +5,35 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditBusinessTools } from "./business-tool-audit.mjs";
 
+test("business evidence distinguishes host-rejected unknown calls from executed tools", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "loop-business-rejected-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const call = { type: "tool/call", seq: 2, data: { turn: 1, step: 1, callId: "unknown-call", name: "unavailable_tool", arguments: "{}" } };
+  const rejected = { type: "tool/result", seq: 3, sourceEventSeqs: [2], data: {
+    turn: 1, step: 1, error: { name: "ToolNotFoundError", code: "UNKNOWN_TOOL" },
+    message: { toolCallId: "unknown-call", isError: true, content: [{ type: "text", text: "Unknown tool" }] },
+  } };
+  await auditBusinessTools([call], cwd, { contextEvents: [call, rejected] });
+  await assert.rejects(auditBusinessTools([call], cwd), /non-Loop tool/);
+  const unidentifiedCall = structuredClone(call), unidentifiedResult = structuredClone(rejected);
+  delete unidentifiedCall.data.callId; delete unidentifiedResult.data.message.toolCallId;
+  await assert.rejects(auditBusinessTools([unidentifiedCall], cwd, { contextEvents: [unidentifiedCall, unidentifiedResult] }), /non-Loop tool/);
+  for (const mutate of [
+    result => { delete result.data.error; },
+    result => { result.data.error.code = "EXECUTION_FAILED"; },
+    result => { result.data.error.name = "ToolExecutionError"; },
+    result => { result.data.message.isError = false; },
+    result => { result.data.message.toolCallId = "another-call"; },
+    result => { result.data.turn = 2; },
+    result => { result.data.step = 2; },
+    result => { result.sourceEventSeqs = [1]; },
+    result => { result.seq = 1; },
+  ]) {
+    const result = structuredClone(rejected); mutate(result);
+    await assert.rejects(auditBusinessTools([call], cwd, { contextEvents: [call, result] }), /non-Loop tool/);
+  }
+});
+
 test("business evidence rejects private fixture reads and keeps local document artifacts", async t => {
   const root = await mkdtemp(join(tmpdir(), "loop-business-audit-"));
   t.after(() => rm(root, { recursive: true, force: true }));
