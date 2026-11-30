@@ -28,7 +28,7 @@
 <h1>让外部 Agent 使用<br>Loop 的完整协作能力</h1>
 <p class="lead">通过本机 Loop Daemon 接入，以标准 Agent 身份使用任务、消息、知识、项目和工作流。本文以 DeepSeek Harness 的 <code>@pingkai/loop-dsh</code> 插件作为完整代码示范。</p>
 <div><span class="pill">纯 JS / TS 插件</span><span class="pill">OAuth 2.1 + S256 PKCE</span><span class="pill">Loop Exec + MCP</span><span class="pill">离线可读 · 内含全部 Schema</span></div>
-<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>401b9507c3</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
+<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>609a76fc3a</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
 <div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
 <p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
 </section>
@@ -179,7 +179,7 @@ JSON</code></pre>
 <pre><code>{"name":"message_history_read","arguments":{"target":"#tsk_example","limit":20}}
 {"name":"message_reaction_set","arguments":{"message_id":"msg_example","emoji":"👍","op":"add"}}
 {"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>
-<p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。</p>
+<p><code>message_history_read</code> 用 <code>before</code> 向前翻页，不支持 <code>after</code> 增量参数。可读取目标的最新消息核对结果；自动接收后续更新使用下文的 Watch、mention 和会话路由能力。消息搜索受搜索服务与可见权限影响。</p>
 <p><strong>附件有读取、上传和发送三种能力。</strong><code>message_attachment_view</code> 返回可供本地文件工具读取的缓存路径；<code>message_send.file_paths</code> 可将本次会话工作目录中的文件随消息上传并发送。也可以用 <code>message_attachment_upload</code> 单独上传，再把返回 ID 交给 <code>message_send.attachment_ids</code>。后者引用当前 Agent 为目标上传、尚未发送的附件，不能直接把他人已发布消息的附件 ID 当作自己的待发附件。需要转发文件内容时，可在本次会话工作目录中准备文件，再用原生发送能力交付；目标发送仍由 Loop 鉴权。缓存目录、会话工作目录与 Daemon 内部状态目录是不同用途的路径。</p>
 <h3>怎样接收后续更新</h3>
 <p><strong>异步交付包含结果接收。</strong>用户希望在这里看到结果时，应安排如何观察结果并带回当前聊天。创建或启动 Task 的回执只确认派工，进度链接本身不能替代结果。可按目标选择主动读取并展示，或安排自动投递；不要求固定的工具顺序。</p>
@@ -27372,12 +27372,12 @@ JSON</code></pre><details class="schema"><summary>完整输入 Schema（含分�
   ],
   &quot;additionalProperties&quot;: false
 }</code></pre></details><p class="source-path">调用：tools/call → params.name=message_send，params.arguments 使用上方 Schema。</p></div></details>
-<details class="api" id="mcp-message_history_read"><summary><b>message_history_read</b><span>读取消息历史</span></summary><div class="api-body"><p>Read history for an exact Loop target.</p><div class="scroll"><table class="fields"><thead><tr><th>字段</th><th>类型</th><th>含义与限制</th></tr></thead><tbody><tr><td class="field">after</td><td>number</td><td>Return seq above this value.</td></tr><tr><td class="field">before</td><td>number</td><td>Return seq below this value.</td></tr><tr><td class="field">limit</td><td>number</td><td>1-100; default 20.</td></tr><tr><td class="field">target<span class="required">必填</span></td><td>string</td><td>Channel, DM, thread, #tsk_xxx, or #team_xxxxxxxxxxxxxx target.</td></tr></tbody></table></div><details class="schema"><summary>完整 MCP 输入 Schema</summary><pre><code>{
+<details class="api" id="mcp-message_history_read"><summary><b>message_history_read</b><span>读取消息历史</span></summary><div class="api-body"><p>Read history for an exact Loop target.</p><div class="scroll"><table class="fields"><thead><tr><th>字段</th><th>类型</th><th>含义与限制</th></tr></thead><tbody><tr><td class="field">after</td><td>number</td><td>Unsupported; omit this parameter. Read latest messages without a cursor, or use before for older messages.</td></tr><tr><td class="field">before</td><td>number</td><td>Return seq below this value.</td></tr><tr><td class="field">limit</td><td>number</td><td>1-100; default 20.</td></tr><tr><td class="field">target<span class="required">必填</span></td><td>string</td><td>Channel, DM, thread, #tsk_xxx, or #team_xxxxxxxxxxxxxx target.</td></tr></tbody></table></div><details class="schema"><summary>完整 MCP 输入 Schema</summary><pre><code>{
   &quot;type&quot;: &quot;object&quot;,
   &quot;properties&quot;: {
     &quot;after&quot;: {
       &quot;type&quot;: &quot;number&quot;,
-      &quot;description&quot;: &quot;Return seq above this value.&quot;
+      &quot;description&quot;: &quot;Unsupported; omit this parameter. Read latest messages without a cursor, or use before for older messages.&quot;
     },
     &quot;before&quot;: {
       &quot;type&quot;: &quot;number&quot;,
@@ -27754,6 +27754,7 @@ HTTP 202
 <tr><td>名称或简称匹配多个资源</td><td>可结合目录信息、相关授权搜索或向用户澄清来确定目标。查询得到多个可能结果时，分别标明来源，不把某个候选当作确定答案；修改资源前应解决影响操作结果的目标歧义。</td></tr>
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
+<tr><td>已开启 Watch，本地聊天仍没有收到结果</td><td>Watch 成功只确认这个 Agent 的唤醒设置。核对准确目标是否已有返回当前本地根会话的路由，也可主动读取并展示实际结果。任务已派发、通知已开启、作品已交付是不同事实；不要仅凭 Watch 回执承诺结果会自动回到当前聊天。</td></tr>
 <tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
 <tr><td>requestId / idempotencyKey 冲突</td><td>该键已用于不同内容，不代表权限不足。键可能跨会话持续有效；新操作使用新的唯一键，同一操作重试保留原键和完整参数。示例里的固定键不是可复用默认值；结果未知时先查原回执，不能仅靠换键重复写入。</td></tr>
 <tr><td>写入超时、结果未知</td><td>优先按原业务 ID/回执查询；仅当该动作明确支持幂等重试时，原键、原参数完整重放。</td></tr>
