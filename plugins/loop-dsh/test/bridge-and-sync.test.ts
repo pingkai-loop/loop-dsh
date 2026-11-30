@@ -116,6 +116,41 @@ test("the host retries transient daemon absence with the same message identity a
   } finally { dispose(); rmSync(root, { recursive: true, force: true }); }
 });
 
+test("pending final replies respect turn completion, privacy, identity and native ownership", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-final-turn-"));
+  const store = new ConfigStore(root);
+  const binding = { serverUrl: "https://loop.example", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true };
+  store.update(config => ({ ...config, binding }));
+  const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
+  const uploads: Record<string, unknown>[] = [];
+  let listener!: (...args: unknown[]) => void;
+  const client = new LocalTurnSyncClient({ configStore: store, resolveReceipt: () => receipt, fetchImpl: async (_url, options) => {
+    if (options?.method === "GET") return Response.json({ bindings: [] });
+    uploads.push(JSON.parse(String(options?.body)));
+    return Response.json({ synced: true, syncMode: "synced" });
+  } });
+  const dispose = client.attachCordisSessionListener({ on: (_event, callback) => { listener = callback; return () => {}; } }, () => false);
+  const emit = (session: string, type: string, data: Record<string, unknown> = {}) => listener({ id: session }, { type, data });
+  try {
+    for (const scenario of ["cancelled", "error", "max-tokens", "interrupted", "reasoning-only", "tool-concluded", "private", "reconnected", "loop-owned", "next-step", "completed"]) {
+      store.update(config => ({ ...config, enabled: true, binding, sessionSyncModes: {} }));
+      emit(scenario, "turn/start", { turn: 1 });
+      emit(scenario, "user/message", { id: `user-${scenario}`, content: "Local request", source: { kind: "user" } });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      emit(scenario, "assistant/message", { message: { id: `reply-${scenario}`, content: [{ type: "text", text: "Candidate reply" }] }, ...(scenario === "interrupted" ? { interrupted: true } : {}) });
+      if (scenario === "reasoning-only" || scenario === "tool-concluded") emit(scenario, "assistant/message", { message: { content: [{ type: scenario === "reasoning-only" ? "reasoning" : "tool-call", text: "Not a final reply" }] } });
+      if (scenario === "private") store.update(config => ({ ...config, sessionSyncModes: { [scenario]: "local_only" } }));
+      if (scenario === "reconnected") store.update(config => ({ ...config, connectionGeneration: "new-connection" }));
+      if (scenario === "loop-owned") emit(scenario, "user/message", { content: "Native input", source: { kind: LOOP_RUNTIME_SOURCE_KIND } });
+      if (scenario === "next-step") emit(scenario, "step/start", { turn: 1, step: 2 });
+      emit(scenario, "turn/end", { turn: 1, reason: { kind: ["cancelled", "error", "max-tokens"].includes(scenario) ? scenario : "completed" } });
+    }
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.deepEqual(uploads.filter(input => input.role === "assistant").map(input => input.clientMessageId), ["reply-completed"]);
+    assert.equal(uploads.filter(input => input.role === "user").length, 11);
+  } finally { dispose(); rmSync(root, { recursive: true, force: true }); }
+});
+
 test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequences and idempotency", async () => {
   const controlToken = "control-test-token-bridge";
   let activeHostSocket: WsSocket | null = null;
@@ -483,6 +518,16 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
     emitEvent("sess-1", {
       seq: 3,
       type: "assistant/message",
+      data: { message: { id: "m-local-progress", content: [
+        { type: "text", text: "I have read the target; now sending the message." },
+        { type: "tool-call", id: "send", name: "mcp__loop__message_send", arguments: "{}" },
+      ] } },
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.deepEqual(localTurnRequests.map(request => request.role), ["user"], "tool-step commentary must not advance the target while a send checks freshness");
+    emitEvent("sess-1", {
+      seq: 4,
+      type: "assistant/message",
       data: {
         message: {
           id: "m-local-assistant-1",
@@ -493,12 +538,12 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
         },
       },
     });
-    emitEvent("sess-1", { seq: 4, type: "assistant/message", data: { message: {
-      id: "reasoning-only", content: [{ type: "reasoning", text: "PRIVATE_REASONING_ONLY" }],
-    } } });
     emitEvent("sess-1", { seq: 5, type: "tool/result", data: {
       content: [{ type: "text", text: "PRIVATE_TOOL_RESULT" }],
     } });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.equal(localTurnRequests.length, 1, "a settled model step is not yet a completed local turn");
+    emitEvent("sess-1", { seq: 6, type: "turn/end", data: { turn: 2, reason: { kind: "completed" } } });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(localTurnRequests.length, 2);
     assert.equal(localTurnRequests[0]!.role, "user");

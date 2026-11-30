@@ -427,6 +427,7 @@ export class LocalTurnSyncClient {
     }
     const localTurnActive = new Set<string>();
     const loopOwnedTurns = new Set<string>();
+    const pendingAssistant = new Map<string, { input: LocalTurnSyncInput; identity: string }>();
     const queues = new Map<string, Promise<void>>();
     let disposed = false;
     const enqueue = (input: LocalTurnSyncInput) => {
@@ -462,6 +463,7 @@ export class LocalTurnSyncClient {
       if (!agentId || config.enabled === false || config.sessionSyncModes[sessionId] === "local_only") {
         localTurnActive.delete(sessionId);
         loopOwnedTurns.delete(sessionId);
+        pendingAssistant.delete(sessionId);
         return;
       }
 
@@ -475,13 +477,23 @@ export class LocalTurnSyncClient {
       }
 
       if (event.type === "turn/start" || event.type === "turn/end") {
+        const pending = pendingAssistant.get(sessionId);
+        pendingAssistant.delete(sessionId);
+        const reason = event.data?.reason as { kind?: string } | undefined;
+        if (event.type === "turn/end" && reason?.kind === "completed" && pending &&
+          localTurnActive.has(sessionId) && !loopOwnedTurns.has(sessionId) && !isLoopTurnActive(sessionId) &&
+          pending.identity === this.identity()) {
+          enqueue(pending.input);
+        }
         localTurnActive.delete(sessionId);
         loopOwnedTurns.delete(sessionId);
         return;
       }
+      if (event.type === "step/start") pendingAssistant.delete(sessionId);
 
       const source = event.data?.source as { kind?: string } | undefined;
       if (source?.kind === LOOP_RUNTIME_SOURCE_KIND) {
+        pendingAssistant.delete(sessionId);
         localTurnActive.delete(sessionId);
         loopOwnedTurns.add(sessionId);
         return;
@@ -490,6 +502,7 @@ export class LocalTurnSyncClient {
       // continuation still belongs to that native stream; do not mirror it a
       // second time to the owner's DM. A later ordinary local turn is separate.
       if (loopOwnedTurns.has(sessionId) || isLoopTurnActive(sessionId)) {
+        pendingAssistant.delete(sessionId);
         localTurnActive.delete(sessionId);
         return;
       }
@@ -502,6 +515,7 @@ export class LocalTurnSyncClient {
         if (!content) {
           return;
         }
+        pendingAssistant.delete(sessionId);
         localTurnActive.add(sessionId);
         const msgId =
           typeof event.data?.id === "string" && event.data.id.trim()
@@ -523,9 +537,16 @@ export class LocalTurnSyncClient {
       }
 
       if (event.type === "assistant/message" && localTurnActive.has(sessionId)) {
+        pendingAssistant.delete(sessionId);
         const message = event.data?.message && typeof event.data.message === "object"
           ? event.data.message as Record<string, unknown>
           : event.data;
+        // DSH settles an assistant message for every model step, including
+        // tool-call commentary and interrupted prefixes. Only a completed
+        // turn's final text belongs in Loop; publishing progress can otherwise
+        // invalidate the same turn's native message freshness checks.
+        if (event.data?.interrupted || (Array.isArray(message?.content) &&
+          message.content.some(part => part && typeof part === "object" && part.type === "tool-call"))) return;
         const content = extractMessageText(message);
         if (!content) {
           return;
@@ -534,7 +555,7 @@ export class LocalTurnSyncClient {
           typeof message?.id === "string" && message.id.trim()
             ? message.id.trim()
             : `dsh-assistant-${sessionId}-${event.seq ?? Date.now()}`;
-        enqueue({
+        pendingAssistant.set(sessionId, { identity: this.identity(), input: {
           agentId,
           dshSessionId: sessionId,
           cwd: session?.header?.cwd,
@@ -545,11 +566,11 @@ export class LocalTurnSyncClient {
           sourceSequence: Number.isSafeInteger(event.seq) && event.seq! >= 0 ? event.seq : undefined,
           associationGeneration: this.associationGeneration(sessionId),
           expectedOwnerMemberId: config.binding?.ownerMemberId,
-        });
+        } });
         return;
       }
 
     });
-    return () => { disposed = true; unsubscribe(); localTurnActive.clear(); loopOwnedTurns.clear(); queues.clear(); };
+    return () => { disposed = true; unsubscribe(); localTurnActive.clear(); loopOwnedTurns.clear(); pendingAssistant.clear(); queues.clear(); };
   }
 }
