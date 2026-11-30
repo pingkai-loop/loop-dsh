@@ -54,3 +54,36 @@ test("business evidence permits byte-preserving copies of explicit input artifac
   await symlink(join(root, "private.json"), join(cwd, "destination", "local.bin"));
   await assert.rejects(auditBusinessTools([call("bash", { command: "cp local.bin destination" })], cwd, options), /symlink/);
 });
+
+test("business evidence recognizes the current native memory input without exposing host state", async t => {
+  const root = await mkdtemp(join(tmpdir(), "loop-business-memory-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "case"); await mkdir(cwd);
+  const agent = join(root, "daemon", "agents", "agt_current");
+  const mounted = join(agent, "sessions", "native_current", "memory");
+  const memory = join(agent, "memory"); await mkdir(memory, { recursive: true });
+  await mkdir(join(agent, "sessions", "native_current"), { recursive: true });
+  await symlink(memory, mounted);
+  await writeFile(join(memory, "notes.md"), "Native context");
+  const context = (path = mounted, type = "system/message", section = "loop-base", seq = 1) => ({ type, seq, data: { message: {
+    source: { kind: "system-prompt", sections: [{ name: section, state: "active", contentIndex: 0 }] },
+    content: [{ type: "text", text: `- Memory root: **\`${path}\`** (\`memory/\`).` }],
+  } } });
+  const call = (name, path) => ({ type: "tool/call", seq: 2, data: { name, arguments: JSON.stringify({ file_path: path }) } });
+  const options = { contextEvents: [context()] };
+  // Both real input and a missing optional identity file are legitimate reads.
+  await auditBusinessTools([call("read", join(mounted, "notes.md")), call("read", join(mounted, "system", "identity.md"))], cwd, options);
+  await assert.rejects(auditBusinessTools([call("write", join(mounted, "notes.md"))], cwd, options), /outside/);
+  for (const path of [join(root, "private.json"), join(agent, "exec-token"), join(agent, "sessions", "other", "memory", "notes.md"), join(root, "daemon", "agents", "agt_other", "memory", "notes.md")]) {
+    await assert.rejects(auditBusinessTools([call("read", path)], cwd, options), /outside/);
+  }
+  for (const event of [context(mounted, "user/message"), context(mounted, "system/message", "context:file-reference"), context(mounted, "system/message", "loop-base", 3), context(root)]) {
+    await assert.rejects(auditBusinessTools([call("read", join(mounted, "notes.md"))], cwd, { contextEvents: [event] }), /outside/);
+  }
+  await symlink(root, join(memory, "escape"));
+  await assert.rejects(auditBusinessTools([call("read", join(mounted, "escape", "private.json"))], cwd, options), /symlink/);
+  const wrongMount = join(agent, "sessions", "wrong", "memory");
+  await mkdir(join(agent, "sessions", "wrong")); await symlink(root, wrongMount);
+  await assert.rejects(auditBusinessTools([call("read", join(wrongMount, "private.json"))], cwd, { contextEvents: [context(wrongMount)] }), /Agent owner/);
+  await assert.rejects(auditBusinessTools([call("read", join(mounted, "notes.md"))], cwd, { contextEvents: [context(), { type: "system/message", seq: 2, data: { message: { source: { kind: "system-prompt", sections: [] }, content: [] } } }] }), /outside/);
+});

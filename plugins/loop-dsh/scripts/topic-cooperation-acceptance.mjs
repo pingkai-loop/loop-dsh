@@ -119,7 +119,7 @@ async function modelTurn(item, prompt) {
   assert.equal(code, 0, turn.error || `Source model driver exited ${code}`);
   assert.equal(turn.status, "passed");
   const calls = turn.events.filter(e => e.type === "tool/call");
-  await auditBusinessTools(calls, item.cwd);
+  await auditBusinessTools(calls, item.cwd, { contextEvents: turn.events });
   const sends = calls.filter(e => e.data.name === "mcp__loop__message_send").map(call => ({ call, args: typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments }));
   const targets = sends.filter(s => s.args.content === item.anchor).flatMap(anchor => {
     const accepted = turn.events.find(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === anchor.call.data.callId);
@@ -300,7 +300,7 @@ try {
     assert.equal(parent.filter(m => [own.draft.id, own.review.id, own.feedback.id, own.revision.id].includes(m.id)).length, 0);
     const denied = await api(`/scopes/${item.scopeId}/messages?limit=100`, { token: outsiders.b.session.accessToken, statuses: [403, 404], statusOnly: true });
     item.report.nonmemberStatus = denied;
-    await auditBusinessTools(item.observer.events.filter(e => e.type === "tool/call"), item.cwd);
+    await auditBusinessTools(item.observer.events.filter(e => e.type === "tool/call"), item.cwd, { contextEvents: item.observer.events });
   }
   await pass("private-topic-parent-isolation-exact-push-and-coordinator-summary", items.map(i => ({ sessionId: i.sessionId, scopeId: i.scopeId, nonmemberStatus: i.report.nonmemberStatus })));
   assert.deepEqual(await taskIds(account.session.accessToken), beforeTasks.owner);

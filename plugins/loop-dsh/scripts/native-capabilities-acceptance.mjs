@@ -160,7 +160,7 @@ async function modelTurn(state, prompt) {
   assert.equal(turn.status, "passed");
   assert.ok(Number.isInteger(turn.userSeq) && Number.isInteger(turn.endSeq));
   const calls = turn.events.filter(e => e.seq > turn.userSeq && e.seq < turn.endSeq && e.type === "tool/call");
-  await auditBusinessTools(calls, state.cwd);
+  await auditBusinessTools(calls, state.cwd, { contextEvents: turn.events });
   const outputs = [];
   for (const call of calls) {
     if (call.data.name !== "loop_exec") continue;
@@ -426,7 +426,7 @@ if (process.argv.includes("--verify-recorded-knowledge")) {
     const bytes = await readFile(turnPath); assert.equal(hash(bytes),receipt.sha256);
     const turn = JSON.parse(bytes); assert.equal(turn.status,"passed"); assert.equal(turn.sessionId,state.sessionId);
     const calls = turn.events.filter(e=>e.seq>turn.userSeq && e.seq<turn.endSeq && e.type === "tool/call");
-    await auditBusinessTools(calls,state.cwd);
+    await auditBusinessTools(calls,state.cwd,{ contextEvents: turn.events });
     for (const call of calls.filter(c=>c.data.name === "loop_exec")) {
       const args = argsOf(call); if (args.argv?.[0] !== "kb" || args.argv?.[1] !== "ask") continue;
       const result = turn.events.find(e=>e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === call.data.callId);

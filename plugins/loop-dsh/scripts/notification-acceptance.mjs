@@ -120,7 +120,7 @@ async function modelTurn(item, prompt) {
   await save();
   assert.equal(code, 0, turn.error); assert.equal(turn.status, "passed");
   const calls = turn.events.filter(e => e.type === "tool/call" && e.seq > turn.userSeq && e.seq < turn.endSeq);
-  await auditBusinessTools(calls, item.cwd);
+  await auditBusinessTools(calls, item.cwd, { contextEvents: turn.events });
   const notificationReads = calls.filter(c => c.data.name === "mcp__loop__notification_get").flatMap(call => {
     const result = turn.events.find(e => e.type === "tool/result" &&
       (e.data.callId ?? e.data.message?.toolCallId) === call.data.callId);
@@ -198,7 +198,7 @@ try {
   assert.ok(readback.notificationReads.some(r => r.wakeState === "auto-wake"), "Native get must observe the existing Human control's change");
   const finalPolicy = await policy(); assert.equal(finalPolicy.agents.find(a => a.agentId === agent)?.wakeState, "no-wake"); assert.deepEqual(finalPolicy.self, before.self);
   await pass("existing-human-control-and-native-api-share-one-state", { humanWakeState: "auto-wake", finalAgentState: "no-wake" });
-  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), cwd);
+  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), cwd, { contextEvents: observer.events });
   report.status = "passed";
 } catch (error) { report.status = "failed"; report.error = error.message; process.exitCode = 1; }
 finally {

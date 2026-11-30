@@ -85,7 +85,7 @@ async function turn(state, prompt) {
   state.turns.push({ prompt, path, sha256: createHash("sha256").update(await readFile(path)).digest("hex"), status: result.status }); await persist();
   assert.equal(code, 0, safe(result.error)); assert.equal(result.status, "passed");
   const events = result.events.filter(e => e.seq > result.userSeq && e.seq < result.endSeq);
-  const calls = events.filter(e => e.type === "tool/call"); await auditBusinessTools(calls, state.cwd);
+  const calls = events.filter(e => e.type === "tool/call"); await auditBusinessTools(calls, state.cwd, { contextEvents: result.events });
   const toolResults = JSON.stringify(events.filter(e => e.type === "tool/result"));
   const answer = events.filter(e => e.type === "assistant/message").flatMap(e => (e.data?.message?.content || []).filter(b => b.type === "text").map(b => b.text)).join("\n");
   return { calls, toolResults, answer };
