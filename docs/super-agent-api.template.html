@@ -54,8 +54,10 @@
 <section id="quickstart"><h2>安装、登录与检查</h2>
 <p>准备官方 DSH、可访问的 Loop Server，以及在该工作区有权创建或复用 Machine / Agent 的人类账号。下面使用正式插件包；<code>/absolute/...</code> 均替换成真实路径。</p>
 <h3><span class="step">1</span>把插件安装到实际使用的 DSH Profile</h3>
-<pre><code>dsh plugin --profile desktop add /absolute/loop-dsh.tgz</code></pre>
-<p>随后启动或重启该 DSH Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
+<p><strong>DSH Desktop：</strong>打开 <strong>Plugins</strong> 页面，选择 <strong>Add plugin</strong>，输入插件包的绝对路径，点击 <strong>Install</strong> 后选择 <strong>Enable now</strong>。Desktop Profile 由桌面应用管理，不能用独立 CLI 修改它。</p>
+<p>Web / headless 使用已有 Profile 的名称，通过公有 CLI 安装：</p>
+<pre><code>dsh plugin --profile &lt;web-or-headless-profile&gt; add /absolute/loop-dsh.tgz</code></pre>
+<p>启动或重启对应 Web / headless Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>下方 Loop 配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
 <h3><span class="step">2</span>明确配置目录与服务地址</h3>
 <div class="callout"><strong>在 DSH 中使用：Settings → Loop。</strong><p>填写服务地址并保存，点击登录，在浏览器批准后回到设置查看工作区、Agent 和连接状态。该页面还提供取消登录、断开、重连，以及“打开 Loop 工作区”入口；工作区在新窗口按正常浏览器身份访问，链接不携带令牌。页面通过 DSH 自己的认证连接访问插件，浏览器不直接连接 Daemon 控制端口。下面的 CLI 是同一配置的开发与排障入口。</p></div>
 <pre><code>loop-dsh configure \
