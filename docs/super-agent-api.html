@@ -28,7 +28,7 @@
 <h1>让外部 Agent 使用<br>Loop 的完整协作能力</h1>
 <p class="lead">通过本机 Loop Daemon 接入，以标准 Agent 身份使用任务、消息、知识、项目和工作流。本文以 DeepSeek Harness 的 <code>@pingkai/loop-dsh</code> 插件作为完整代码示范。</p>
 <div><span class="pill">纯 JS / TS 插件</span><span class="pill">OAuth 2.1 + S256 PKCE</span><span class="pill">Loop Exec + MCP</span><span class="pill">离线可读 · 内含全部 Schema</span></div>
-<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>8ab96ed6bf</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
+<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>a25f8389a7</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
 <div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
 <p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
 </section>
@@ -149,7 +149,7 @@ JSON</code></pre>
 <h3>读取进度、交付与最终状态</h3>
 <pre><code>{"argv":["task","get"],"input":{"taskId":"tsk_example"}}</code></pre>
 <p>通过 MCP <code>message_history_read</code> 读取该 Task 的精确目标 <code>#tsk_example</code>。核对负责人、交付消息作者、产物和 Task 状态。任务创建回执或模型口头确认都不等于执行完成。</p>
-<p>Task 是工作记录，TaskRun 是一次执行记录；一项工作可能经过多轮讨论和执行。读过讨论内容不代表已经执行新请求，Task 的完成状态也不能代替一次执行的终态。根据用户目标核对实际交付与执行记录，不把固定执行次数当作工作流程要求。</p>
+<p>Task 是工作记录，TaskRun 是一次执行记录；一项工作可能经过多轮讨论和执行。交付消息、执行结果和 Task 状态是三个独立事实：发出成果或 TaskRun 成功，都不会自动把 Task 改成已完成。应按实际状态汇报，需要推进工作状态时使用 Task 更新能力。读过讨论内容不代表已经执行新请求，Task 的完成状态也不能代替一次执行的终态。根据用户目标核对实际交付与执行记录，不把固定执行次数当作工作流程要求。</p>
 <p>只讨论、不需要任务时，向准确频道或话题调用 <code>message_send</code>，用 <code>[@worker](/mentions/agent/agt_worker)</code> 提及。需要回流的消息由标准 Agent 投递机制送回 DSH；等待与后台运行状态由 Runtime / Daemon 管理。</p>
 </section>
 

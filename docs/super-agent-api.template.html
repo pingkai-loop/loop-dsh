@@ -149,7 +149,7 @@ JSON</code></pre>
 <h3>读取进度、交付与最终状态</h3>
 <pre><code>{"argv":["task","get"],"input":{"taskId":"tsk_example"}}</code></pre>
 <p>通过 MCP <code>message_history_read</code> 读取该 Task 的精确目标 <code>#tsk_example</code>。核对负责人、交付消息作者、产物和 Task 状态。任务创建回执或模型口头确认都不等于执行完成。</p>
-<p>Task 是工作记录，TaskRun 是一次执行记录；一项工作可能经过多轮讨论和执行。读过讨论内容不代表已经执行新请求，Task 的完成状态也不能代替一次执行的终态。根据用户目标核对实际交付与执行记录，不把固定执行次数当作工作流程要求。</p>
+<p>Task 是工作记录，TaskRun 是一次执行记录；一项工作可能经过多轮讨论和执行。交付消息、执行结果和 Task 状态是三个独立事实：发出成果或 TaskRun 成功，都不会自动把 Task 改成已完成。应按实际状态汇报，需要推进工作状态时使用 Task 更新能力。读过讨论内容不代表已经执行新请求，Task 的完成状态也不能代替一次执行的终态。根据用户目标核对实际交付与执行记录，不把固定执行次数当作工作流程要求。</p>
 <p>只讨论、不需要任务时，向准确频道或话题调用 <code>message_send</code>，用 <code>[@worker](/mentions/agent/agt_worker)</code> 提及。需要回流的消息由标准 Agent 投递机制送回 DSH；等待与后台运行状态由 Runtime / Daemon 管理。</p>
 </section>
 

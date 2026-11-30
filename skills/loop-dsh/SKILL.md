@@ -27,6 +27,8 @@ DSH's local tools and coordination remain available. They manage separate resour
 
 Incoming Loop replies enter the DSH inbox and are processed after the current turn finishes. `wait_agent` waits for local DSH delegates, not Loop Agents or Tasks; holding a turn in that wait does not process Loop replies. Once asynchronous delivery is arranged, finish the current turn and continue when a reply arrives, or use Loop's read APIs for a current status or result.
 
+Task status, TaskRun outcome, and delivered content are separate facts. A result message or a finished execution does not itself change the Task status. Report the state you verified, and use Task updates when the work should advance.
+
 When the user's goal includes a later result, plan how to observe it and return it to the requesting chat. A dispatch receipt confirms handoff. A progress link alone does not fulfill a request to see the result here; use the available read or notification capabilities according to the goal.
 
 ## Messages and collaboration
