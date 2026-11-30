@@ -5,6 +5,20 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditBusinessTools } from "./business-tool-audit.mjs";
 
+test("native file delivery stays inside the current case and is not business evidence", async t => {
+  const root = await mkdtemp(join(tmpdir(), "loop-business-delivery-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "case"); await mkdir(cwd);
+  await writeFile(join(cwd, "inventory.md"), "inventory");
+  await writeFile(join(root, "private.json"), "private");
+  await symlink(join(root, "private.json"), join(cwd, "escape.md"));
+  const calls = path => [{ data: { name: "present", arguments: { files: [{ path }] } } }];
+  await auditBusinessTools(calls("inventory.md"), cwd);
+  await assert.rejects(auditBusinessTools(calls("../private.json"), cwd), /outside/);
+  await assert.rejects(auditBusinessTools(calls("escape.md"), cwd), /symlink/);
+  await assert.rejects(auditBusinessTools(calls("."), cwd), /regular file/);
+});
+
 test("business evidence distinguishes host-rejected unknown calls from executed tools", async t => {
   const cwd = await mkdtemp(join(tmpdir(), "loop-business-rejected-"));
   t.after(() => rm(cwd, { recursive: true, force: true }));
