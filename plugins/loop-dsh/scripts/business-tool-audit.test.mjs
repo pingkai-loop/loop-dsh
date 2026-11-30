@@ -132,6 +132,7 @@ test("business shell observations validate each operation and resolved input pat
     'ls -la memory/ 2>/dev/null || echo "memory/ not found or empty"',
     'pwd && ls -- "input files"', 'ls "input files"; echo "directory inspected"',
     "ls './input files' 2>/dev/null", 'echo "literal | ; && text"', 'pwd\nls .',
+    'test -f download.bin && echo EXISTS || echo NOT_FOUND', '[ ! -d "input files" ]',
   ]) await audit(command);
   for (const command of [
     'ls ../', 'ls escape', 'ls -R .', 'ls -L .', 'ls --color=always .',
@@ -140,6 +141,8 @@ test("business shell observations validate each operation and resolved input pat
     'ls &', 'ls *', 'ls {a,b}', 'ls `pwd`', 'ls "unterminated',
     'ls ".""./private"', 'ls ./"escape"', 'ls . -L',
     'echo ok\ncat ../private.json',
+    'test -f ../private.json', '[ -d escape ]', 'test -f local.bin -o -f ../private.json',
+    '[ -f local.bin', 'test -n local.bin', 'ls escape[0]', 'test -f escape[0]/private.json',
   ]) await assert.rejects(audit(command), undefined, command);
 });
 

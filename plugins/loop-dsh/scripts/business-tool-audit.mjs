@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 // Match the executable evidence boundary below across every model runner.
 // This constrains the acceptance exercise, not the installed Agent's tools.
-export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd 或 ls 查看上述允许范围，字面量文本输出和丢弃标准错误不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd、ls 或 test（含 [ ]）文件状态检查查看上述允许范围，字面量文本输出和丢弃标准错误不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
 
 function nativeMemoryInput(contextEvents, seq) {
   // Only the native section in the latest actual system prompt is authority.
@@ -26,7 +26,7 @@ function nativeMemoryInput(contextEvents, seq) {
 // literals, sequential operations and discarded stderr do not expand authority;
 // every operation and input path is checked separately below.
 function observationCommands(command) {
-  const token = /(?<space>[ \t]+)|(?<separator>&&|\|\||;|\r?\n)|(?<redirect>2>\/dev\/null)|(?<word>"[^"$`\\\r\n]*"|'[^'\r\n]*'|[A-Za-z0-9_./:@%+=,-]+)/gy;
+  const token = /(?<space>[ \t]+)|(?<separator>&&|\|\||;|\r?\n)|(?<redirect>2>\/dev\/null)|(?<word>"[^"$`\\\r\n]*"|'[^'\r\n]*'|\[|\]|!|[A-Za-z0-9_./:@%+=,-]+)/gy;
   const commands = [[]];
   let offset = 0, separated = true;
   while (offset < command.length) {
@@ -149,6 +149,13 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
         if (operation === "echo") continue; // Literal output is never Loop evidence.
         if (operation === "pwd") {
           assert.ok(words.length === 0 || (words.length === 1 && /^-[LP]+$/.test(words[0])), "Invalid pwd observation");
+          continue;
+        }
+        if (operation === "test" || operation === "[") {
+          if (operation === "[") assert.equal(words.pop(), "]", "File observation requires closing bracket");
+          if (words[0] === "!") words.shift();
+          assert.ok(words.length === 2 && /^-[bcdefghkLprSsuwxOGN]$/.test(words[0]), "File observation requires one literal file predicate");
+          await checkRead(resolve(base, words[1]), memory);
           continue;
         }
         assert.equal(operation, "ls", "Business acceptance shell requires literal directory observations");
