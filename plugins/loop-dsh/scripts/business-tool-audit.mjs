@@ -55,7 +55,8 @@ function observationCommands(command) {
 // fixture, credentials or another case. File tools remain available for native
 // kb write/read artifacts in this case's own working directory. The native
 // system prompt may also expose the current Agent's own Memory as read input.
-export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], contextEvents = [] } = {}) {
+// localWrites controls host file tools; native Loop outputs remain independently verified.
+export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], contextEvents = [], localWrites = true } = {}) {
   const root = await realpath(cwd);
   // Explicit tool-returned input artifacts, not an external directory grant.
   const readable = new Map(await Promise.all(readOnlyFiles.map(async file => [resolve(file), await realpath(file)])));
@@ -116,6 +117,7 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
       await checkPath(args.workdir ?? ".");
       const command = String(args.command).trim();
       if (/^cp\s/.test(command)) {
+        assert.ok(localWrites, "Local file writes cannot establish native output provenance");
         // Accept literal paths and quotes, never shell expansion or commands.
         assert.ok(!/[$`\\\n\r;&|<>()*?\[\]~]/.test(command), "File copy must use literal paths only");
         const operands = command.match(/^cp\s+(?:--\s+)?("[^"]+"|'[^']+'|[^\s"']+)\s+("[^"]+"|'[^']+'|[^\s"']+)$/);
@@ -159,7 +161,10 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
     }
     if (name.startsWith("mcp__loop__")) continue;
     if (name === "read") { await checkRead(args.file_path ?? args.path, memory); continue; }
-    if (["write", "edit"].includes(name)) { await checkPath(args.file_path ?? args.path); continue; }
+    if (["write", "edit"].includes(name)) {
+      assert.ok(localWrites, "Local file writes cannot establish native output provenance");
+      await checkPath(args.file_path ?? args.path); continue;
+    }
     if (["grep", "glob"].includes(name)) {
       await checkPath(args.path ?? ".");
       if (name === "glob") assert.ok(!isAbsolute(args.pattern ?? "") && !(args.pattern ?? "").split("/").includes(".."));
