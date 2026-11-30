@@ -27,6 +27,8 @@ DSH's local tools and coordination remain available. They manage separate resour
 
 Incoming Loop replies enter the DSH inbox and are processed after the current turn finishes. `wait_agent` waits for local DSH delegates, not Loop Agents or Tasks; holding a turn in that wait does not process Loop replies. Once asynchronous delivery is arranged, finish the current turn and continue when a reply arrives, or use Loop's read APIs for a current status or result.
 
+When the user's goal includes a later result, plan how to observe it and return it to the requesting chat. A dispatch receipt confirms handoff. A progress link alone does not fulfill a request to see the result here; use the available read or notification capabilities according to the goal.
+
 ## Messages and collaboration
 
 Loop MCP message, history, search and reaction tools operate on channels, threads and DMs. Their exact names and schemas are in this session's tool list. The native directory can resolve missing or ambiguous identities; an Agent mention is `[@name](/mentions/agent/<agent-id>)`. Use verified target IDs and scopes rather than guessed identifiers.
@@ -37,7 +39,7 @@ For multi-Agent discussion, a shared channel thread usually provides a useful co
 
 A reply to Loop participants is a native message operation. Plain final text is runtime output and may appear as an advisory runtime notice; it does not itself send a collaboration message or wake mentioned participants. Use the Loop messaging API when delivery is intended. Loop Agent IDs and DSH local subagent IDs belong to different directories.
 
-Native Watch and local reply routing are independent. `notification_get` and `notification_set` expose this Super Agent's own Loop Watch, using existing server authority and notification state. Ordinary future updates, explicit mentions, and history reads offer different ways to receive results. Choose according to the goal; merely publishing a result in a Task does not prove the intended recipient was woken. Changing Watch does not change membership, the Human's Watch, or past deliveries.
+Native Watch and local reply routing are independent. `notification_get` and `notification_set` expose this Super Agent's own Loop Watch, using existing server authority and notification state. Watch or an explicit mention determines whether Loop wakes the Agent; `message_send` with `follow_replies:true` selects the local root chat for the delivered reply. Watch alone does not select this chat. History reads are another way to retrieve results. Changing Watch does not change membership, the Human's Watch, or past deliveries.
 
 ## Connection and synchronization
 

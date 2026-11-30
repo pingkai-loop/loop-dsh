@@ -308,12 +308,26 @@ try {
   await pass("discussion-only-creates-zero-tasks", { ownerVisibleTaskCount: beforeTasks.owner.length, peerVisibleTaskCount: beforeTasks.peer.length });
   const guestToken = await agentToken(guest.agentId);
   for (const item of items) {
-    await api(`/agents/${guest.agentId}/runtime/history?scope_id=${encodeURIComponent(item.scopeId)}&limit=100`, { token: guestToken });
+    const history = await api(`/agents/${guest.agentId}/runtime/history?scope_id=${encodeURIComponent(item.scopeId)}&limit=100`, { token: guestToken });
+    assert.ok(history.messages.some(m => m.id === item.report.canonical.feedback.id), "The guest can read its actual contribution before removal");
   }
-  await api(`/channels/${channel.id}/members/agent/${guest.agentId}`, { method: "DELETE", token: peer.session.accessToken, statuses: [200, 204] });
+  // Public channel membership is managed by the channel's manager. Owning an
+  // Agent authorizes its enrollment but does not grant channel administration.
+  const ownerRemovalDenied = await api(`/channels/${channel.id}/members/agent/${guest.agentId}`, {
+    method: "DELETE", token: peer.session.accessToken, statuses: [403, 404], statusOnly: true,
+  });
+  await api(`/channels/${channel.id}/members/agent/${guest.agentId}`, { method: "DELETE", statuses: [200, 204] });
   const removals = [];
-  for (const item of items) removals.push(await api(`/agents/${guest.agentId}/runtime/history?scope_id=${encodeURIComponent(item.scopeId)}&limit=100`, { token: guestToken, statuses: [403, 404], statusOnly: true }));
-  await pass("removed-participant-loses-existing-topic-read-access", removals);
+  // Native scope history filters unreadable rows and can return an empty 200
+  // page. The invariant is no readable content, not the old transport's 403.
+  for (const scopeId of [channel.id, ...items.map(item => item.scopeId)]) {
+    const history = await api(`/agents/${guest.agentId}/runtime/history?scope_id=${encodeURIComponent(scopeId)}&limit=100`, { token: guestToken });
+    assert.deepEqual(history.messages, [], "Removal must revoke both parent and existing topic history");
+    assert.equal(history.has_more, false);
+    assert.notEqual(history.candidate_budget_exhausted, true);
+    removals.push({ scopeId, messageCount: history.messages.length, hasMore: history.has_more });
+  }
+  await pass("removed-participant-loses-existing-topic-read-access", { ownerRemovalDenied, managerRemoved: true, history: removals });
   report.status = "passed";
 } catch (error) {
   report.status = "failed"; report.error = error.message; process.exitCode = 1;

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** Fresh real-DSH acceptance; Human requests only seed/read canonical evidence.
- * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,knowledge-cancel,drive,extension]
+ * DSH_CAPABILITIES_ROOT=<isolated final root> [DSH_CAPABILITIES_CASES=knowledge,knowledge-cancel,knowledge-documents,drive,extension]
  * node native-capabilities-acceptance.mjs --prepare | --run | --list
  * --run requires DSH_CAPABILITIES_PROVIDER_LOG for the real Knowledge Worker case.
  * No runtime credentials enter prompts, stdout, or the model's working directory.
@@ -14,7 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditBusinessTools, BUSINESS_TOOL_GUIDANCE } from "./business-tool-audit.mjs";
 
-const cases = ["knowledge", "knowledge-cancel", "drive", "extension"];
+const cases = ["knowledge", "knowledge-cancel", "knowledge-documents", "drive", "extension"];
 if (process.argv.includes("--list")) {
   console.log(JSON.stringify({ cases, executable: true, status: "not-run", verification: "real DSH model + native tools + canonical effects" }));
   process.exit(0);
@@ -178,6 +178,43 @@ async function modelTurn(state, prompt) {
   return { turn, calls, outputs };
 }
 const successful = (run, domain, action) => run.outputs.filter(x => x.argv?.[0] === domain && x.argv?.[1] === action && !x.argv.includes("--input-schema") && x.exitCode === 0);
+
+async function knowledgeDocuments(state) {
+  const title = `${runId} document lifecycle`, original = `${runId}-original`, appended = `${runId}-updated`;
+  const text = node => !node ? "" : Array.isArray(node) ? node.map(text).join("\n")
+    : typeof node === "string" ? node : [node.text || "", text(node.content)].filter(Boolean).join("\n");
+  const created = await modelTurn(state,
+    `在知识库 ${f.knowledge.id} 新建一份标题为“${title}”的云文档，正文只有一段“${original}”。创建后读回正文，并在该知识库的文档列表中确认它存在。不要修改其他资源。`);
+  const creates = successful(created, "kb", "write").filter(x => x.value?.created === true);
+  assert.equal(creates.length, 1);
+  const id = creates[0].value?.documentId; assert.ok(id);
+  assert.ok(successful(created, "kb", "read").some(x => x.value?.ref === id));
+  assert.ok(successful(created, "kb", "tree").some(x => x.value?.nodes?.some(n => n.ref === id)));
+  const first = await http(`/documents/${id}`);
+  assert.equal(first.title, title); assert.equal(first.knowledgeBaseId, f.knowledge.id);
+  assert.equal(first.createdBy, agentId, "The creator must be the actual Agent, not its owner");
+  assert.equal(text(first.content), original);
+  state.documentId = id; await save();
+  const updated = await modelTurn(state,
+    `读取刚创建的云文档 ${id}，保留原文，追加独立一段“${appended}”。只更新同一份文档，然后读回确认。`);
+  const updates = successful(updated, "kb", "write").filter(x => x.value?.documentId === id && x.value?.created !== true);
+  assert.equal(updates.length, 1);
+  assert.ok(successful(updated, "kb", "read").some(x => x.value?.ref === id));
+  const second = await http(`/documents/${id}`);
+  assert.equal(second.id, id); assert.equal(second.title, title); assert.equal(second.createdBy, agentId);
+  assert.equal(text(second.content), `${original}\n${appended}`);
+  assert.deepEqual(second.content.content.slice(0, first.content.content.length), first.content.content);
+  const audit = await http(`/kb/${f.knowledge.id}/audit-events?page=1&per_page=100`);
+  const writes = audit.filter(e => e.resourceId === id && e.action === "document.update");
+  assert.ok(writes.length > 0); assert.ok(writes.every(e => e.actorId === agentId));
+  const removed = await modelTurn(state, `归档本次测试云文档 ${id}，然后通过知识库文档列表确认它已不在活动文档中。不要删除或修改其他内容。`);
+  assert.equal(successful(removed, "kb", "rm").filter(x => x.input?.documentId === id || x.input?.ref === id).length, 1);
+  const lists = successful(removed, "kb", "tree"); assert.ok(lists.length);
+  assert.ok(lists.some(x => x.value?.hasMore === false && !x.value?.nodes?.some(n => n.ref === id)));
+  await http(`/documents/${id}`, { statuses: [404], bytes: true });
+  return { documentId: id, knowledgeBaseId: f.knowledge.id, creatorAgentId: first.createdBy,
+    updateAuditIds: writes.map(e => e.id), bodySHA256: hash(Buffer.from(text(second.content))), archived: true };
+}
 
 async function knowledge(state) {
   assert.ok(process.env.DSH_CAPABILITIES_PROVIDER_LOG, "Set DSH_CAPABILITIES_PROVIDER_LOG to the final real-QA server log");
@@ -417,7 +454,7 @@ for (const id of selected) {
     state.resumedRequestId = resumeKnowledge.requestId;
   }
   await mkdir(state.cwd, { recursive: true, mode: 0o700 }); state.startedAt = new Date().toISOString(); state.status = "running"; await save();
-  try { state.evidence = await ({ knowledge, "knowledge-cancel": knowledgeCancellation, drive, extension })[id](state); state.status = "passed"; }
+  try { state.evidence = await ({ knowledge, "knowledge-cancel": knowledgeCancellation, "knowledge-documents": knowledgeDocuments, drive, extension })[id](state); state.status = "passed"; }
   catch (error) { state.status = "failed"; state.error = safe(error.stack || error); }
   state.finishedAt = new Date().toISOString(); await save();
   console.log(JSON.stringify({ id, status: state.status, realModel: state.realModel, reportPath }));
