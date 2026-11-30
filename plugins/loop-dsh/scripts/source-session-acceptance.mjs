@@ -156,6 +156,7 @@ async function modelTurn(item, prompt) {
 }
 const incoming = item => item.observer.events.filter(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime");
 const text = event => JSON.stringify(event.data);
+let descriptionFixture;
 try {
   const channel = await api("/channels", { name: runId });
   report.channelId = channel.id; assert.ok(channel.id && channel.slug);
@@ -205,12 +206,22 @@ try {
       return { item, binding, subscription };
     });
     const before = (await readFile(daemonLog, "utf8")).length;
-    // Fixture setup uses the ordinary Human Team API to change the native
-    // launch configuration. The model receives no fixture credentials.
-    const team = await api("/teams", { handle: runId, visibility: "private", idempotencyKey: runId,
-      initialMembers: [{ actorKind: "agent", actorId: fixture.agentMemberId, role: "leader" }] });
-    assert.ok(team.id);
-    report.configurationRetirement = { teamId: team.id, sources: [] };
+    // Use a reversible native launch input, not Team membership (an Agent may
+    // already belong to a Team). The model receives no fixture credentials.
+    const original = await api(`/agents/${agent}`);
+    assert.ok(Number.isSafeInteger(original.descriptionRevision));
+    descriptionFixture = { original: original.description || "",
+      updated: `${original.description || ""}\nAcceptance configuration marker: ${runId}`.trim() };
+    report.configurationRetirement = { agentId: agent, originalRevision: original.descriptionRevision,
+      originalDescription: descriptionFixture.original, sources: [], restored: false };
+    await save();
+    const changed = await api(`/agents/${agent}/update`, {
+      description: descriptionFixture.updated, descriptionRevision: original.descriptionRevision,
+      idempotencyKey: `${runId}-configuration-change`,
+    });
+    assert.equal(changed.description, descriptionFixture.updated);
+    assert.equal(changed.descriptionRevision, original.descriptionRevision + 1);
+    report.configurationRetirement.updatedRevision = changed.descriptionRevision;
     await waitFor(async () => {
       const lines = (await readFile(daemonLog, "utf8")).slice(before).split("\n");
       for (const source of sources) {
@@ -304,6 +315,26 @@ try {
     await rpc("session/cancel", { sessionId: observer.sessionId }).catch(() => {});
   }
 } finally {
+  if (descriptionFixture) {
+    try {
+      const current = await api(`/agents/${agent}`);
+      if ((current.description || "") === descriptionFixture.updated) {
+        const restored = await api(`/agents/${agent}/update`, {
+          description: descriptionFixture.original, descriptionRevision: current.descriptionRevision,
+          idempotencyKey: `${runId}-configuration-restore`,
+        });
+        assert.equal(restored.description || "", descriptionFixture.original);
+        report.configurationRetirement.restoredRevision = restored.descriptionRevision;
+      } else {
+        assert.equal(current.description || "", descriptionFixture.original,
+          "Agent description changed concurrently; do not overwrite another edit");
+      }
+      report.configurationRetirement.restored = true;
+    } catch (error) {
+      report.status = "failed"; process.exitCode = 1;
+      report.cleanupError = error.message;
+    }
+  }
   for (const observer of observers) observer.socket.close();
   report.finishedAt = new Date().toISOString(); await save();
   console.log(JSON.stringify({ runId, status: report.status, cases: report.cases, report: join(evidence, "report.private.json"), error: report.error }));

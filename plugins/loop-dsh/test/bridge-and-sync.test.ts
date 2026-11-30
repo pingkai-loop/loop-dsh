@@ -486,10 +486,19 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       data: {
         message: {
           id: "m-local-assistant-1",
-          content: [{ type: "text", text: "Local answer in DSH" }],
+          content: [
+            { type: "reasoning", text: "PRIVATE_REASONING_MUST_NOT_SYNC" },
+            { type: "text", text: "Local answer in DSH" },
+          ],
         },
       },
     });
+    emitEvent("sess-1", { seq: 4, type: "assistant/message", data: { message: {
+      id: "reasoning-only", content: [{ type: "reasoning", text: "PRIVATE_REASONING_ONLY" }],
+    } } });
+    emitEvent("sess-1", { seq: 5, type: "tool/result", data: {
+      content: [{ type: "text", text: "PRIVATE_TOOL_RESULT" }],
+    } });
     await new Promise((r) => setTimeout(r, 80));
     assert.equal(localTurnRequests.length, 2);
     assert.equal(localTurnRequests[0]!.role, "user");

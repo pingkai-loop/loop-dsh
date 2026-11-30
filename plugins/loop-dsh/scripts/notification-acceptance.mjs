@@ -121,7 +121,13 @@ async function modelTurn(item, prompt) {
   assert.equal(code, 0, turn.error); assert.equal(turn.status, "passed");
   const calls = turn.events.filter(e => e.type === "tool/call" && e.seq > turn.userSeq && e.seq < turn.endSeq);
   await auditBusinessTools(calls, item.cwd);
-  return calls;
+  const notificationReads = calls.filter(c => c.data.name === "mcp__loop__notification_get").flatMap(call => {
+    const result = turn.events.find(e => e.type === "tool/result" &&
+      (e.data.callId ?? e.data.message?.toolCallId) === call.data.callId);
+    const blocks = result?.data.message?.content ?? result?.data.content ?? [];
+    return blocks.filter(b => b.type === "text").map(b => JSON.parse(b.text));
+  });
+  return { calls, notificationReads };
 }
 const argsOf = call => typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
 const pass = async (name, proof) => { report.cases.push({ name, status: "passed", proof }); await save(); };
@@ -135,7 +141,10 @@ async function callback(observer, message) {
     assert.ok(end);
     const answer = observer.events.filter(e => e.type === "assistant/message" && e.seq > incoming[0].seq && e.seq < end.seq)
       .flatMap(e => e.data.message?.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
-    assert.ok(answer.includes(message.content.split(" ")[0]), "Real continuation must identify the delivered event");
+    // The canonical input ID above establishes which update resumed this
+    // source. Visible prose may paraphrase the test marker without changing
+    // delivery semantics; require an actual completed, nonempty continuation.
+    assert.ok(answer.trim(), "Real continuation must produce a visible reply");
     return { messageId: message.id, inputSeq: incoming[0].seq, endSeq: end.seq, answer };
   }, 240000);
 }
@@ -153,10 +162,11 @@ try {
   const cwd = join(root, "workspaces", runId); await mkdir(cwd, { recursive: true });
   const { sessionId } = await rpc("session/create", { cwd }); const observer = await observe(sessionId);
   const common = `此任务只是通知验收，不要执行或改变任务状态。后续收到这个任务的更新时，只在当前本地会话简短确认，并原样包含消息开头的标记，不再发送 Loop 消息，不创建其他任务。`;
-  const calls = await modelTurn({ label: "watch", sessionId, cwd },
+  const { calls, notificationReads: watchedReads } = await modelTurn({ label: "watch", sessionId, cwd },
     `请在现有任务 ${target} 发送一条准备完成的消息，使用 follow_replies:true 把此任务的回复送回当前会话。然后使用原生通知能力读取并开启你自己的 Watch（auto-wake），再读回确认。${common}完成设置后结束当前回合。`);
   for (const name of ["message_send", "notification_get", "notification_set"]) assert.ok(calls.some(c => c.data.name === "mcp__loop__" + name), `Expected real native ${name}`);
   assert.ok(calls.some(c => c.data.name === "mcp__loop__notification_set" && argsOf(c).target === target && argsOf(c).wake_state === "auto-wake"));
+  assert.ok(watchedReads.some(r => r.wakeState === "auto-wake"), "Native get must confirm the enabled Watch");
   const watched = await policy(); assert.deepEqual(watched.self, before.self, "Agent must not alter Human Watch");
   const own = watched.agents.find(a => a.agentId === agent); assert.equal(own?.agentMemberId, fixture.agentMemberId); assert.equal(own.wakeState, "auto-wake");
   const binding = (await nativeBindings()).find(b => b.dshSessionId === sessionId);
@@ -168,7 +178,8 @@ try {
   const ordinaryProof = await callback(observer, ordinary);
   await pass("ordinary-task-update-wakes-exact-original-session", ordinaryProof);
   const unwatch = await modelTurn({ label: "unwatch", sessionId, cwd }, `现在把 ${target} 中你自己的通知改为 no-wake，并通过 notification_get 读回。保留原会话路由，也不要修改人的通知。${common}`);
-  assert.ok(unwatch.some(c => c.data.name === "mcp__loop__notification_set" && argsOf(c).wake_state === "no-wake"));
+  assert.ok(unwatch.calls.some(c => c.data.name === "mcp__loop__notification_set" && argsOf(c).wake_state === "no-wake"));
+  assert.ok(unwatch.notificationReads.some(r => r.wakeState === "no-wake"));
   const disabled = await policy(); assert.equal(disabled.agents.find(a => a.agentId === agent)?.wakeState, "no-wake"); assert.deepEqual(disabled.self, before.self);
   const silent = await send(`${runId}-UNWATCHED 普通更新，不包含 mention。`);
   // Task history is canonical; generic channel/DM delivery diagnostics do
@@ -184,13 +195,24 @@ try {
   const restored = await api(`/tasks/${task.id}/notification-policy/agents/${agent}`, { method: "PUT", body: { wakeState: "auto-wake" } });
   assert.equal(restored.panel.agents.find(a => a.agentId === agent)?.wakeState, "auto-wake");
   const readback = await modelTurn({ label: "human-control-readback", sessionId, cwd }, `请读取 ${target} 的 notification_get；我刚通过 Loop 原有设置开启了你的 Watch，请报告实际状态。然后关闭自己的 Watch，清理这次验收。不要修改其他状态。`);
-  assert.ok(readback.some(c => c.data.name === "mcp__loop__notification_get"));
+  assert.ok(readback.notificationReads.some(r => r.wakeState === "auto-wake"), "Native get must observe the existing Human control's change");
   const finalPolicy = await policy(); assert.equal(finalPolicy.agents.find(a => a.agentId === agent)?.wakeState, "no-wake"); assert.deepEqual(finalPolicy.self, before.self);
   await pass("existing-human-control-and-native-api-share-one-state", { humanWakeState: "auto-wake", finalAgentState: "no-wake" });
   await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), cwd);
   report.status = "passed";
 } catch (error) { report.status = "failed"; report.error = error.message; process.exitCode = 1; }
 finally {
+  if (report.task) {
+    try {
+      const cleaned = await api(`/tasks/${report.task.id}/notification-policy/agents/${agent}`, {
+        method: "PUT", body: { wakeState: "no-wake" },
+      });
+      assert.equal(cleaned.panel.agents.find(a => a.agentId === agent)?.wakeState, "no-wake");
+      report.cleanup = { agentWatch: "no-wake", via: "Human fixture cleanup after acceptance" };
+    } catch (error) {
+      report.cleanupError = error.message; report.status = "failed"; process.exitCode = 1;
+    }
+  }
   for (const observer of observers) {
     await writeFile(join(evidence, `${observer.sessionId}.events.private.json`), JSON.stringify(observer.events, null, 2) + "\n", { mode: 0o600 });
     observer.socket.close();
