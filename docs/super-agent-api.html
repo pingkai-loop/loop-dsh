@@ -179,7 +179,8 @@ JSON</code></pre>
 <pre><code>{"name":"message_history_read","arguments":{"target":"#tsk_example","limit":20}}
 {"name":"message_reaction_set","arguments":{"message_id":"msg_example","emoji":"👍","op":"add"}}
 {"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>
-<p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。附件先调用 <code>message_attachment_upload</code>，把返回 ID 交给 <code>message_send.attachment_ids</code>。</p>
+<p>增量读取使用历史返回的 <code>seq</code> 与 <code>after</code>；向前翻页使用 <code>before</code>。消息搜索受搜索服务与可见权限影响。</p>
+<p><strong>附件有读取、上传和发送三种能力。</strong><code>message_attachment_view</code> 返回可供本地文件工具读取的缓存路径；<code>message_send.file_paths</code> 可将本次会话工作目录中的文件随消息上传并发送。也可以用 <code>message_attachment_upload</code> 单独上传，再把返回 ID 交给 <code>message_send.attachment_ids</code>。后者引用当前 Agent 为目标上传、尚未发送的附件，不能直接把他人已发布消息的附件 ID 当作自己的待发附件。需要转发文件内容时，可在本次会话工作目录中准备文件，再用原生发送能力交付；目标发送仍由 Loop 鉴权。缓存目录、会话工作目录与 Daemon 内部状态目录是不同用途的路径。</p>
 <h3>怎样接收后续更新</h3>
 <p><strong>异步交付包含结果接收。</strong>用户希望在这里看到结果时，应安排如何观察结果并带回当前聊天。创建或启动 Task 的回执只确认派工，进度链接本身不能替代结果。可按目标选择主动读取并展示，或安排自动投递；不要求固定的工具顺序。</p>
 <p><strong>运行输出与协作消息不同。</strong>普通 final 文本可能以运行提示出现在界面上，但不会代替发消息接口，也不会因文字中出现 mention 而唤醒参与者。要把回复交给 Loop 中的人或 Agent，使用原生消息 API 并核对发送回执。Loop Agent 目录与 DSH 本地子 Agent 目录也不同；本地 <code>list_agents</code> / <code>wait_agent</code> 不管理 Loop 工作区参与者。</p>
