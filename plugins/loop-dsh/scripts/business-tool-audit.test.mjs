@@ -113,3 +113,25 @@ test("business shell observations validate each operation and resolved input pat
     'echo ok\ncat ../private.json',
   ]) await assert.rejects(audit(command), undefined, command);
 });
+
+test("native output provenance allows observations while rejecting local file writes", async t => {
+  const root = await mkdtemp(join(tmpdir(), "loop-output-provenance-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "source.bin"), Buffer.from([0, 255, 10]));
+  const call = (name, args) => ({ data: { name, arguments: JSON.stringify(args) } });
+  const options = { localWrites: false };
+  await auditBusinessTools([
+    call("loop_exec", { argv: ["drive", "cp"], input: { src: "drive://native/file", dst: "download.bin" } }),
+    call("bash", { command: "ls -la download.bin", workdir: "." }),
+    call("read", { file_path: "download.bin" }),
+    call("todo_write", { todos: [] }),
+  ], root, options);
+  for (const mutation of [
+    call("bash", { command: "cp source.bin download.bin", workdir: "." }),
+    call("write", { file_path: "download.bin", content: "recreated" }),
+    call("edit", { file_path: "download.bin", old_string: "old", new_string: "new" }),
+  ]) {
+    await assert.rejects(auditBusinessTools([mutation], root, options), /Local file writes/);
+    await auditBusinessTools([mutation], root);
+  }
+});

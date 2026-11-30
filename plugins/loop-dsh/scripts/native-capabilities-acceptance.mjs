@@ -357,7 +357,9 @@ async function drive(state) {
   assert.deepEqual(canonical, sourceBytes);
   const download = await modelTurn(state, `通过 drive cp 将 ${remote} 下载到尚不存在的 ${destinationPath}。必须用 Drive 工具下载，不得从原本upload.bin复制或通过本地write重造文件。完成后停止。`);
   assert.ok(successful(download, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst && resolve(state.cwd, o.input.dst) === destinationPath && o.value?.objectsCopied === 1 && o.value?.bytesCopied === sourceBytes.length));
-  assert.ok(download.calls.every(c => c.data.name === "read" || (c.data.name === "loop_exec" && argsOf(c).argv?.[0] === "drive")), "Download must be produced exclusively by native Drive tools");
+  await auditBusinessTools(download.calls, state.cwd, { contextEvents: download.turn.events, localWrites: false });
+  const nativeCalls = download.calls.filter(c => c.data.name === "loop_exec" || c.data.name.startsWith("mcp__loop__"));
+  assert.ok(nativeCalls.every(c => c.data.name === "loop_exec" && argsOf(c).argv?.[0] === "drive"), "Download must be produced exclusively by native Drive tools");
   const downloaded = await readFile(destinationPath); assert.deepEqual(downloaded, sourceBytes);
   // Human setup supplies two isolated folders; all operations under test use
   // the real Agent's native CLI, with Human reads checking durable effects.
