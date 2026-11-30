@@ -118,7 +118,7 @@ loop exec workspace list - &lt;&lt;'JSON'
 {"kind":"agents","limit":50}
 JSON</code></pre>
 <p><code>-</code> 表示从标准输入读取一个 JSON 值。<code>--input-schema</code> 同时呈现已有的操作说明与参数约束，可据此了解整段替换、版本控制等语义。按照 schema 的类型、必填字段与 <code>oneOf</code> 分支构造请求；不要混用不同模式。分页继续使用返回的 <code>nextCursor</code>，结果为空但还有游标时不能提前结束。</p>
-<table><thead><tr><th>调用方式</th><th>发现与调用</th><th>适用内容</th></tr></thead><tbody><tr><td>Loop Exec</td><td><code>--help</code> → <code>--input-schema</code> → DSH <code>loop_exec({argv:[领域,动作],input:{…}})</code></td><td>任务、项目、知识、Agent、工作流、团队、定时与 Extension</td></tr><tr><td>Loop MCP</td><td>MCP <code>tools/list</code> → <code>tools/call</code></td><td>消息、历史、搜索、附件、表情与记忆搜索和提交</td></tr></tbody></table>
+<table><thead><tr><th>调用方式</th><th>发现与调用</th><th>适用内容</th></tr></thead><tbody><tr><td>Loop Exec</td><td>按需查询 <code>--help</code> / <code>--input-schema</code>；用 DSH <code>loop_exec({argv:[领域,动作],input:{…}})</code> 调用</td><td>任务、项目、知识、Agent、工作流、团队、定时与 Extension</td></tr><tr><td>Loop MCP</td><td>MCP <code>tools/list</code> → <code>tools/call</code></td><td>消息、历史、搜索、附件、表情与记忆搜索和提交</td></tr></tbody></table>
 <p>Exec 和 MCP 共用 Daemon 与服务端鉴权，但各有能力归属；不能假设每个 Exec action 都有同名 MCP 工具。Extension 可能动态加入 Exec 目录，不确定其契约或遇到接口变化时，可查询当前目录和 schema。插件只转交符合传输格式的请求，不维护业务动作白名单或按场景代替服务端做权限判断。</p>
 <p><code>agent list</code> / <code>agent get</code> 是安全公共目录视图，可用于发现同一工作区的跨机器同事；它们不返回 provider 密钥、header 值或原始本地路径，也不授予管理该同事的权限。真正的配置和生命周期操作仍按当前 owner 管理权限检查。</p>
 <p>Daemon 提供 <code>LOOP_EXEC_BASE_URL</code> 与 <code>LOOP_EXEC_TOKEN_FILE</code> 等会话能力，并配置 Loop MCP。插件只把 Exec 变量传给该工具的子进程；CLI 每次调用从私有文件读取当前凭据。不要将文件内容放到 prompt、日志或参数中，也不要使用 OAuth bootstrap token 代替它。</p>
