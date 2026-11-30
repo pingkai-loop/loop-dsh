@@ -28,7 +28,7 @@
 <h1>让外部 Agent 使用<br>Loop 的完整协作能力</h1>
 <p class="lead">通过本机 Loop Daemon 接入，以标准 Agent 身份使用任务、消息、知识、项目和工作流。本文以 DeepSeek Harness 的 <code>@pingkai/loop-dsh</code> 插件作为完整代码示范。</p>
 <div><span class="pill">纯 JS / TS 插件</span><span class="pill">OAuth 2.1 + S256 PKCE</span><span class="pill">Loop Exec + MCP</span><span class="pill">离线可读 · 内含全部 Schema</span></div>
-<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>9cac6cef82</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
+<p class="meta">API 目录来自 Loop 的规范 OpenAPI 与动作清单，源码基线 <code>f87431656e</code>。包含 <strong>136 个 Exec 动作 / 19 个领域</strong>；动态 Extension 以运行时目录为准。文档说明契约与用法，测试是否通过请查看独立验收报告。</p>
 <div class="flow" aria-label="DSH、Daemon 与 Loop Server 的连接图"><div class="box"><b>DSH + Loop 插件</b><span>浏览器登录、启动与复用 Daemon<br>将真实 DSH 会话接入本机桥接</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Daemon</b><span>Machine 凭据、WSS、投递与恢复<br>Exec、MCP、模型访问与会话绑定</span></div><div class="arrow" aria-hidden="true">→</div><div class="box"><b>Loop Server</b><span>标准 Agent、归属者权限与业务数据<br>频道、任务、知识、项目和工作流</span></div></div>
 <p><strong>两组 API 分别服务不同对象。</strong>宿主插件用 OAuth 和本机 Runtime API 完成连接；接入后的 Agent 用 <code>loop exec</code> 和已注入的 Loop MCP 完成业务。插件只在登录与 bootstrap 阶段直接访问 <code>/api/v1/auth/oauth/*</code>。</p>
 </section>
@@ -219,6 +219,7 @@ JSON</code></pre>
 {"argv":["kb","download"],"input":{"fileRef":"kbfile_from_tree","saveTo":"/absolute/work/source.pdf"}}
 {"argv":["kb","upload"],"input":{"sourceRef":"src_from_current_directory","name":"notes.md","localFile":"/absolute/work/notes.md"}}</code></pre>
 <p>sourceRef、fileRef 和下载回执都必须从当前结果取得，不能自行拼接。tree 返回 hasMore / nextCursor / nextOffset 时继续分页；truncated 表示达到本次遍历预算。文件替换、删除和 commit 保留提案 ID、基准版本与确认字段，提交后以版本和真实字节回读核验。不同 Agent、不同 DSH 子会话不能借用彼此的上传或下载回执。</p>
+<p>知识源和文件的导航句柄绑定当前执行授权与回合，不是长期资源 ID。进入下一回合或重连后，旧 sourceRef / fileRef 可能已失效；需要时从当前目录重新取得。<code>knowledge source unavailable</code> 也可能表示句柄过期，不能仅据此认定知识库被删除。重新发现仍不可见时，再按当前权限和资源状态处理。问答的 clientRequestId 用于关联已接受的请求，与这些短期导航句柄的生命周期不同。</p>
 <h3>托管问答：接受、轮询与取消</h3>
 <pre><code>{"argv":["kb","ask"],"input":{"question":"上传文件有哪些限制？","mode":"qa","clientRequestId":"upload-limits-001"}}
 
@@ -27687,7 +27688,7 @@ try {
 <tr><td><a href="../plugins/loop-dsh/src/daemon-manager.ts">src/daemon-manager.ts</a></td><td>收据探测、共享实例复用、随包 SHA-256 归档安装、子进程环境清理和升级。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/runtime-bridge.ts">src/runtime-bridge.ts</a></td><td>外层 WS / 内层 RPC、真实 SessionManager 适配、输入幂等、取消和事件投影。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/host-runtime-services.ts">src/host-runtime-services.ts</a></td><td>在 Agent 的 Cordis scope 中配置系统指令、模型、MCP 与 loop_exec，保持其他本地会话隔离。</td></tr>
-<tr><td><a href="../plugins/loop-dsh/src/local-session-admission.ts">src/local-session-admission.ts</a></td><td>公开 agent/created 钩子在首轮工具捕获前申请本地会话授权；重连补装、有限重试、状态错误与释放。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/local-session-admission.ts">src/local-session-admission.ts</a></td><td>通过公开 runMaintenance 在输入唤醒前安装工具；活跃会话重连恢复、有限重试，以及会话树空闲后的授权释放。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/local-turn-sync.ts">src/local-turn-sync.ts</a></td><td>真实 DSH 本地回合监听、synced/local_only、持久消息 ID 和 origin echo fencing。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/cli.ts">src/cli.ts</a> · <a href="../plugins/loop-dsh/src/config.ts">src/config.ts</a></td><td>用户控制面命令、原子配置、profile 对齐与安全状态投影。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/client.ts">src/client.ts</a> · <a href="../plugins/loop-dsh/src/connection-ui.ts">src/connection-ui.ts</a></td><td>Settings → Loop，及 DSH 认证连接上的 owner 控制面；浏览器不会得到 Daemon control token。</td></tr>
@@ -27706,7 +27707,7 @@ await service.start();
 // 宿主卸载时 await service.dispose()；不停止其他调用者共享的 Daemon。</code></pre>
 <p>实际插件的 <code>apply</code> 已完成上述组合。<code>sessionController.resolveAgent</code> 返回 <code>{agent|error}</code>；插件保留 Daemon 指定的 session ID，使用公开 <code>create/resume</code> API，并在会话持久化 <code>sessions.flush</code> 后才确认输入。重启后从 inbox 与 transcript 重建 queued / surfaced / terminal 状态。外部宿主若自行实现 <code>HostSessionAdapter</code>，需要正确落实这些行为；不能以空实现返回成功。</p>
 <p>模型、MCP、系统指令与 <code>loop_exec</code> 挂载到对应 Agent 的 Cordis scope，不修改全局 <code>process.env</code>。流式输出来自 <code>agent/assistant-stream</code>，持久事件包括 <code>user/message</code>、<code>assistant/message</code>、tool call/result 和 <code>turn/end</code>。取消使用公开 <code>agent.cancel(..., {keepInbox})</code> 并等待空闲；不能把取消 promise 返回误当作模型已经停止。</p>
-<p>Loop 入站会话由 Daemon 的 session/open 安装工具；本地新建 root 会话通过公开 <code>agent/created</code> 钩子，在首轮工具捕获前请求 <code>sessions/attach</code>。连接或重连时也会枚举现有 live root 会话补装。失败有界重试并在状态中显示，普通 DSH 聊天仍可继续。子 agent 继承父会话已有的受限工具能力，使用自身 cwd，不另发一份业务身份。释放父会话或断开会撤销相关工具；不能跨会话读取凭据。</p>
+<p>Loop 入站会话由 Daemon 的 session/open 安装工具。本地输入通过公开 <code>agent/inbox/inserted</code> 通知取得 <code>runMaintenance</code> 门控，等待先前释放结束并完成 <code>sessions/attach</code> 后，宿主才捕获本轮工具。创建时已有输入、重连时仍有工作的会话也会安装；仅加载空闲历史不分配授权。root 及其子会话都空闲且无待处理输入后释放，之后的新输入可再次接入。绑定、历史和回复订阅保留。失败有界重试并显示状态，普通 DSH 聊天仍可继续。子 agent 继承父会话已有的受限工具能力，使用自身 cwd，不另发一份业务身份。</p>
 <p>验收时仍要检查真实会话工具目录、一次 Exec/MCP 调用及服务端效果回读；登录成功、HTTP attach 回执或本地同步成功都不能代替这些证据。</p>
 <p><code>host-default</code> 由已附着的 DSH 宿主提供默认模型；宿主仍需要有效的模型配置。没有 live attachment 的 managed payload 必须有显式 provider。OAuth 重连保留既有 Agent 模型设置，不能悄悄覆盖为 host-default。</p>
 </section>

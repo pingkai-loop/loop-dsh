@@ -118,7 +118,7 @@ const runId = `native-capabilities-${Date.now()}-${randomUUID().slice(0, 8)}`;
 const output = join(root, "evidence", runId);
 await mkdir(output, { recursive: true, mode: 0o700 });
 const reportPath = join(output, "report.json");
-const report = { runId, fixtureId: f.id, server, workspaceId, agentId, startedAt: new Date().toISOString(), verificationLevel: "real-model-native-capabilities", model: {provider: "deepseek-official", id: "deepseek-v4-pro"},
+const report = { runId, fixtureId: f.id, server, workspaceId, agentId, startedAt: new Date().toISOString(), runner: { path: fileURLToPath(import.meta.url), sha256: hash(await readFile(fileURLToPath(import.meta.url))) }, verificationLevel: "real-model-native-capabilities", model: {provider: "deepseek-official", id: "deepseek-v4-pro"},
   cases: cases.map(id => ({ id, status: "not-run", realModel: false })), limitations: ["Knowledge provider transport is E2E opt-in; production MaaS billing is not tested."] };
 const save = () => writePrivate(reportPath, report);
 await save();
@@ -240,14 +240,31 @@ async function knowledge(state) {
   const initialLogLength = resumeKnowledge ? 0 : (await readFile(providerLog)).length;
   const requestId = resumeKnowledge?.requestId || `${runId}-ask`;
   const question = `验收记录 ${f.id} 的唯一校验口令是什么？只依据知识文件 ${f.filename} 回答并给出引用。`;
-  let completed, initialPending = resumeKnowledge?.priorPending || false;
+  let listedSource;
+  let completed, accepted = resumeKnowledge?.accepted, initialPending = resumeKnowledge?.priorPending || false;
   for (let attempt = 0; attempt < 8; attempt++) {
-    const run = await modelTurn(state, `${attempt ? "继续轮询此前知识问答，保持完全相同的 question 和 clientRequestId；先重新获取本轮sourceRef。" : "请调用托管知识问答 Worker。"}先用 kb list（kbIds=[${JSON.stringify(f.knowledge.id)}]）取对应 sourceRef，然后 kb ask，mode=qa，clientRequestId=${requestId}，question=${JSON.stringify(question)}，sourceRefs只含该source。不得用 kb read/search 或本地读文件自行代答。若 pending，本轮只报告 pending；若 completed，返回答案和引用。`);
+    const listVersion = !resumeKnowledge && attempt === 0;
+    const metadata = listVersion ? `在同一轮中先用 kb tree 查询这个 source 中 ${f.filename} 的文件元数据并记录 version，再发起问答；不要读取文件正文。` : "";
+    const run = await modelTurn(state, `${attempt ? "继续轮询此前知识问答，保持完全相同的 question 和 clientRequestId；先重新获取本轮sourceRef。" : "请调用托管知识问答 Worker。"}先用 kb list（kbIds=[${JSON.stringify(f.knowledge.id)}]）取对应 sourceRef。${metadata}然后 kb ask，mode=qa，clientRequestId=${requestId}，question=${JSON.stringify(question)}，sourceRefs只含该source。不得用 kb read/search 或本地读文件自行代答。若 pending，本轮只报告 pending；若 completed，返回答案和引用。`, { localWrites: false });
     assert.ok(!run.outputs.some(o => o.argv?.[0] === "kb" && ["read", "search", "download"].includes(o.argv[1])), "Must exercise Knowledge Worker, not direct source answer");
     const asks = successful(run, "kb", "ask").filter(o => o.input?.clientRequestId === requestId);
     assert.ok(asks.length, "Required successful kb ask with stable request ID");
+    if (listVersion) {
+      const firstAsk = run.calls.find(c => c.data.callId === asks[0].callId);
+      const lists = successful(run, "kb", "tree").filter(o => run.turn.events.some(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === o.callId && e.seq < firstAsk.seq));
+      const matches = lists.flatMap(o => o.value?.nodes || []).filter(n => n.kind === "file" && n.name === f.filename);
+      assert.ok(matches.length && matches.every(n => n.version === matches[0].version), "Actual file listing must complete before the initial QA call");
+      assert.match(matches[0].version, /^kbv_[A-Za-z0-9]+$/);
+      listedSource = { fileId: f.knowledge.fileId, filename: f.filename, version: matches[0].version, receipt: state.turns.at(-1) };
+      state.listedSource = listedSource;
+      await save();
+    }
     for (const ask of asks) {
       assert.equal(ask.input.question, question);
+      const identity = { sessionId: ask.value?.sessionId, turnId: ask.value?.turnId, attemptId: ask.value?.attemptId };
+      assert.ok(identity.sessionId && identity.turnId && identity.attemptId);
+      if (accepted) assert.deepEqual(identity, accepted, "Polling after local idle/readmission must reuse the original accepted QA attempt");
+      else { accepted = identity; state.accepted = accepted; await save(); }
       if (ask.value?.status === "pending") initialPending = true;
       if (ask.value?.status === "completed") completed = ask.value;
       assert.ok(!["failed", "stopped", "cancelled"].includes(ask.value?.status), `Knowledge ask ${ask.value?.status}/${ask.value?.errorCode}`);
@@ -260,7 +277,7 @@ async function knowledge(state) {
   assert.ok(initialPending, "Pending receipt/poll path was not observed");
   assert.ok(completed.answer.includes(f.secret), "Worker answer did not retrieve the hidden random fact");
   assert.ok(completed.citations?.length > 0);
-  return verifyKnowledge(completed, initialPending, providerLog, initialLogLength);
+  return verifyKnowledge(completed, initialPending, providerLog, initialLogLength, listedSource);
 }
 
 async function knowledgeCancellation(state) {
@@ -321,7 +338,7 @@ async function knowledgeEvidenceReader() {
 
 // Verification-only SQL reads the task-owned isolated databases. It is never
 // exposed to the model and does not use a Human API to open an Agent session.
-async function verifyKnowledge(completed, initialPending, providerLog, initialLogLength = 0) {
+async function verifyKnowledge(completed, initialPending, providerLog, initialLogLength = 0, listedSource) {
   const {resourceSchema, quote, sql} = await knowledgeEvidenceReader();
   const [retained] = await sql(`SELECT JSON_OBJECT('sessionId',t.session_id,'turnId',t.id,'attemptId',t.current_attempt_id,'status',t.status,'requestId',t.idempotency_key,'answer',t.agent_answer_text,'agentId',a.agent_id,'owner',a.owner_user_id,'sponsor',a.sponsor_user_id,'executionMessageId',a.execution_message_id,'originRecorded',a.origin_execution_id <> '', 'rootMessageId',s.root_message_id) FROM knowledge_qa_turns t JOIN knowledge_qa_agent_attempts a ON a.workspace_id=t.workspace_id AND a.session_id=t.session_id JOIN knowledge_qa_sessions s ON s.workspace_id=t.workspace_id AND s.id=t.session_id WHERE t.workspace_id=${quote(workspaceId)} AND t.id=${quote(completed.turnId)} AND t.session_id=${quote(completed.sessionId)}`);
   assert.ok(retained); assert.equal(retained.status, "completed"); assert.equal(retained.attemptId, completed.attemptId);
@@ -334,6 +351,10 @@ async function verifyKnowledge(completed, initialPending, providerLog, initialLo
     const emitted = completed.citations.find(c => c.id === citation.id); assert.ok(emitted);
     for (const key of ["revision", "path", "lineStart", "lineEnd"]) assert.equal(citation[key], emitted[key]);
     assert.equal(citation.knowledgeBaseId, f.knowledge.id); assert.equal(citation.sourceId, f.knowledge.sourceId); assert.equal(citation.indexStatus, "ready");
+    if (listedSource) {
+      assert.equal(citation.path, listedSource.fileId, "Citation must address the seeded file");
+      assert.equal(citation.revision, listedSource.version, "Citation must retain the exact version listed before QA");
+    }
     assert.ok(citation.lineStart >= 1 && citation.lineEnd >= citation.lineStart && citation.lineEnd - citation.lineStart < 1000);
     const lines = citation.extractedText.normalize("NFC").match(/[^\n]*\n|[^\n]+$/g) || [];
     const excerpt = lines.slice(citation.lineStart - 1, citation.lineEnd).join("");
@@ -348,9 +369,9 @@ async function verifyKnowledge(completed, initialPending, providerLog, initialLo
   const log = (await readFile(providerLog)).subarray(initialLogLength).toString("utf8");
   const providerLines = log.split("\n").filter(line => line.includes("real Knowledge Q&A provider request") && line.includes(completed.attemptId) && /(?:status[=\": ]+200)/.test(line));
   assert.ok(providerLines.length, "No successful actual provider request matched the canonical attempt ID");
-  const proof = { completed, retained, citations, providerLog, providerLines, hiddenFactSHA256: hash(f.secret), initialPending, humanReplayStatus: 404, verification: "actual Agent tool result + read-only task DB + retained source version + real provider log" };
+  const proof = { completed, retained, citations, listedSource, providerLog, providerLines, hiddenFactSHA256: hash(f.secret), initialPending, humanReplayStatus: 404, verification: "actual Agent tool result + read-only task DB + retained source version + real provider log" };
   await writePrivate(join(output, "knowledge.canonical.json"), proof);
-  return { sessionId: completed.sessionId, turnId: completed.turnId, attemptId: completed.attemptId, citationCount: citations.length, providerRequestCount: providerLines.length, hiddenFactMatched: true, humanReplayIsolationPreserved: true };
+  return { sessionId: completed.sessionId, turnId: completed.turnId, attemptId: completed.attemptId, citationCount: citations.length, providerRequestCount: providerLines.length, hiddenFactMatched: true, humanReplayIsolationPreserved: true, listedVersionMatched: Boolean(listedSource), listedVersion: listedSource?.version };
 
 }
 async function drive(state) {
@@ -390,8 +411,33 @@ async function drive(state) {
   const emptyURI = `drive://${f.drive.accessibleDriveId}/${emptyName}`, fullURI = `drive://${f.drive.accessibleDriveId}/${fullName}`;
   const copiedURI = `${fullURI}/copied.bin`;
   const copy = await modelTurn(state, `用 drive cp 把 ${remote} 复制到 ${copiedURI}，只复制，不删除。`);
-  assert.ok(successful(copy, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst === copiedURI && o.value?.objectsCopied === 1));
+  assert.ok(successful(copy, "drive", "cp").some(o => o.input?.src === remote && o.input?.dst === copiedURI && o.value?.objectsCopied === 1 && o.value?.bytesCopied === sourceBytes.length));
   const children = id => http(`/drives/${f.drive.accessibleDriveId}/files?parentId=${id}`);
+  const beforeMove = await children(full.id);
+  assert.equal(beforeMove.entries.length, 1); assert.equal(beforeMove.entries[0].name, "copied.bin");
+  const movedURI = `${fullURI}/moved.bin`;
+  const move = await modelTurn(state, `用 drive mv 将 ${copiedURI} 移动为 ${movedURI}，只移动这个文件。`);
+  assert.ok(successful(move, "drive", "mv").some(o => o.input?.src === copiedURI && o.input?.dst === movedURI && o.value?.objectsCopied === 1 && o.value?.objectsDeleted === 1 && o.value?.bytesCopied === sourceBytes.length));
+  const afterMove = await children(full.id);
+  assert.equal(afterMove.entries.length, 1); assert.equal(afterMove.entries[0].id, beforeMove.entries[0].id);
+  assert.equal(afterMove.entries[0].name, "moved.bin");
+  assert.deepEqual(await http(`/drives/${f.drive.accessibleDriveId}/files/${afterMove.entries[0].id}?alt=media`, { bytes: true }), sourceBytes);
+  const secondDrive = await http("/drives", { method: "POST", body: { name: `${runId}-destination` }, statuses: [201] });
+  assert.ok(secondDrive.id);
+  const crossURI = `drive://${secondDrive.id}/cross-drive.bin`;
+  const cross = await modelTurn(state, `用 drive cp 将 ${movedURI} 复制到 ${crossURI}，不要删除源文件。`);
+  assert.ok(successful(cross, "drive", "cp").some(o => o.input?.src === movedURI && o.input?.dst === crossURI && o.value?.objectsCopied === 1 && o.value?.bytesCopied === sourceBytes.length));
+  const crossTree = await http(`/drives/${secondDrive.id}/files?limit=100`);
+  assert.equal(crossTree.hasMore, false); assert.equal(crossTree.entries.length, 1);
+  const crossFile = crossTree.entries[0]; assert.equal(crossFile.name, "cross-drive.bin");
+  assert.equal(crossFile.path, "cross-drive.bin"); assert.equal(crossFile.sizeBytes, sourceBytes.length);
+  const crossBytes = await http(`/drives/${secondDrive.id}/files/${crossFile.id}?alt=media`, { bytes: true });
+  assert.deepEqual(crossBytes, sourceBytes); assert.deepEqual(await children(full.id), afterMove);
+  const removeFile = await modelTurn(state, `用 drive rm 删除本次跨网盘复制的文件 ${crossURI}，不要删除网盘或源文件。`);
+  assert.ok(successful(removeFile, "drive", "rm").some(o => o.input?.path === crossURI && !o.input?.dryRun && o.value?.objectsDeleted === 1));
+  const crossAfterDelete = await http(`/drives/${secondDrive.id}/files?limit=100`);
+  assert.equal(crossAfterDelete.hasMore, false); assert.deepEqual(crossAfterDelete.entries, []);
+  assert.deepEqual(await children(full.id), afterMove);
   const beforeDelete = { empty: await children(empty.id), full: await children(full.id) };
   assert.equal(beforeDelete.empty.entries.length, 0); assert.equal(beforeDelete.full.entries.length, 1);
   const removeDry = await modelTurn(state, `仅预演删除这两个目录：用 drive rm 对 ${emptyURI} 和 ${fullURI} 分别设置 dryRun:true、recursive:true。不要实际删除。报告每个预演的 objectsDeleted。`);
@@ -413,8 +459,8 @@ async function drive(state) {
   const afterDelete = await list();
   assert.ok(!afterDelete.entries.some(e => e.id === empty.id || e.id === full.id));
   assert.ok(afterDelete.entries.some(e => e.id === matches[0].id));
-  await writePrivate(join(output, "drive.canonical.json"), { baseline, afterDry, file: matches[0], beforeDelete, afterDelete, bytes: sourceBytes.length, sourceSHA256: hash(sourceBytes), canonicalSHA256: hash(canonical), downloadedSHA256: hash(downloaded) });
-  return { fileId: matches[0].id, bytes: sourceBytes.length, sha256: hash(sourceBytes), dryRunNoEffect: true, canonicalAndDownloadedMatch: true, deleteDryRunCounts: [0, 1], nonRecursiveDeleteDeniedWithoutEffects: true, recursiveDeleteVerified: true };
+  await writePrivate(join(output, "drive.canonical.json"), { baseline, afterDry, file: matches[0], beforeMove, afterMove, secondDriveId: secondDrive.id, crossTree, crossAfterDelete, beforeDelete, afterDelete, bytes: sourceBytes.length, sourceSHA256: hash(sourceBytes), canonicalSHA256: hash(canonical), downloadedSHA256: hash(downloaded), crossDriveSHA256: hash(crossBytes) });
+  return { fileId: matches[0].id, bytes: sourceBytes.length, sha256: hash(sourceBytes), dryRunNoEffect: true, canonicalAndDownloadedMatch: true, moveCountsAndBytesVerified: true, crossDriveCountsAndBytesVerified: true, singleFileDeleteVerified: true, deleteDryRunCounts: [0, 1], nonRecursiveDeleteDeniedWithoutEffects: true, recursiveDeleteVerified: true };
 }
 async function extension(state) {
   const path = `/internal/e2e/agents/${agentId}/app-extension/${f.extension.installationId}/evidence`;
