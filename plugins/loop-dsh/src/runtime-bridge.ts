@@ -1103,6 +1103,8 @@ export interface DshAgentHandle {
   model?: { current?(): unknown; select(selection: Record<string, unknown>): void };
   cancel(cause: { kind: string }, options?: { keepInbox?: boolean }): void;
   whenIdle(): Promise<void>;
+  /** Public host gate: holds waking input before model/tool capture. */
+  runMaintenance?<T>(task: (signal: AbortSignal) => Promise<T>): Promise<T>;
   send(message: DshUserMessage, target: "next-turn" | "next-step", triggerTurn: boolean): void;
   inbox?: { nextTurn: readonly DshUserMessage[]; nextStep: readonly DshUserMessage[]; remove?(messageId: string): boolean; prepend?(target: "next-turn" | "next-step", message: DshUserMessage): void };
 }
