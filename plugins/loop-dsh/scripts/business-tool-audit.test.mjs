@@ -18,7 +18,7 @@ test("business evidence rejects private fixture reads and keeps local document a
   }
   await auditBusinessTools([call("bash", { command: "ls -la" }), call("bash", { command: "pwd -P", workdir: "." })], cwd);
   for (const command of ["ls ../", "ls -RL", "ls; cat ../business-fixtures.json", "pwd && curl localhost", "ls $(cat secret)", "cat document.md"]) {
-    await assert.rejects(auditBusinessTools([call("bash", { command })], cwd), /literal current-directory/);
+    await assert.rejects(auditBusinessTools([call("bash", { command })], cwd), /literal|outside|Unsafe/);
   }
   await assert.rejects(auditBusinessTools([call("bash", { command: "ls", workdir: root })], cwd), /outside/);
   await auditBusinessTools([call("loop_exec", { argv: ["kb", "write"], input: { markdownFile: "./document.md" } }), call("write", { file_path: "document.md" })], cwd);
@@ -71,6 +71,9 @@ test("business evidence recognizes the current native memory input without expos
   } } });
   const call = (name, path) => ({ type: "tool/call", seq: 2, data: { name, arguments: JSON.stringify({ file_path: path }) } });
   const options = { contextEvents: [context()] };
+  const listing = path => ({ type: "tool/call", seq: 2, data: { name: "bash", arguments: { command: `ls "${path}" 2>/dev/null` } } });
+  await auditBusinessTools([listing(mounted)], cwd, options);
+  await assert.rejects(auditBusinessTools([listing(mounted)], cwd), /outside/);
   // Both real input and a missing optional identity file are legitimate reads.
   await auditBusinessTools([call("read", join(mounted, "notes.md")), call("read", join(mounted, "system", "identity.md"))], cwd, options);
   await assert.rejects(auditBusinessTools([call("write", join(mounted, "notes.md"))], cwd, options), /outside/);
@@ -86,4 +89,27 @@ test("business evidence recognizes the current native memory input without expos
   await mkdir(join(agent, "sessions", "wrong")); await symlink(root, wrongMount);
   await assert.rejects(auditBusinessTools([call("read", join(wrongMount, "private.json"))], cwd, { contextEvents: [context(wrongMount)] }), /Agent owner/);
   await assert.rejects(auditBusinessTools([call("read", join(mounted, "notes.md"))], cwd, { contextEvents: [context(), { type: "system/message", seq: 2, data: { message: { source: { kind: "system-prompt", sections: [] }, content: [] } } }] }), /outside/);
+});
+
+
+test("business shell observations validate each operation and resolved input path", async t => {
+  const root = await mkdtemp(join(tmpdir(), "loop-business-observations-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const cwd = join(root, "case"); await mkdir(cwd);
+  await mkdir(join(cwd, "input files"));
+  await symlink(root, join(cwd, "escape"));
+  const audit = command => auditBusinessTools([{ data: { name: "bash", arguments: { command } } }], cwd);
+  for (const command of [
+    'ls -la memory/ 2>/dev/null || echo "memory/ not found or empty"',
+    'pwd && ls -- "input files"', 'ls "input files"; echo "directory inspected"',
+    "ls './input files' 2>/dev/null", 'echo "literal | ; && text"', 'pwd\nls .',
+  ]) await audit(command);
+  for (const command of [
+    'ls ../', 'ls escape', 'ls -R .', 'ls -L .', 'ls --color=always .',
+    'pwd || curl localhost', 'echo "$(cat ../private.json)"', 'ls > output',
+    'ls 2>/tmp/capture', 'ls 2>/dev/null; cat private.json', 'ls | cat',
+    'ls &', 'ls *', 'ls {a,b}', 'ls `pwd`', 'ls "unterminated',
+    'ls ".""./private"', 'ls ./"escape"', 'ls . -L',
+    'echo ok\ncat ../private.json',
+  ]) await assert.rejects(audit(command), undefined, command);
 });
