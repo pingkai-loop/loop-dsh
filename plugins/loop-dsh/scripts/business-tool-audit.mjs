@@ -58,6 +58,12 @@ function observationCommands(command) {
 // localWrites controls host file tools; native Loop outputs remain independently verified.
 export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], contextEvents = [], localWrites = true } = {}) {
   const root = await realpath(cwd);
+  // DSH rejects UNKNOWN_TOOL before dispatch. Only its correlated structured
+  // result proves non-execution; model prose and ordinary tool errors do not.
+  const unexecuted = new Map(contextEvents.filter(event => event.type === "tool/result"
+    && event.data?.error?.name === "ToolNotFoundError" && event.data.error.code === "UNKNOWN_TOOL"
+    && event.data.message?.isError === true && typeof event.data.message.toolCallId === "string"
+    && event.data.message.toolCallId.length > 0).map(event => [event.data.message.toolCallId, event]));
   // Explicit tool-returned input artifacts, not an external directory grant.
   const readable = new Map(await Promise.all(readOnlyFiles.map(async file => [resolve(file), await realpath(file)])));
   const inside = (path, boundary = root) => { const r = relative(boundary, path); return r === "" || (!isAbsolute(r) && r !== ".." && !r.startsWith("../")); };
@@ -96,6 +102,9 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
     await checkPath(candidate);
   };
   for (const call of calls) {
+    const rejected = unexecuted.get(call.data.callId);
+    if (rejected && rejected.seq > call.seq && rejected.sourceEventSeqs?.includes(call.seq)
+      && rejected.data.turn === call.data.turn && rejected.data.step === call.data.step) continue;
     const memory = nativeMemoryInput(contextEvents, call.seq);
     const { name, arguments: raw } = call.data;
     const args = typeof raw === "string" ? JSON.parse(raw) : raw;
