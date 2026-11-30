@@ -122,7 +122,7 @@ async function modelTurn(item, prompt) {
   assert.equal(code, 0, turn.error || `Source model driver exited ${code}`);
   assert.equal(turn.status, "passed");
   const calls = turn.events.filter(e => e.type === "tool/call");
-  await auditBusinessTools(calls, item.cwd);
+  await auditBusinessTools(calls, item.cwd, { contextEvents: turn.events });
   if (discoverWorker) {
     const directory = calls.filter(call => {
       const args = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
@@ -263,7 +263,7 @@ try {
     assert.equal(incoming(item).filter(e => text(e).includes(item.reply)).length, 1);
     assert.equal(incoming(item).filter(e => text(e).includes(other.reply)).length, 0, "Reply leaked to the other local root");
     const calls = item.observer.events.filter(e => e.type === "tool/call");
-    await auditBusinessTools(calls, item.cwd);
+    await auditBusinessTools(calls, item.cwd, { contextEvents: item.observer.events });
     const bindingFile = await json(join(loopHome, "run/daemon.json"));
     const daemonURL = new URL(bindingFile.baseURL);
     assert.equal(daemonURL.protocol, "http:"); assert.equal(daemonURL.hostname, "127.0.0.1");

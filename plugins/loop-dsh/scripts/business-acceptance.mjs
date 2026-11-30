@@ -210,7 +210,7 @@ const modelTurn = async (id, prompt) => {
   }
   f.projectedMessageIds = [...projectedMessageIds]; await privateWrite(fixturePath, f);
   const calls = turn.events.filter(e => e.seq > turn.userSeq && e.seq < turn.endSeq && e.type === "tool/call");
-  await auditBusinessTools(calls, cwd);
+  await auditBusinessTools(calls, cwd, { contextEvents: turn.events });
   assert.ok(calls.some(e => /loop_exec|message_|memory_search/.test(e.data?.name || "")), "No real Loop tool call recorded");
   const loopCallIds = new Set(calls.filter(e => e.data.name === "loop_exec" || e.data.name.startsWith("mcp__loop__")).map(e => e.data.callId));
   const results = turn.events.filter(e => e.type === "tool/result" && loopCallIds.has(e.data?.callId ?? e.data?.message?.toolCallId));

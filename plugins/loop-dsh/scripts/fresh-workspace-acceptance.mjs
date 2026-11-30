@@ -97,7 +97,7 @@ try {
     child.once("error", fail); child.once("exit", done);
   });
   const turn = await json(turnPath); assert.equal(code, 0, turn.error); assert.equal(turn.status, "passed");
-  const calls = turn.events.filter(e => e.type === "tool/call"); await auditBusinessTools(calls, cwd);
+  const calls = turn.events.filter(e => e.type === "tool/call"); await auditBusinessTools(calls, cwd, { contextEvents: turn.events });
   const results = calls.flatMap(call => {
     const a = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
     if (call.data.name !== "loop_exec" || a.argv?.[0] !== "workspace" || a.argv?.[1] !== "list" || a.input?.kind !== "agents" || a.input.query !== workerName) return [];

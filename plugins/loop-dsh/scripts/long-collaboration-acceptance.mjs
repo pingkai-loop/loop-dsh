@@ -121,7 +121,7 @@ async function turn(state, prompt) {
     const drain = value => { bytes += value.length; if (bytes > 1 << 20) child.kill("SIGTERM"); }; child.stdout.on("data", drain); child.stderr.on("data", drain); child.once("error", fail); child.once("exit", done); });
   const result = await json(path); state.turns.push({ prompt, path, sha256: hash(await readFile(path)), status: result.status }); await persist();
   assert.equal(code, 0, safe(result.error)); assert.equal(result.status, "passed");
-  const calls = result.events.filter(e => e.type === "tool/call" && e.seq > result.userSeq && e.seq < result.endSeq); await auditBusinessTools(calls, state.cwd);
+  const calls = result.events.filter(e => e.type === "tool/call" && e.seq > result.userSeq && e.seq < result.endSeq); await auditBusinessTools(calls, state.cwd, { contextEvents: result.events });
   const outputs = calls.filter(e => e.data.name === "loop_exec").map(call => { const args = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
     const event = result.events.find(e => e.type === "tool/result" && (e.data?.callId ?? e.data?.message?.toolCallId) === call.data.callId);
     const envelope = (event?.data?.message?.content || event?.data?.content || []).map(b => decode(b.text)).find(Boolean);
@@ -177,7 +177,7 @@ async function runVerbatimProject(state, worker, observer, sibling) {
   state.grantsAfterFollowUp = (await api(`/projects/${f.project.id}/grants`)).grants;
   const grants = state.grantsAfterFollowUp.filter(g => g.memberId === worker.memberId); assert.equal(grants.length, 1); assert.ok(["view", "edit"].includes(grants[0].role));
   assert.equal((await api(`/agents/${worker.id}`)).isSuperAgent, false);
-  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), state.cwd);
+  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), state.cwd, { contextEvents: observer.events });
   await save(join(output, `${state.id}.canonical.json`), proof);
   state.task = { id: proof.task.id, status: proof.task.status, runId: proof.runs[0].id }; state.realModel = true;
 }
@@ -247,7 +247,7 @@ async function run(state) {
     state.workerAfterDirectRevoke = await workerAccess(worker, [403, 404]);
     const ownerDoc = await api(`/documents/${matches[0].id}`); assert.equal(ownerDoc.id, matches[0].id, "Worker revocation must not remove the owner's document");
   }
-  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), state.cwd);
+  await auditBusinessTools(observer.events.filter(e => e.type === "tool/call"), state.cwd, { contextEvents: observer.events });
   await save(join(output, `${state.id}.canonical.json`), proof);
   await save(join(output, `${state.id}.events.private.json`), observer.events);
   await save(join(output, `${state.id}.sibling-events.private.json`), sibling.events);
