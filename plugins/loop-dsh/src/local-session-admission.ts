@@ -57,12 +57,65 @@ export class LocalSessionAdmission {
     this.fetchImpl = options.fetchImpl ?? fetch;
     if (options.ctx.on) {
       this.disposers.push(options.ctx.on("agent/created", async ({ agent, signal }: { agent: DshAgentHandle; signal?: AbortSignal }) => {
-        await this.ensure(agent, signal);
+        if (this.busy(agent)) await this.ensure(agent, signal);
+      }));
+      this.disposers.push(options.ctx.on("agent/inbox/inserted", ({ agent }: { agent: DshAgentHandle }) => {
+        this.prepareInput(agent);
+      }));
+      this.disposers.push(options.ctx.on("agent/status", ({ agent, status }: { agent: DshAgentHandle; status: string }) => {
+        if (status === "idle") this.releaseIdleRoot(agent);
       }));
       this.disposers.push(options.ctx.on("agent/disposed", ({ agent }: { agent: DshAgentHandle }) => {
         void this.remove(agent.session.id);
+        this.releaseIdleRoot(agent);
       }));
     }
+  }
+
+  private busy(agent: DshAgentHandle): boolean {
+    return agent.status === "running" || !!agent.inbox?.nextTurn.length || !!agent.inbox?.nextStep.length;
+  }
+
+  private root(agent: DshAgentHandle): DshAgentHandle | undefined {
+    const seen = new Set<string>();
+    while (agent.session.header?.origin === "subagent") {
+      if (seen.has(agent.session.id)) return;
+      seen.add(agent.session.id);
+      const parent = agent.session.header.parentSession;
+      const owner = parent && this.options.ctx.agents?.get?.(parent);
+      if (!owner) return;
+      agent = owner;
+    }
+    return agent;
+  }
+
+  private rootBusy(root: DshAgentHandle): boolean {
+    return this.busy(root) || (this.options.ctx.agents?.list?.() ?? []).some(agent =>
+      this.busy(agent) && this.root(agent)?.session.id === root.session.id);
+  }
+
+  private releaseIdleRoot(agent: DshAgentHandle): void {
+    const root = this.root(agent);
+    if (!root || this.rootBusy(root)) return;
+    // Forget ownership synchronously, before another input can wake this root.
+    // Its next maintenance gate joins release before obtaining fresh tools.
+    if (this.attachments.get(root.session.id)?.ready) void this.remove(root.session.id);
+  }
+
+  private prepareInput(agent: DshAgentHandle): void {
+    if (this.disposed || !this.identity() || agent.status !== "idle") return;
+    const root = this.root(agent);
+    if (!root || !agent.runMaintenance) return;
+    const entry = this.attachments.get(root.session.id);
+    if (entry?.ready && entry.identity === this.identity() && this.options.bridge.getSessionContext(root.session.id)) return;
+    try {
+      // The inbox notification is synchronous and precedes the host wake.
+      // Do not await first: claiming maintenance must precede ToolStep.capture.
+      void agent.runMaintenance(async signal => {
+        if (entry && !entry.pending && !entry.ready) await this.remove(root.session.id);
+        await this.ensure(root, signal);
+      }).catch(() => { /* Host cancellation does not reject ordinary chat. */ });
+    } catch { /* An existing host activity owns its own preparation boundary. */ }
   }
 
   get lastError(): string | undefined {
@@ -95,14 +148,14 @@ export class LocalSessionAdmission {
     // descendants never mint a separate daemon authority through this path.
     if (!agent?.session || agent.session.header?.origin === "subagent" || signal?.aborted) return;
     const sessionId = agent.session.id;
+    await this.cleanup;
     const currentContext = this.options.bridge.getSessionContext(sessionId);
     if (currentContext && !currentContext.hostSessionOnly) {
       this.failures.delete(sessionId);
       this.clearFailurePrompt(sessionId);
       return;
     }
-    if (this.options.bridge.hasRuntimeSession(sessionId) && !this.attachments.has(sessionId)) return;
-    await this.cleanup;
+    if (this.options.bridge.hasRuntimeSession(sessionId) && !currentContext?.hostSessionOnly && !this.attachments.has(sessionId)) return;
     const identity = this.identity();
     if (!identity || signal?.aborted) return;
     const previous = this.attachments.get(sessionId);
@@ -223,8 +276,11 @@ export class LocalSessionAdmission {
       const identity = this.identity();
       if (!identity) { await this.reset(); return; }
       for (const [id, entry] of this.attachments) if (entry.identity !== identity) await this.remove(id);
-      // Enumerate only live sessions. Opening stored transcripts belongs to DSH.
-      const agents = this.options.ctx.agents?.list?.() ?? [];
+      // Loaded history is not active execution. Reconnecting must not allocate
+      // a native Process for every root the host has ever opened.
+      const all = this.options.ctx.agents?.list?.() ?? [];
+      for (const agent of all) this.releaseIdleRoot(agent);
+      const agents = all.filter(agent => agent.session.header?.origin !== "subagent" && this.rootBusy(agent));
       for (let offset = 0; offset < agents.length; offset += 4) {
         await Promise.all(agents.slice(offset, offset + 4).map(agent => this.ensure(agent)));
       }

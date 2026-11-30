@@ -23,7 +23,7 @@ function fixture() {
     on(name, callback) { listeners.set(name, callback); return () => { listeners.delete(name); }; },
     agents: { list: () => agents, get: id => agents.find(agent => agent.session.id === id) },
   };
-  const agent: DshAgentHandle = { ctx, session: { id: "local", header: { cwd: root } }, cancel() {}, whenIdle: async () => {}, send() {} };
+  const agent: DshAgentHandle = { ctx, status: "running", session: { id: "local", header: { cwd: root } }, cancel() {}, whenIdle: async () => {}, send() {} };
   agents.push(agent);
   const bridge = { isConnected: true, currentDaemonInstanceId: "daemon", hasRuntimeSession: (id: string) => opening.has(id) || contexts.has(id), getSessionContext: (id: string) => contexts.get(id) };
   const ready = (id: string) => contexts.set(id, { hostSessionOnly: true, agentId: "agent", loopScopeKey: `agent:host:${id}`, loopEnv: {}, baseInstructions: "", developerInstructions: "" });
@@ -35,6 +35,122 @@ function fixture() {
   };
 }
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
+
+function idleHost(agent: DshAgentHandle) {
+  agent.status = "idle";
+  let activity: Promise<unknown> | undefined;
+  agent.runMaintenance = <T>(job: (signal: AbortSignal) => Promise<T>) => {
+    if (activity || agent.status !== "idle") throw new Error("host already has active work");
+    const task = job(new AbortController().signal);
+    activity = task;
+    void task.finally(() => { activity = undefined; });
+    return task;
+  };
+  agent.whenIdle = async () => { await activity; };
+}
+
+test("loaded idle history does not reserve native authorization on creation or reconnect", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  let calls = 0;
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async () => {
+    calls++; throw new Error("idle history must not allocate a Process");
+  } });
+  try {
+    for (let i = 0; i < 600; i++) {
+      const agent = { ...f.agent, session: { ...f.agent.session, id: `history-${i}` } };
+      f.agents.push(agent);
+      await f.emit("agent/created", { agent });
+    }
+    await admission.reconcile();
+    assert.equal(calls, 0);
+    assert.equal(admission.lastError, undefined);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("input waits for release and fresh admission before model tool capture", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  let finishRelease!: () => void;
+  const calls: string[] = [];
+  let held = false;
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const id = JSON.parse(String(options?.body)).dshSessionId;
+    if (String(url).endsWith("/release")) {
+      calls.push("release");
+      if (held) await new Promise<void>(resolve => { finishRelease = resolve; });
+      f.contexts.delete(id);
+      return Response.json({ attached: false });
+    }
+    calls.push("attach"); f.ready(id);
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    await f.agent.whenIdle();
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
+    held = true;
+    await f.emit("agent/status", { agent: f.agent, status: "idle" });
+    await tick();
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    let mayCapture = false;
+    const pending = f.agent.whenIdle().then(() => { mayCapture = true; });
+    await tick();
+    assert.equal(mayCapture, false);
+    assert.deepEqual(calls, ["attach", "release"]);
+    held = false; finishRelease();
+    await pending;
+    assert.equal(f.contexts.get("local")?.hostSessionOnly, true);
+    assert.deepEqual(calls, ["attach", "release", "attach"]);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("active descendants retain root authority and can readmit their original root", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  const child: DshAgentHandle = { ...f.agent, status: "running", session: { id: "child", header: { cwd: f.root, origin: "subagent", parentSession: "local" } } };
+  f.agents.push(child);
+  const attached: string[] = [], released: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const id = JSON.parse(String(options?.body)).dshSessionId;
+    if (String(url).endsWith("/release")) { released.push(id); f.contexts.delete(id); return Response.json({ attached: false }); }
+    attached.push(id); f.ready(id); return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await admission.reconcile();
+    await f.emit("agent/status", { agent: f.agent, status: "idle" });
+    await tick();
+    assert.deepEqual(attached, ["local"]);
+    assert.deepEqual(released, []);
+    idleHost(child);
+    await f.emit("agent/status", { agent: child, status: "idle" });
+    await tick();
+    assert.deepEqual(released, ["local"]);
+    await f.emit("agent/inbox/inserted", { agent: child });
+    await child.whenIdle();
+    assert.deepEqual(attached, ["local", "local"], "a child never mints a distinct root authority");
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("source-reply admission is adopted and released without starting another runtime", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  f.ready("local"); // Native reply routing already restored the same root.
+  const calls: string[] = [];
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt, fetchImpl: async (url, options) => {
+    const id = JSON.parse(String(options?.body)).dshSessionId;
+    calls.push(String(url).split("/").at(-1)!);
+    if (String(url).endsWith("/release")) { f.contexts.delete(id); return Response.json({ attached: false }); }
+    return Response.json({ attached: true, dshSessionId: id });
+  } });
+  try {
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    await f.agent.whenIdle();
+    await f.emit("agent/status", { agent: f.agent, status: "idle" });
+    await tick();
+    assert.deepEqual(calls, ["attach", "release"]);
+  } finally { await admission.dispose(); f.clean(); }
+});
 
 test("local creation waits for daemon-installed tools, shares admission and preserves private mode", async () => {
   const f = fixture();
