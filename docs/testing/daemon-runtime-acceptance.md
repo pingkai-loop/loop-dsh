@@ -21,6 +21,10 @@
 
 `DSH_CAPABILITIES_CASES=knowledge-documents-large` 验证超过 64 KiB 的结构化文档：模型通过原生 `kb write` 使用 JSON 源文件创建，再通过 `kb read` 导出完整 JSON。验收程序独立比较源文件、Human API 正文和导出文件的全部结构，并核对 Agent 创建者；禁止本地写入工具替代原生导出。格式化差异单独记录字节数和 SHA-256，不把空白差异当作内容丢失。
 
+`DSH_CAPABILITIES_CASES=knowledge` 的新问答先由真实模型通过 `kb tree` 查询合成知识文件的版本，再调用真实 Knowledge Worker。验收程序比较列表版本、问答引用 revision、文件 ID 和数据库保留版本，并核对真实提供商请求与隐藏事实。恢复或重新核验的旧报告如果缺少这次前置列表，不补称其通过版本一致性检查。
+
+`DSH_CAPABILITIES_CASES=drive` 使用超过原生 CLI 8 MiB 分片大小的随机文件，比较上传、规范存储、下载和跨网盘复制的完整字节与摘要，同时核对移动、复制和删除的数量及字节数。模型执行原生 Drive 工具；Human 只准备隔离目录/目标网盘并回读副作用。预演和拒绝删除均必须保持文件列表不变。
+
 `source-session-acceptance.mjs` 的 `DSH_SOURCE_CONFIG_RETIRE=1` 使用有 revision 的原生 Agent 描述更新触发配置更替，验证两条已有源会话的回复路由仍然有效，并恢复原描述。该 fixture 不依赖 Agent 可以再次加入一个新 Team，也不覆盖并发的其他描述修改。`DSH_SOURCE_DAEMON_LOG` 必须指向本次隔离实例的日志。
 
 原生频道成员管理的真实 TiDB/HTTP 权限、幂等、Agent 署名与 owner 转移证据见 [成员管理结果](results/channel-member-parity-20261129.json)。最新 R6 含 9 个新行为子测试、2 个原自助入群回归和 4 个旧 Human 成员变更/事务重试测试；17 个 Go PASS 记录包含两个父测试，不能当作 17 个独立业务场景，更不等于真实模型通过。App service binding/subscription 的 Agent 创建署名与 Human 原添加者权限均有独立断言。
