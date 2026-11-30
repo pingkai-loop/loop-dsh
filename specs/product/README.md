@@ -30,6 +30,12 @@ Normal releases contain the native headless archives for macOS, Linux and Window
 
 The plugin observes its configuration so CLI changes reach a running host. Plugin disposal or disconnect does not stop a shared daemon, erase `servers.yaml`, revoke the Machine credential, or delete DSH sessions. Those are separate user actions. `connect` enables this configuration and ensures the daemon is running; after an explicit disconnect cleared the binding, sign in again to restore workspace identity. Changing the service URL clears old OAuth/binding/artifact metadata and disables the old connection until a fresh login.
 
+Automatic recovery joins an upgrade initiated by this plugin. When a previously
+healthy daemon disappears during a native service restart, recovery allows a
+short reattachment window before starting a replacement. Fresh installations
+have no such wait. The native updater continues to own replacement, restart,
+health checks and rollback.
+
 ## 3. State Locations and CLI
 
 Plugin state and daemon state have separate locations:
@@ -53,13 +59,21 @@ loop-dsh upgrade --dsh-home /absolute/host-home
 
 ## 4. Session Sync and Privacy
 
-- **Loop → DSH:** native channel, DM, thread and Task deliveries are routed by daemon scope rules. Super Agent maintains its native continuous main context; Tasks retain their own scope. The plugin preserves the provided DSH session ID and exact reply target.
-- **DSH → Loop (`synced`):** local user/final assistant messages are sent through the daemon. Existing bindings determine the destination. An unbound local session defaults to the owner's DM with the Agent; it is not a new Loop conversation. Each local session keeps its own host-session binding and original working directory, so projection does not replace the Agent's main runtime session. Titles are display metadata, not destination selectors.
+- **Loop → DSH:** a mapped conversation resumes its existing DSH Session. A new channel topic creates or reuses a same-name DSH workspace and creates its Session there; a no-channel conversation uses the DSH default location. The daemon retains channel and scope IDs, so later renames do not change the destination. Tasks and existing native session routes retain their original scope rules.
+- **DSH → Loop (`synced`):** local user/final assistant messages are sent through the daemon into the current Loop workspace. A named DSH workspace maps to a Loop channel and each Session to a topic. On the first match, Loop reuses an accessible same-name channel (joining when allowed), or creates a suffixed channel if the existing name is inaccessible. A default/unassigned DSH Session creates a no-channel conversation. Subsequent turns use the stored IDs. Existing legacy bindings retain their destination. Each Session keeps its own binding and original working directory.
 - **Local scratch (`local_only`):** the plugin persists this choice even offline and sends no local conversation content to the daemon. Switching back does not promise historical backfill. This mode controls local-turn upload; it does not grant or revoke Loop business permissions.
 - **Echo fencing:** Loop-dispatched inputs carry `source.kind="loop-runtime"` and are not mirrored back as local turns. The Server also fences the originating Agent so locally synchronized messages do not wake it again.
 - **Failure visibility:** daemon-owned durable upload status reports pending/failed counts and a safe error. A 202 response means queued locally, not received by Loop. Reconnection replays queued records only after the current host's identity and privacy snapshot is checked; terminal failures require explicit retry. The plugin has no separate upload database, and a local transcript alone is not delivery proof.
 
 See the [protocol contract](../architecture/daemon-runtime-protocol.md) for bindings, input acknowledgement, cancellation, resume and stream events. Business API usage and source-backed examples are in the [Super Agent API guide](../../docs/super-agent-api.html).
+
+### Context and capability discovery
+
+Attached DSH Sessions receive identity, role, policy and the current input context. General Loop manuals and resource inventories are not eagerly inserted into every Session. The plugin uses DSH's native on-demand MCP loader; `loop_exec` help/schema discovers current business APIs, and `loop_guide` provides optional guidance for one relevant capability. User and role instructions remain intact. Loading a capability does not grant authority: Loop continues to authenticate the Agent and enforce its current permissions on each request.
+
+The initial Loop tool surface contains `loop_exec`, `loop_guide`, and the native MCP loader. The loader advertises compact tool names/descriptions; complete tool schemas appear after the Agent requests them. Resource contents are fetched by the Agent when relevant, rather than loaded merely because the user opened the selector. A selected `@` or `/` resource contributes its readable reference, not the inventory behind the selector. Model catalog metadata serves the model picker and is not prompt content. These are discovery surfaces, not a mandatory sequence: known valid interfaces and resource IDs can be used directly.
+
+Context acceptance inspects actual model request transcripts, distinguishing Loop additions from the host's own tools, Skills and instructions. Counting registered tools alone does not establish that large manuals or catalogs were omitted from the prompt.
 
 ## 5. Configuration Surface
 
@@ -78,8 +92,10 @@ See the [protocol contract](../architecture/daemon-runtime-protocol.md) for bind
 | `daemonArtifact` | Unset | Bootstrap-advertised download/version/digest metadata. |
 | `connectionGeneration` | Unset | Internal generation fence for late authorization callbacks across host/CLI processes; not a user setting. |
 
-A responding daemon that lacks required `host-session-admission`, `durable-local-turns`, `local-execution-epochs`, or `machine-connect-recovery` in its native `daemonCapabilities` is not treated as absent. Settings shows an actionable compatibility error and the native upgrade entry. The plugin never starts a competing daemon to bypass an incompatible live instance. Older managed executables can be replaced from the bundle when their native `--version -f json` metadata establishes that this is not a downgrade; unknown or newer versions are preserved.
+A responding daemon that lacks the plugin's required native `daemonCapabilities` is not treated as absent. The current list is maintained in `REQUIRED_DAEMON_CAPABILITIES` in `daemon-manager.ts` and generated into the HTML API guide; it covers session admission, durable uploads, execution epochs, connection recovery, source routing, resource discovery, conversation mapping, and model selection. Settings shows an actionable compatibility error and the native upgrade entry. The plugin never starts a competing daemon to bypass an incompatible live instance. Older managed executables can be replaced from the bundle when their native `--version -f json` metadata establishes that this is not a downgrade; unknown or newer versions are preserved.
 
 Settings distinguishes local DSH attachment from the native Loop server connection. A disconnected or revoked server is never labeled Connected merely because the local bridge remains open. Reconnect and sign-in preserve an identity that the server still offers. Explicit Machine eviction deletes its Agents in Loop; a later sign-in can provision a new identity. Previously bound DSH sessions retain their original identity/history and cannot silently borrow that new Agent's authority; start a new session for the new identity.
 
 When the server connection is ready but local session tools are still being admitted or automatically retried, Settings shows Preparing Loop tools. Connected requires admission to settle without an error; exhausted retries remain visible as a connection failure. This presentation uses the existing bounded admission lifecycle and does not change Daemon or business authorization behavior.
+
+Transient local synchronization failures retain message order and IDs while the host remains running, with bounded retry delays and a visible waiting state. This includes daemon discovery reporting a live but temporarily unavailable or draining owner; discovery must neither discard pending input nor start a competing daemon. This pre-acceptance queue is in memory; only a daemon acceptance receipt confirms durable queuing. Privacy or connection identity changes cancel pending work rather than redirect it. Composer selections serialize as readable canonical resource links, carrying only the selected resource identity, not its contents or the full catalog.

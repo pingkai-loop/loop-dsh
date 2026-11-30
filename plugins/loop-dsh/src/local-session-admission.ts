@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import type { LoopModelSelection } from "./model-catalog.js";
 
 import type { ConfigStore } from "./config.js";
 import type { DaemonReceipt } from "./daemon-manager.js";
@@ -13,6 +14,7 @@ interface LocalSessionRequest {
   agentId: string;
   dshSessionId: string;
   cwd: string;
+  modelSelection?: Partial<LoopModelSelection>;
 }
 interface Attachment {
   identity: string;
@@ -34,6 +36,7 @@ export interface LocalSessionAdmissionOptions {
   resolveBindings(sessionId: string): Promise<HostSessionBinding[]>;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
+  modelSelection?(agent: DshAgentHandle): LoopModelSelection | undefined;
   onError?: (error: string) => void;
 }
 
@@ -104,6 +107,11 @@ export class LocalSessionAdmission {
 
   private prepareInput(agent: DshAgentHandle): void {
     if (this.disposed || !this.identity() || agent.status !== "idle") return;
+    const pending = [...agent.inbox?.nextTurn ?? [], ...agent.inbox?.nextStep ?? []];
+    // Native delivery has already admitted its own stream before enqueueing.
+    // Taking a second local lease here lets maintenance's idle notification
+    // retire the tools just before that delivered input starts its model step.
+    if (pending.length && pending.every(message => message.source?.kind === "loop-runtime")) return;
     const root = this.root(agent);
     if (!root || !agent.runMaintenance) return;
     const entry = this.attachments.get(root.session.id);
@@ -150,7 +158,10 @@ export class LocalSessionAdmission {
     const sessionId = agent.session.id;
     await this.cleanup;
     const currentContext = this.options.bridge.getSessionContext(sessionId);
-    if (currentContext && !currentContext.hostSessionOnly) {
+    if (currentContext && (!currentContext.hostSessionOnly || !this.attachments.has(sessionId))) {
+      // A live native stream is owned by its dispatcher, including a resumed
+      // local source receiving a subscribed reply. Observing that stream does
+      // not grant this local-input admission helper ownership of its release.
       this.failures.delete(sessionId);
       this.clearFailurePrompt(sessionId);
       return;
@@ -180,6 +191,7 @@ export class LocalSessionAdmission {
     this.attachments.set(sessionId, entry);
     entry.promise = (async () => {
       try {
+        if (this.options.modelSelection) entry.request.modelSelection = this.options.modelSelection(agent) ?? {};
         const bindings = await this.options.resolveBindings(sessionId);
         if (this.identity() !== identity || entry.controller.signal.aborted || signal?.aborted) return;
         if (!isLocalSourceSession(entry.request.agentId, sessionId, bindings, this.options.bridge.getSessionContext(sessionId))) {

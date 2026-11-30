@@ -3,6 +3,7 @@ import WebSocket from "ws";
 import type { DaemonReceipt } from "./daemon-manager.js";
 import { configureHostSessionServices } from "./host-runtime-services.js";
 import type { ExecutionTurnChange, UpdateExecutionTurn } from "./local-execution-epochs.js";
+import type { IncomingConversation, IncomingConversationLocation } from "./workspace-routing.js";
 
 export const DSH_REQUIRED_CAPABILITIES = [
   "session.open",
@@ -172,6 +173,7 @@ export interface SessionRuntimeContext {
 }
 
 export interface RuntimeBridgeOptions {
+  resolveConversation?: (request: IncomingConversation, assertCurrent: () => void) => Promise<IncomingConversationLocation>;
   resolveReceipt: () => Promise<DaemonReceipt | null> | DaemonReceipt | null;
   hostAdapter: HostSessionAdapter;
   hostVersion?: string;
@@ -298,7 +300,7 @@ export class RuntimeBridge {
           protocolVersion: 1,
           hostVersion: this.options.hostVersion ?? "2.0.0",
           dshHome: this.options.dshHome,
-          capabilities: [...DSH_REQUIRED_CAPABILITIES],
+          capabilities: [...DSH_REQUIRED_CAPABILITIES, ...(this.options.resolveConversation ? ["host.conversation.resolve"] : [])],
           localTurnSync: this.options.resolveLocalTurnSync?.(),
         };
         socket.send(JSON.stringify(hello));
@@ -356,6 +358,21 @@ export class RuntimeBridge {
 
         if (frame.type === "session.rpc" && frame.streamId && frame.envelope) {
           void this.handleRpcFrame(frame.streamId, frame);
+        }
+        if (welcomed && frame.type === "host.rpc" && frame.envelope) {
+          const envelope = frame.envelope;
+          const assertCurrent = () => {
+            if (generation !== this.connectionGeneration || this.ws !== socket || socket.readyState !== WebSocket.OPEN) throw new Error("DSH connection changed; retry conversation resolution");
+          };
+          void (async () => {
+            let response: Record<string, unknown>;
+            try {
+              if (envelope.method !== "conversation.resolve" || !this.options.resolveConversation) throw new Error("Unsupported host operation");
+              const result = await this.options.resolveConversation(envelope.params as unknown as IncomingConversation, assertCurrent);
+              response = { jsonrpc: "2.0", id: envelope.id, result };
+            } catch (error) { response = { jsonrpc: "2.0", id: envelope.id, error: { code: -32000, message: error instanceof Error ? error.message : "DSH conversation is unavailable" } }; }
+            if (generation === this.connectionGeneration && this.ws === socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "host.rpc", envelope: response }));
+          })();
         }
       });
 
@@ -1073,7 +1090,7 @@ export class RuntimeBridge {
 /** The public services used by the host adapter; no host internals are patched. */
 export interface CordisLikeContext {
   get?(name: string): unknown;
-  on?(event: string, listener: (...args: any[]) => any): () => void;
+  on?(event: string, listener: (...args: any[]) => any, options?: { global?: boolean }): () => void;
   agents?: {
     get?(sessionId: string): DshAgentHandle | undefined;
     list?(): DshAgentHandle[];

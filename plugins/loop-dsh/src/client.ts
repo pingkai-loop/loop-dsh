@@ -1,3 +1,5 @@
+import { loopReferenceUrl } from "./resource-links.js";
+export { loopReferenceUrl } from "./resource-links.js";
 import { createElement as h, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { ConnectionView } from "./connection-ui.js";
@@ -83,6 +85,7 @@ type LocaleKey = keyof typeof en;
 type Call = <T>(endpoint: string, payload?: object, signal?: AbortSignal) => Promise<T>;
 interface PanelProps { t: (key: LocaleKey) => string; call: Call }
 interface ClientContext {
+  inputTriggers: { registerSource(source: CatalogSource): () => void };
   effect(setup: () => (() => unknown) | undefined, label?: string): unknown;
   locale: { register(namespace: string, values: object): () => void; bind(namespace: string): (key: LocaleKey) => string };
   slots: {
@@ -276,7 +279,7 @@ export function LoopPanel({ t, call }: PanelProps) {
   const { connected, label } = connectionPresentation(view);
   const delivery = syncDeliveryPresentation(status?.bridgeStatus);
   const localOnlyCount = Object.values(status?.config.sessionSyncModes ?? {}).filter(mode => mode === "local_only").length;
-  const visibleError = error || view?.login.error || status?.connectionError;
+  const visibleError = error || view?.login.error || status?.connectionError || status?.modelCatalogError;
   return h("section", { "aria-label": t("title"), style: { maxWidth: 720, padding: 20, fontSize: 15, lineHeight: 1.6 } },
     h("h2", null, t("title")),
     h("p", null, t("description")),
@@ -326,14 +329,6 @@ export function loopReferenceAddress(address: string): { dshSessionId: string; p
   } catch { return; }
 }
 
-export function loopReferenceUrl(origin: { serverUrl: string; workspaceId: string }, path: string): string {
-  const base = new URL(origin.serverUrl);
-  if (!/^https?:$/.test(base.protocol) || base.username || base.password || base.search || base.hash || !origin.workspaceId || !path.startsWith("/mentions/")) throw new Error("Invalid Loop resource origin");
-  const prefix = `${base.pathname.replace(/\/+$/, "")}/w/${encodeURIComponent(origin.workspaceId)}/mentions/`;
-  const url = new URL(`${base.origin}${prefix}${path.slice("/mentions/".length)}`);
-  if (!url.pathname.startsWith(prefix) || url.search || url.hash) throw new Error("Invalid Loop resource reference");
-  return url.href;
-}
 
 interface ReferencePanelProps extends PanelProps {
   useTabInfo(): { tab: { navigation: { address: string }; signal: AbortSignal; actions: {
@@ -358,7 +353,49 @@ function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): React
   return h("p", { role: error ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, error ? `${t("resourceUnavailable")} ${error}` : t("openingResource"));
 }
 
-export const inject = ["slots", "locale", "connection", "sidebarRightTabs"];
+interface CatalogCandidate { name: string; value: string; description?: string; hint?: string }
+interface CatalogSource {
+  trigger: "@" | "/";
+  name: string;
+  order: number;
+  candidates(session: { sessionId: string }, request: { query: string; quoted?: boolean; drilled?: boolean; signal: AbortSignal }): Promise<CatalogCandidate[]>;
+  onPick(pick: { candidate: CatalogCandidate; session: { sessionId: string } }): { insert: { source: string; ref: string; label: string; appearance: "session" | "skill"; clipboardText: string } };
+  codec: { clipboardText(ref: string): string; serialize(ref: string, signal: AbortSignal): Promise<string> };
+}
+
+/** Public composer references carry stable IDs; each occurrence is independent,
+ * so mentioning several Agents never overwrites an earlier selection. */
+export function createCatalogSource(kind: "agents" | "knowledge", call: Call): CatalogSource {
+  const source = kind === "agents" ? "Loop Agents" : "Loop Knowledge";
+  const trigger = kind === "agents" ? "@" : "/";
+  return {
+    trigger, name: source, order: 26,
+    async candidates(_session, request) {
+      if (request.quoted) return [];
+      const rawQuery = request.query.trim();
+      // Match the displayed prefix as well as the resource name, including /loo.
+      const query = /^l(?:o(?:o(?:p)?)?)?$/i.test(rawQuery) ? "" : rawQuery.replace(/^loop\s*(?:·\s*|\s+)/i, "");
+      const page = await call<import("./catalog.js").CatalogPage>("catalog", { kind, query }, request.signal);
+      request.signal.throwIfAborted();
+      const entries = page.entries.map(entry => ({
+        name: `Loop · ${entry.name}`, description: entry.description, hint: entry.id,
+        value: JSON.stringify({ kind, identity: page.identity, entry }),
+      }));
+      if (page.hasMore && entries.length) entries[entries.length - 1]!.hint = "More matches: type a more specific name / 继续输入名称可查找更多结果";
+      return entries;
+    },
+    onPick({ candidate }) {
+      return { insert: { source, ref: candidate.value, label: candidate.name,
+        appearance: kind === "agents" ? "session" : "skill", clipboardText: `${trigger}${candidate.name}` } };
+    },
+    codec: {
+      clipboardText: ref => `${trigger}Loop · ${(JSON.parse(ref) as import("./catalog.js").CatalogReference).entry.name}`,
+      serialize: (ref, signal) => call<string>("catalog-reference", { reference: JSON.parse(ref) }, signal),
+    },
+  };
+}
+
+export const inject = ["slots", "locale", "connection", "sidebarRightTabs", "inputTriggers"];
 export function apply(ctx: ClientContext): void {
   const namespace = "loopDsh.connection";
   ctx.effect(() => ctx.locale.register(namespace, { en, zh }), "loop-dsh: dictionaries");
@@ -368,6 +405,9 @@ export function apply(ctx: ClientContext): void {
     if (!result.ok) throw new Error(result.error.message);
     return result.value as T;
   };
+  for (const kind of ["agents", "knowledge"] as const) {
+    ctx.effect(() => ctx.inputTriggers.registerSource(createCatalogSource(kind, call)), `loop-dsh: ${kind} input source`);
+  }
   ctx.slots.inject("settings.section", () => ctx.slots.register({
     name: "settings.section", id: "loop-dsh", order: 35, label: () => t("title"),
     locale: namespace, inject: () => ({ call }),

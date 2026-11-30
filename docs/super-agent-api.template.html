@@ -56,6 +56,7 @@
 <p>准备官方 DSH、可访问的 Loop Server，以及在该工作区有权创建或复用 Machine / Agent 的人类账号。下面使用正式插件包；<code>/absolute/...</code> 均替换成真实路径。</p>
 <h3><span class="step">1</span>把插件安装到实际使用的 DSH Profile</h3>
 <p><strong>DSH Desktop：</strong>打开 <strong>Plugins</strong> 页面，选择 <strong>Add plugin</strong>，输入插件包的绝对路径，点击 <strong>Install</strong> 后选择 <strong>Enable now</strong>。Desktop Profile 由桌面应用管理，不能用独立 CLI 修改它。</p>
+<p>升级已有插件后，完全退出并重新打开 DSH，让宿主重新加载新包的入口；在 Plugins 页面确认版本和运行状态。若升级时仍提示旧入口文件不存在，先完成这次重启，再检查加载结果。</p>
 <p>Web / headless 使用已有 Profile 的名称，通过公有 CLI 安装：</p>
 <pre><code>dsh plugin --profile &lt;web-or-headless-profile&gt; add /absolute/loop-dsh.tgz</code></pre>
 <p>启动或重启对应 Web / headless Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>下方 Loop 配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
@@ -85,7 +86,7 @@
 <tr><td>升级 headless Loop</td><td>Settings 的升级入口或 <code>loop-dsh upgrade --dsh-home /absolute/dsh-home</code> 委托原生 <code>loop upgrade</code>；正式包提供已校验的本地归档，原生更新器负责实例校验、备份、重启和回滚。Electron 承载的 Loop Desktop Daemon 使用 Desktop 更新器。</td></tr>
 <tr><td>断开插件</td><td><code>loop-dsh disconnect --dsh-home /absolute/dsh-home</code> 撤销 OAuth、清绑定并禁用 attach；共享 Daemon 和 Machine 的 <code>servers.yaml</code> 不被删除。</td></tr>
 </tbody></table>
-<p>插件检查五项原生能力：<code>host-session-admission</code>、<code>durable-local-turns</code>、<code>local-execution-epochs</code>、<code>machine-connect-recovery</code>、<code>source-session-routing</code>。缺失时界面提示升级，升级完成后等兼容的新实例就绪再接入。managed binary 的未知或较新版本不会被旧包自动降级。原生更新器负责安全识别当前实例；无法证明服务归属的平台场景会明确拒绝，不能当作已覆盖。</p>
+<p>插件检查<a href="#runtime">本机 Runtime 桥接所需的原生能力</a>。缺失时界面提示升级，升级完成后等兼容的新实例就绪再接入。managed binary 的未知或较新版本不会被旧包自动降级。原生更新器负责安全识别当前实例；无法证明服务归属的平台场景会明确拒绝，不能当作已覆盖。</p>
 <p>连接时插件内部只交换一次 Machine 连接令牌；若保存阶段中断，复用该次固定结果恢复。Daemon 正在退出时等待 draining 结束后再复用或启动。用户无需重填连接令牌，也不应在 Agent 的业务参数中携带这些内部凭据。</p>
 </section>
 
@@ -102,6 +103,8 @@
 </section>
 
 <section id="discovery"><h2>发现 API 与读懂结果</h2>
+<p><strong>按需发现，逐步加载。</strong>默认上下文只保留身份、当前会话和能力入口。DSH 使用原生 MCP 按需加载：先通过 <code>mcp__loop__load_tools</code> 加载需要的工具，下一步获得完整接口定义。<code>loop_exec</code> 提供实时 help 和 schema；<code>loop_guide</code> 可按需读取 <code>discovery</code>、<code>resources</code>、<code>collaboration</code>、<code>delivery</code>、<code>errors</code> 中一个主题。无需为普通本地任务先读取所有指南或遍历整个 Loop 工作区。</p>
+<p>DSH 的 <code>@</code> 搜索 Loop Agent，<code>/</code> 搜索知识库；它们在使用时查询目录，选中后携带稳定资源 ID。已有引用和回执可直接作为后续操作的定位依据，名称只用于展示和首次发现。</p>
 <p>在<strong>已经由 Daemon 授权的 DSH 回合</strong>中，使用插件提供的 <code>loop_exec</code> 工具。它把当前会话凭据传给子进程，不污染全局 Shell。下面先给出 DSH 实际调用参数：</p>
 <pre><code>{"argv":["--help"]}
 {"argv":["task","create","--input-schema"]}
@@ -157,6 +160,7 @@ JSON</code></pre>
 </section>
 
 <section id="messages"><h2>消息、私聊与精确回复</h2>
+<p>消息作者由服务端依据当前 Agent 身份自动记录，<code>content</code> 是消息正文。作者记录和正文里的落款是不同内容；用户指定精确正文时，保留其原文。已有 DM 的 <code>agentParticipant</code> 表示当前 Agent 是否参与：主人可见的 DM 不等于 Agent 自己的私聊，即使双方目录显示同一个收件人。</p>
 <p>MCP 的 raw tool name 是 <code>message_send</code>。DSH 的工具名可能显示为 <code>mcp__loop__message_send</code>；以实际工具清单为准。下列是 <code>tools/call</code> 的 JSON-RPC 请求，不是在普通 Shell 中直接执行的命令。</p>
 <pre><code>{
   "jsonrpc": "2.0", "id": 1, "method": "tools/call",
@@ -211,6 +215,7 @@ JSON</code></pre>
 // 在宿主工具中修改 document.json，保留原节点；以下版本值来自刚才的读取结果。
 {"argv":["kb","write"],"input":{"documentId":"doc_example","title":"插件回归计划","contentJSONFile":"/absolute/work/document.json","baseVersion":7,"epoch":2}}</code></pre>
 <p><code>contentVersion</code> 对应写入的 <code>baseVersion</code>，同时传 <code>epoch</code>。发生版本冲突后重新读取；写入后回读正文和节点，不能仅依据模型声称“保留了全文”。</p>
+<p>导出文档时，<code>contentFile</code> 保存 Markdown 或文本，<code>contentJSONFile</code> 保存精确 JSON 快照；两个文件应使用不同路径。相对路径以当前会话工作目录为基准，导出后可由宿主文件工具读取。大型正文可以通过文件传递，避免一次塞入模型上下文。</p>
 <p>知识源、托管文件和云文档是不同对象。<code>kb upload</code> / <code>propose</code> / <code>commit</code> 的分支及确认规则以各自 schema 为准。分享时发送规范链接；发送链接不会给收件人增加权限，也不应为了分享而复制不可见正文。</p>
 <h3>知识源、文件与可恢复请求</h3>
 <pre><code>{"argv":["kb","list"],"input":{}}
@@ -328,16 +333,20 @@ try {
 <tr><td><code>GET /api/internal/runtimes/deepseek-harness/status</code></td><td>读 attached、hostVersion、protocolVersion、capabilities、activeStreams、daemonCapabilities、serverConnection 与 localTurnSync 的 pending/failed/lastError。serverConnection.state 为 connected / connecting / disconnected / revoked / unknown。Daemon 实例 ID 从 receipt 或 welcome 读取。</td></tr>
 <tr><td><code>GET …/bindings?agentId=…</code></td><td>返回 <code>{bindings:[...]}</code>；包含 agentId、loopScopeKey、dshSessionId、syncMode 及可选 target/scopeId/cwd；关联状态另含 association、associationGeneration、confirmedSourceSequence。</td></tr>
 <tr><td><code>POST …/bindings</code></td><td><code>agentId</code>、<code>dshSessionId</code>，可选 loopScopeKey、target、scopeId、title、cwd、syncMode；返回 <code>{binding:...}</code>。这是当前 Daemon 注册的写方法。</td></tr>
-<tr><td><code>POST …/local-turns</code></td><td>serverUrl、workspaceId、<code>agentId</code>、<code>dshSessionId</code>、target、<code>role:user|assistant</code>、content、clientMessageId；可选 title/cwd/syncMode/retry；源事件携带 sourceSequence 与当时的 associationGeneration，序号 0 不可省略。原始绝对 cwd 不可改写。202 表示持久排队；已送达的重放返回规范消息回执。</td></tr>
+<tr><td><code>POST …/local-turns</code></td><td>serverUrl、workspaceId、<code>agentId</code>、<code>dshSessionId</code>、<code>role:user|assistant</code>、content、clientMessageId；位置由 <code>conversation</code> 或显式 target 表达，两者不可同时指定；可选 title/cwd/syncMode/retry。源事件携带 sourceSequence 与当时的 associationGeneration，序号 0 不可省略。原始绝对 cwd 不可改写。202 表示持久排队；已送达的重放返回规范消息回执。</td></tr>
+<tr><td><code>GET …/catalog</code></td><td>查询 <code>kind=agents|knowledge|models</code>，可选 query、cursor；返回 entries、hasMore、nextCursor，模型目录另可带 hostedStatus。使用当前已附着 Agent 的身份查询；未连接返回 409，目录暂不可用返回 502。只提供目录元数据，不创建模型回合，也不把整个目录注入 prompt。</td></tr>
 <tr><td><code>POST …/bindings/association/resolve</code></td><td>serverUrl、workspaceId、agentId、dshSessionId 和 typed association。只读解析 Task 链接/编号或 Project 链接；Project 未选频道时返回 title，target/scopeId 为空；可选 linkedChannels 列出可发送的关联频道，省略时按空列表处理。空列表仅表示当前没有可选频道，不能据此确认关联。选择具体关联频道后再返回规范目标，供用户确认。</td></tr>
 <tr><td><code>POST …/bindings/association</code></td><td>相同身份，加 expectedGeneration、confirmedSourceSequence 与 association；null 解除关联。必须使用预览解析出的规范 ID 与明确目标；确认水位由宿主读取，最小 -1。成功返回更新 binding；旧 generation 拒绝，旧消息不转投新目标。</td></tr>
 <tr><td><code>POST …/bindings/replies/validate</code></td><td>serverUrl、workspaceId、agentId、dshSessionId、clientInputId；由宿主 pre-step 调用，只传来源元数据。Daemon复核订阅、主人和实时服务权限，返回 valid:true；409/retryable:false 为终态，503/retryable:true 保留原 queued 输入。</td></tr>
 <tr><td><code>GET …/attach</code></td><td>升级 WebSocket；外层多路复用帧承载每个 session 的 JSON-RPC。</td></tr>
-<tr><td><code>POST …/sessions/attach</code></td><td>serverUrl、workspaceId、agentId、dshSessionId、cwd。为已存在本地 DSH root 会话申请当前 Agent 的工具授权；成功返回 <code>{attached:true,dshSessionId,loopScopeKey}</code>，不返回原始凭据。</td></tr>
+<tr><td><code>POST …/sessions/attach</code></td><td>serverUrl、workspaceId、agentId、dshSessionId、cwd，可选 <code>modelSelection:{modelProfileId?,model?}</code>。省略 modelSelection 保留原选择，显式空对象选择宿主默认模型。为已存在本地 DSH root 会话申请当前 Agent 的工具授权；成功返回 <code>{attached:true,dshSessionId,loopScopeKey}</code>，不返回原始凭据。</td></tr>
 <tr><td><code>POST …/sessions/release</code></td><td>使用相同身份与会话字段释放工具授权；成功返回 <code>attached:false</code>。不删除 DSH 会话或停止共享 Daemon。</td></tr>
 <tr><td><code>POST …/sessions/turn</code></td><td>只传 serverUrl、workspaceId、agentId、dshSessionId、turnId、phase=start/end；子会话还传 parentDshSessionId 和最多 16 级 ancestorDshSessionIds。start 返回 opaque executionId；end 必须带匹配 executionId。没有正文或模型提供的权限字段。</td></tr>
 </tbody></table>
-<p><code>daemonCapabilities</code> 是本地 executable 的能力，当前插件要求 host-session-admission、durable-local-turns、local-execution-epochs、machine-connect-recovery、source-session-routing。它与下方 host.hello 的宿主 <code>capabilities</code> 不同。启动前可用 <code>loop --version -f json</code> 读取原生能力，运行后以当前 receipt 的认证 status 为准。</p>
+<p><code>daemonCapabilities</code> 是本地 executable 的能力，当前插件要求 @@DAEMON_CAPABILITIES@@。此清单由插件源码生成。它与下方 host.hello 的宿主 <code>capabilities</code> 不同。启动前可用 <code>loop --version -f json</code> 读取原生能力，运行后以当前 receipt 的认证 status 为准。</p>
+<h3>模型选择与请求</h3>
+<p><code>catalog?kind=models</code> 返回模型 ID、可选 profile ID、wireApi、contextWindow、inputModalities 和已有的兼容性声明。选择器据此展示可用模型；上游密钥和自定义 provider headers 留在 Daemon。模型请求使用 <code>/api/internal/runtimes/deepseek-harness/models/v1</code> 下与 wireApi 对应的原生路由。</p>
+<p>这些请求除 control token 外，还需要当前 Process 的 Bearer，以及准确的 <code>X-Loop-Host-Session-ID</code>、<code>X-Loop-Model-Profile-ID</code>（托管模型为空）、<code>X-Loop-Model-ID</code>、<code>X-Loop-Model-Session-ID</code>（实际请求的 DSH Session）。宿主适配器从已授权会话取得这些能力，不能让模型自行构造凭据。Daemon 每次请求复核当前授权，转发前移除本地控制头；其他 Session 的 Bearer 不能借用该绑定。切换模型保留原 Process、工具和投递归属，已发出的请求使用其原快照。</p>
 <h3>当前执行轮次：只有生命周期元数据</h3>
 <p>公开的 DSH <code>agent/pre-step</code> 钩子在模型与工具前等待 start 回执。相同 live turn 重复 start 续租，保持同一 executionId；租期两分钟，活跃回合每 30 秒及每次 loop_exec 前续租。每次工具调用通过私有子进程环境传入自己的 ID，Daemon 核对实际 Process 授权及 DSH 会话后填入原生执行上下文。业务 JSON 不接收 epoch、owner 或 token。</p>
 <p>父、子和并行后代即使共享同一 Agent 业务身份，也有独立执行轮次。完成、取消、释放、断线或撤权使旧轮次失效；迟到的旧 end 不能清除新轮次。真正丢失的 start ACK 最多残留到有界租期结束，不能声称即时撤销。续租失败时需要当前执行证明的知识操作拒绝，普通本地聊天仍可继续。</p>
@@ -348,14 +357,16 @@ try {
   "dshHome": "/absolute/dsh-home",
   "localTurnSync": {
     "serverUrl": "https://loop.example.com", "workspaceId": "ws_example",
-    "agentId": "agt_example", "localOnlySessions": ["private-session-1"]
+    "agentId": "agt_example", "ownerMemberId": "mbr_owner",
+    "localOnlySessions": ["private-session-1"]
   },
   "capabilities": [
     "session.open", "session.prompt.idempotent", "session.input-status",
     "session.input-surfaced", "session.cancel", "session.interrupt",
-    "session.event", "session.status", "subagent.lifecycle"
+    "session.event", "session.status", "subagent.lifecycle", "host.conversation.resolve"
   ]
 }</code></pre>
+<p><code>ownerMemberId</code> 来自 OAuth bootstrap 的绑定结果，用于固定同步来源的归属者，不能由模型选择或用于冒名。支持双向工作区映射的宿主声明 <code>host.conversation.resolve</code>：Daemon 以 <code>host.rpc</code> 封装 JSON-RPC <code>conversation.resolve</code>，传 serverUrl、workspaceId、agentId、ownerMemberId、scopeId、dshSessionId 及可选 channelId、channelName、title；宿主通过公开接口准备空会话，回传 <code>{dshSessionId,cwd,hostWorkspaceId?,hostWorkspaceName?}</code>。该交换不执行模型、不传正文或凭据，随后继续原有 session/open 和投递流程。</p>
 <pre><code>{
   "type": "session.rpc",
   "streamId": "stream_example",
@@ -388,6 +399,7 @@ try {
 <tr><td><a href="../plugins/loop-dsh/src/daemon-manager.ts">src/daemon-manager.ts</a></td><td>收据探测、共享实例复用、随包 SHA-256 归档安装、子进程环境清理和升级。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/runtime-bridge.ts">src/runtime-bridge.ts</a></td><td>外层 WS / 内层 RPC、真实 SessionManager 适配、输入幂等、取消和事件投影。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/host-runtime-services.ts">src/host-runtime-services.ts</a></td><td>在 Agent 的 Cordis scope 中配置系统指令、模型、MCP 与 loop_exec，保持其他本地会话隔离。</td></tr>
+<tr><td><a href="../plugins/loop-dsh/src/model-catalog.ts">src/model-catalog.ts</a></td><td>向 DSH 原生模型选择器注册 Loop 模型元数据；请求使用当前会话授权，上游密钥留在 Daemon。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/local-session-admission.ts">src/local-session-admission.ts</a></td><td>通过公开 runMaintenance 在输入唤醒前安装工具；活跃会话重连恢复、有限重试，以及会话树空闲后的授权释放。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/local-turn-sync.ts">src/local-turn-sync.ts</a></td><td>真实 DSH 本地回合监听、synced/local_only、持久消息 ID 和 origin echo fencing。</td></tr>
 <tr><td><a href="../plugins/loop-dsh/src/cli.ts">src/cli.ts</a> · <a href="../plugins/loop-dsh/src/config.ts">src/config.ts</a></td><td>用户控制面命令、原子配置、profile 对齐与安全状态投影。</td></tr>
@@ -408,14 +420,17 @@ await service.start();
 <p>实际插件的 <code>apply</code> 已完成上述组合。<code>sessionController.resolveAgent</code> 返回 <code>{agent|error}</code>；插件保留 Daemon 指定的 session ID，使用公开 <code>create/resume</code> API，并在会话持久化 <code>sessions.flush</code> 后才确认输入。重启后从 inbox 与 transcript 重建 queued / surfaced / terminal 状态。外部宿主若自行实现 <code>HostSessionAdapter</code>，需要正确落实这些行为；不能以空实现返回成功。</p>
 <p>模型、MCP、系统指令与 <code>loop_exec</code> 挂载到对应 Agent 的 Cordis scope，不修改全局 <code>process.env</code>。流式输出来自 <code>agent/assistant-stream</code>，持久事件包括 <code>user/message</code>、<code>assistant/message</code>、tool call/result 和 <code>turn/end</code>。取消使用公开 <code>agent.cancel(..., {keepInbox})</code> 并等待空闲；不能把取消 promise 返回误当作模型已经停止。</p>
 <p>Loop 入站会话由 Daemon 的 session/open 安装工具。本地输入通过公开 <code>agent/inbox/inserted</code> 通知取得 <code>runMaintenance</code> 门控，等待先前释放结束并完成 <code>sessions/attach</code> 后，宿主才捕获本轮工具。创建时已有输入、重连时仍有工作的会话也会安装；仅加载空闲历史不分配授权。root 及其子会话都空闲且无待处理输入后释放，之后的新输入可再次接入。绑定、历史和回复订阅保留。失败有界重试并显示状态，普通 DSH 聊天仍可继续。子 agent 继承父会话已有的受限工具能力，使用自身 cwd，不另发一份业务身份。</p>
+<p>上述空闲释放只针对插件自己申请的本地接入。Daemon 为 Loop 入站或订阅回复恢复的会话由原有 Process 管理生命周期；插件复用其工具，不因一次 inbox 通知或维护结束就接管、释放它。</p>
+<p>默认上下文保留身份、当前角色和必要约束，以及简短的能力发现入口。Agent 可以按目标查询 <code>loop_exec</code> 帮助或 schema、加载需要的 MCP 工具，或用 <code>loop_guide</code> 读取一个相关主题。频道成员、知识库正文、全部资源目录和完整工具 schema 不会预先塞进每个 Session；<code>@</code>、<code>/</code> 选择只提供用户选中的资源引用。模型目录只服务于 DSH 的模型选择器，也不作为提示词注入。托管模型的请求兼容性由 MaaS 既有声明提供，经 Daemon 传给宿主适配器；Agent 无需自行修改传输参数。</p>
 <p>验收时仍要检查真实会话工具目录、一次 Exec/MCP 调用及服务端效果回读；登录成功、HTTP attach 回执或本地同步成功都不能代替这些证据。</p>
-<p><code>host-default</code> 由已附着的 DSH 宿主提供默认模型；宿主仍需要有效的模型配置。没有 live attachment 的 managed payload 必须有显式 provider。OAuth 重连保留既有 Agent 模型设置，不能悄悄覆盖为 host-default。</p>
+<p><code>host-default</code> 由已附着的 DSH 宿主提供默认模型；宿主仍需要有效的模型配置。普通 Loop Agent 配置为 <code>host-default</code> 时也可继承宿主选择的 Loop 模型，模型请求仍以该 Agent 自己的 Process 身份执行，并由服务端复核其当前主人和模型授权；这不会授予 Super Agent 的业务权限。没有 live attachment 的 managed payload 必须有显式 provider。OAuth 重连保留既有 Agent 模型设置，不能悄悄覆盖为 host-default。</p>
+<p>模型选择器查询 Loop 的可用配置，实际模型请求仍通过 Daemon。已有会话切换模型时只替换该 Process 的模型资源，保留会话、消息投递和工具授权；已发出的请求保持原配置。每次请求由 Loop 重新确认当前权限，上游密钥不会传给 DSH。模型的上下文容量应来自实际配置或供应商元数据；上下文压缩失败时，应检查模型容量与宿主预留预算，不应虚增容量或跳过压缩检查。</p>
 </section>
 
 <section id="sessions"><h2>会话、同步与恢复</h2>
 <table><thead><tr><th>流向</th><th>处理方式</th><th>验收重点</th></tr></thead><tbody>
 <tr><td>Loop → DSH</td><td>Daemon 查 binding，发 session/open 与 prompt。输入带 <code>source.kind="loop-runtime"</code>。</td><td>真实输入进入正确会话，模型/工具可用，消息回到准确 target。</td></tr>
-<tr><td>DSH 本地 → Loop</td><td>synced 会话的真实 user/assistant 回合经 local-turns；默认无目标时可落到归属者与 Agent 的 DM。</td><td>使用稳定 clientMessageId；回读规范消息，不因为 transcript 事件重放而重复上传。</td></tr>
+<tr><td>DSH 本地 → Loop</td><td>synced 会话的真实 user/assistant 回合经 local-turns；工作区对应频道，会话对应话题。默认或未分配工作区的会话对应无频道会话。</td><td>使用稳定 clientMessageId；回读规范消息，不因为 transcript 事件重放而重复上传。</td></tr>
 <tr><td>local_only</td><td>会话保持本机；不上传本地内容。</td><td>业务库中没有该回合；切换后不偷偷补传旧历史。</td></tr>
 <tr><td>防回声</td><td>插件跳过 loop-runtime 来源；服务端使用 OriginAgentFenceID 防止再唤醒原 Agent。</td><td>可以唤醒明确提及的同事，原 Agent 不形成自激循环。</td></tr>
 <tr><td>重连与重启</td><td>重读最新 daemon receipt、重新 attach；durable binding 和输入状态协助恢复。</td><td>旧 socket 不关闭新连接，旧流回调不污染新 session，不重复业务副作用。</td></tr>
@@ -428,12 +443,13 @@ await service.start();
 <p>准确回复订阅只接受准确话题、Task 或 DM，不接受整个频道；新话题由原生 prepare 明确建立后再预留。它绑定发起调用的本地 host-admitted 根 DSH 会话，保留该会话的 cwd，不修改 Agent 主会话绑定。当前子 Agent 仍可发送业务消息，但不能请求 follow-replies；系统会明确拒绝，不会把子 Agent 的回复错误送到父会话。具体工具选项须以当前 MCP schema 为准。</p>
 <p><code>local_only</code> 关闭本地聊天的自动同步。显式业务调用仍会向 Loop 发送执行所需参数，例如 kb ask 的问题、写入文档的正文或 message_send 的内容；它不代表离线模式。执行轮次证明本身只传身份和生命周期元数据，不复制原始聊天作为 Human 触发消息。</p>
 <p><code>local_only</code> 即使 Daemon 离线也先保存，发送前会再次检查隐私模式和连接身份。延迟的 local-turns 请求不能把已有 local_only 改回 synced；需要显式更新 binding。Daemon 负责持久上传队列，插件不再维护第二份上传数据库；不能把本地 transcript 当成已送达 Loop，也不能假定切回 synced 会补传旧历史。</p>
-<p>新宿主在 <code>host.hello.localTurnSync</code> 提交 <code>{serverUrl, workspaceId, agentId, localOnlySessions}</code>，其中列表是当前私密 DSH 会话 ID。上传请求同时固定 server、workspace、Agent 与 target。无既有目标时用 <code>dm:@&lt;ownerMemberId&gt;</code>；归属者 memberId 来自 bootstrap context，不能误用 Agent 自己的 binding.memberId。</p>
+<p>新宿主在 <code>host.hello.localTurnSync</code> 提交 <code>{serverUrl, workspaceId, agentId, ownerMemberId, localOnlySessions}</code>，其中列表是当前私密 DSH 会话 ID。上传请求固定 server、workspace、Agent，并用 <code>conversation</code> 表示位置：<code>{}</code> 建立无频道会话，<code>{hostWorkspace:{id,name}}</code> 将 DSH 工作区映射到当前 Loop 工作区内的频道，<code>{scopeId}</code> 继续已绑定会话。首次匹配名称，后续按 ID 路由，双方改名不改变绑定。Loop 服务端决定同名频道是否可以复用或加入；不可访问时创建带后缀的新频道。旧客户端省略 conversation 时保留原 DM 兼容路径。</p>
 <pre><code>POST /api/internal/runtimes/deepseek-harness/local-turns
 {
   "serverUrl": "https://loop.example.com", "workspaceId": "ws_example",
   "agentId": "agt_example", "dshSessionId": "local-session-1",
-  "cwd": "/absolute/project", "target": "dm:@owner_member_id",
+  "cwd": "/absolute/project",
+  "conversation": {"hostWorkspace": {"id": "dsh-workspace-id", "name": "项目"}},
   "role": "user", "content": "本地输入", "clientMessageId": "stable-message-1",
   "syncMode": "synced", "sourceSequence": 0, "associationGeneration": 0
 }
@@ -441,9 +457,10 @@ await service.start();
 HTTP 202
 {"synced":false,"queued":true,"syncMode":"synced","binding":{...}}</code></pre>
 <p><strong>202 只确认本地持久排队。</strong>必须等待服务端规范消息回读才算送达；完成后的相同请求重放返回 200、<code>synced:true</code>、<code>replayed:true</code> 与原 messageId。<code>status.localTurnSync</code> 提供 pending / failed 与脱敏 lastError。相同 clientMessageId 不能改写正文或目标。</p>
+<p>在 Daemon 接受前，插件对临时失败保留内存中的原消息顺序和 ID，以有上限的退避间隔继续重试并显示等待状态。此阶段不等于持久排队；关闭 DSH 前未获接受的请求不能据此宣称已同步。连接身份或隐私变化时取消原待处理请求，不转投其他身份。</p>
 <p>Daemon 重启后等待当前宿主重新握手、核对身份与隐私后才重放；断开期间不发送。网络错误、5xx 与 429 退避重试；权限或参数等终态失败保留未送正文，用同一请求加 <code>retry:true</code> 显式重试。切到 local_only 会取消并清除未送内容，已经被服务端接受的消息不会因此撤回。队列达到 512 条、8 MiB 总量或单条 256 KiB 上限会报错并保留原未送数据。旧客户端省略 server/workspace 字段时仍走同步兼容路径。</p>
-<p>本地会话使用 Daemon 返回的 <code>loopScopeKey</code>，与 <code>dshSessionId</code> 和原始 cwd 一起保存。把 scope key 当作不透明标识，不自行拼接或解析其格式。更新模式保留原 scope 与目录，恢复同一会话不得换目录。把本地消息投影到 Agent DM 不会抢占 Agent 的主执行会话，也不让最新本地会话自动接走其他入站消息。</p>
-<p>入站恢复先匹配精确 loopScopeKey；按 conversation scopeId 回退时必须只有一个 synchronized DSH session，多个候选不会猜测。Agent-wide 入站使用明确的主 root。默认 local sync 投影不等于对任意本地会话建立遥控入口；需要按实际 native sessionMode 与绑定验收，不能假设在 DM 回复就一定继续刚才的本地会话。</p>
+<p>本地会话使用 Daemon 返回的 <code>loopScopeKey</code>，与 <code>dshSessionId</code> 和原始 cwd 一起保存。把 scope key 当作不透明标识，不自行拼接或解析其格式。更新模式保留原 scope 与目录，恢复同一会话不得换目录。自动映射只将精确绑定的话题送回原本地会话，不抢占 Agent 的主执行会话。</p>
+<p>入站恢复先匹配精确 loopScopeKey；按 conversation scopeId 回退时必须只有一个 synchronized DSH session，多个候选不会猜测。未映射的 Loop 频道话题会通过 DSH 公开接口创建或复用工作区及会话；工作区目录位于本机默认目录下，以频道 ID 保持稳定。无频道会话进入 DSH 默认目录，不创建占位频道。插件只准备空会话与位置，执行和投递继续走原生 Daemon/Runtime 流程。Agent-wide 入站仍使用明确的主 root。</p>
 </section>
 
 <section id="errors"><h2>错误处理与排障</h2>
@@ -451,9 +468,11 @@ HTTP 202
 <table><thead><tr><th>现象</th><th>检查顺序</th></tr></thead><tbody>
 <tr><td>daemonRunning=true，attached=false</td><td>DSH 是否加载插件；CLI 与 DSH 的 stateDir 是否一致；enabled、binding、插件日志与 host.hello 是否正常。</td></tr>
 <tr><td>attach 后立即断开</td><td>control token 是否来自当前实例；是否错误携带 Origin；协议版本与 required capabilities 是否匹配。</td></tr>
+<tr><td>本地对话已完成，但 Loop 暂未收到</td><td>本地完成与同步成功是两个状态。连接暂时不可用时，保持 DSH 打开，插件会保留顺序并自动重试；Daemon 接收后由其持久队列负责投递。尚未被 Daemon 接收的等待项只在内存中，本地记录仍保留，不能把它当作已送达。权限或版本错误需要按连接面板提示处理。</td></tr>
 <tr><td>Agent 在线但请求没有模型输出</td><td>真实 DSH session 是否建立；provider/model、API base URL 与密钥是否属于同一供应商配置；MCP/Exec session 服务注入；模型错误和事件是否正常上报。兼容网关的密钥误投默认官方地址可能表现为 401。</td></tr>
 <tr><td>Exec 拒绝</td><td>是否位于授权回合；token 文件是否仍有效；server/agent 路径绑定；服务端资源实时权限。不要用 OAuth token 补救。</td></tr>
 <tr><td>名称或简称匹配多个资源</td><td>可结合目录信息、相关授权搜索或向用户澄清来确定目标。查询得到多个可能结果时，分别标明来源，不把某个候选当作确定答案；修改资源前应解决影响操作结果的目标歧义。</td></tr>
+<tr><td>清单缺项，或把一页结果当成全部资源</td><td><code>hasMore</code> 和 <code>nextCursor</code> 表示还有未读取的结果，<code>totalCount</code> 不等于已经读取的条目数。完整盘点或确认资源不存在时，应继续读取剩余页。读取完整与交付完整是两件事：用户需要全部记录时，可以直接列出，也可以交付完整文件并附简短摘要；省略条目或抽样不能称为完整清单。只需局部查询或摘要时可以提前结束，但应说明覆盖范围。</td></tr>
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
 <tr><td>invalid thread identifier</td><td>话题目标的格式不正确，不代表没有回复或没有权限。使用频道历史或发送回执中的 threadReplyTarget，不要把完整消息 ID 随意拼到频道名称后面。</td></tr>

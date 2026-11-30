@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 
 import { type ConfigStore, type HostSyncMode, normalizeSyncMode } from "./config.js";
-import type { DaemonReceipt } from "./daemon-manager.js";
+import { DaemonDrainingError, type DaemonReceipt } from "./daemon-manager.js";
+import { WorkspaceNotReadyError, type LocalWorkspace } from "./workspace-routing.js";
 import { type CordisLikeContext, type SessionRuntimeContext, LOOP_RUNTIME_SOURCE_KIND } from "./runtime-bridge.js";
 
 export type SessionAssociation = { kind: "task"; taskId: string } | { kind: "project"; projectId: string; channelId: string };
@@ -10,9 +11,14 @@ export type SessionAssociationPreview = SessionAssociationSelection & { target?:
 export type ResolvedSessionAssociation = SessionAssociation & { target: string; scopeId: string; title?: string };
 
 export interface HostSessionBinding {
+  conversationOpeningId?: string;
+  hostWorkspaceId?: string;
+  hostWorkspaceName?: string;
+  channelId?: string;
   /** Existing native journal metadata; also identifies the origin of displayed resource references. */
   syncServerUrl?: string;
   syncWorkspaceId?: string;
+  syncOwnerMemberId?: string;
   agentId: string;
   loopScopeKey: string;
   scopeId?: string;
@@ -56,6 +62,7 @@ export interface UpsertBindingInput {
 }
 
 export interface LocalTurnSyncInput {
+  conversation?: { scopeId?: string; channelId?: string; hostWorkspace?: { id: string; name: string } };
   agentId: string;
   dshSessionId: string;
   cwd?: string;
@@ -84,10 +91,13 @@ export interface LocalTurnSyncResponse {
 }
 
 export interface LocalTurnSyncClientOptions {
+  getWorkspace?: (sessionId: string, cwd?: string) => LocalWorkspace;
   configStore: ConfigStore;
   resolveReceipt: () => Promise<DaemonReceipt | null> | DaemonReceipt | null;
   fetchImpl?: typeof fetch;
   onError?: (error: Error) => void;
+  /** Internal retry timing seam; not persisted product configuration. */
+  retryDelaysMs?: readonly number[];
   getSessionContext?: (sessionId: string) => SessionRuntimeContext | undefined;
 }
 
@@ -128,22 +138,37 @@ function extractMessageText(data: Record<string, unknown> | undefined): string {
  * `/api/internal/runtimes/deepseek-harness/{bindings,local-turns}` on `loop daemon`.
  */
 export class LocalTurnSyncClient {
+  private readonly getWorkspace?: LocalTurnSyncClientOptions["getWorkspace"];
   private readonly configStore: ConfigStore;
   private readonly resolveReceipt: () => Promise<DaemonReceipt | null> | DaemonReceipt | null;
   private readonly fetchImpl: typeof fetch;
   private readonly onError: (error: Error) => void;
   private readonly getSessionContext?: (sessionId: string) => SessionRuntimeContext | undefined;
+  private readonly retryDelaysMs: readonly number[];
+  private readonly syncFailures = new Map<string, { identity: string; messageId?: string; error: string }>();
   private bindingIdentity = "";
   private readonly associationGenerations = new Map<string, number>();
   private readonly associationMutations = new Set<string>();
   private bindingRevision = 0;
 
   constructor(options: LocalTurnSyncClientOptions) {
+    this.retryDelaysMs = options.retryDelaysMs?.length ? options.retryDelaysMs : [500, 1_000, 2_000, 4_000, 8_000, 30_000];
+    this.getWorkspace = options.getWorkspace;
     this.configStore = options.configStore;
     this.getSessionContext = options.getSessionContext;
     this.resolveReceipt = options.resolveReceipt;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.onError = options.onError ?? ((error) => console.warn(`[loop-dsh] ${error.message}`));
+  }
+
+  get lastSyncError(): string | undefined {
+    const config = this.configStore.read();
+    for (const [sessionId, failure] of this.syncFailures) {
+      if (failure.identity !== this.identity() || config.enabled === false || config.sessionSyncModes[sessionId] === "local_only") {
+        this.syncFailures.delete(sessionId);
+      } else return failure.error;
+    }
+    return undefined;
   }
 
   private async requireReceipt(): Promise<DaemonReceipt> {
@@ -358,11 +383,18 @@ export class LocalTurnSyncClient {
     // Agent's session even while its transient runtime context is still absent.
     // Read all owners for this exact source, not only the selected SuperAgent.
     const sourceBindings = binding ? await this.listBindings(undefined, input.dshSessionId) : [];
-    if (binding && (input.agentId !== binding.agentId || !isLocalSourceSession(binding.agentId, input.dshSessionId, sourceBindings, this.getSessionContext?.(input.dshSessionId)))) {
+    const sourceOwned = () => {
+      const context = this.getSessionContext?.(input.dshSessionId);
+      if (isLocalSourceSession(binding!.agentId, input.dshSessionId, sourceBindings, context)) return true;
+      if (!input.conversation || !sourceBindings.length || sourceBindings.some(item => item.agentId !== binding?.agentId)) return false;
+      return context ? context.agentId === binding?.agentId && context.serverUrl === binding?.serverUrl && context.workspaceId === binding?.workspaceId :
+        sourceBindings.every(item => item.syncServerUrl === binding?.serverUrl && item.syncWorkspaceId === binding?.workspaceId);
+    };
+    if (binding && (input.agentId !== binding.agentId || !sourceOwned())) {
       return { synced: false, syncMode: effectiveMode };
     }
     let target = input.target?.trim();
-    if (!target && binding?.ownerMemberId) {
+    if (!input.conversation && !target && binding?.ownerMemberId) {
       const existing = sourceBindings.find(item => item.dshSessionId === input.dshSessionId);
       target = existing?.target || `dm:@${binding.ownerMemberId}`;
     }
@@ -374,7 +406,7 @@ export class LocalTurnSyncClient {
       current.binding?.workspaceId !== config.binding?.workspaceId ||
       current.binding?.ownerMemberId !== config.binding?.ownerMemberId ||
       current.connectionGeneration !== config.connectionGeneration ||
-      (binding && !isLocalSourceSession(binding.agentId, input.dshSessionId, sourceBindings, this.getSessionContext?.(input.dshSessionId)))) {
+      (binding && !sourceOwned())) {
       return { synced: false, syncMode: current.sessionSyncModes[input.dshSessionId] ?? effectiveMode };
     }
     const clientMessageId = input.clientMessageId?.trim() || `dsh-local-${randomUUID()}`;
@@ -389,7 +421,8 @@ export class LocalTurnSyncClient {
           Accept: "application/json",
         },
         body: JSON.stringify({
-          ...(target && binding && binding.agentId === input.agentId ? { serverUrl: binding.serverUrl, workspaceId: binding.workspaceId } : {}),
+          ...((target || input.conversation) && binding && binding.agentId === input.agentId ? { serverUrl: binding.serverUrl, workspaceId: binding.workspaceId } : {}),
+          conversation: input.conversation,
           agentId: input.agentId,
           dshSessionId: input.dshSessionId,
           cwd: input.cwd,
@@ -430,23 +463,56 @@ export class LocalTurnSyncClient {
     const pendingAssistant = new Map<string, { input: LocalTurnSyncInput; identity: string }>();
     const queues = new Map<string, Promise<void>>();
     let disposed = false;
+    const retryWaiters = new Set<() => void>();
     const enqueue = (input: LocalTurnSyncInput) => {
-      const identity = () => {
-        const config = this.configStore.read();
-        return JSON.stringify([config.connectionGeneration, config.binding?.serverUrl, config.binding?.workspaceId, config.binding?.agentId, config.binding?.ownerMemberId]);
-      };
+      const identity = () => this.identity();
       const acceptedIdentity = identity();
+      let conversationPrepared = false;
       const next = (queues.get(input.dshSessionId) ?? Promise.resolve()).then(async () => {
         for (let attempt = 0; !disposed && identity() === acceptedIdentity; attempt++) {
-          try { await this.syncLocalTurn(input, () => !disposed && identity() === acceptedIdentity); return; }
+          const config = this.configStore.read();
+          if (config.enabled === false || config.sessionSyncModes[input.dshSessionId] === "local_only") return;
+          try {
+            if (this.getWorkspace && !conversationPrepared) {
+              const bindings = await this.listBindings(undefined, input.dshSessionId);
+              const existing = bindings.find(item => item.agentId === input.agentId);
+              if (existing?.scopeId && ((existing.conversationOpeningId && existing.conversationOpeningId !== input.clientMessageId) || !isLocalSourceSession(input.agentId, input.dshSessionId, bindings, this.getSessionContext?.(input.dshSessionId)))) {
+                input.conversation = { scopeId: existing.scopeId };
+              } else if (existing?.conversationOpeningId) {
+                input.conversation = existing.hostWorkspaceId ? { hostWorkspace: { id: existing.hostWorkspaceId, name: existing.hostWorkspaceName! } } : {};
+              } else if (!existing?.target) {
+                const workspace = this.getWorkspace(input.dshSessionId, input.cwd);
+                input.conversation = workspace.kind === "standalone" ? {} : { hostWorkspace: { id: workspace.id, name: workspace.name } };
+              }
+            }
+            conversationPrepared = true;
+            await this.syncLocalTurn(input, () => !disposed && identity() === acceptedIdentity);
+            if (this.syncFailures.get(input.dshSessionId)?.messageId === input.clientMessageId) this.syncFailures.delete(input.dshSessionId);
+            return;
+          }
           catch (error) {
-            const retryable = error instanceof LocalSyncError ? error.retryable : error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
-            if (!retryable || attempt >= 5) throw error;
-            await new Promise<void>(resolve => setTimeout(resolve, Math.min(500 * 2 ** attempt, 8_000)));
+            const retryable = error instanceof LocalSyncError ? error.retryable : error instanceof DaemonDrainingError || error instanceof WorkspaceNotReadyError || error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
+            if (!retryable) throw error;
+            if (attempt === 5) {
+              const message = `DSH session ${input.dshSessionId} is waiting to sync to Loop. Keep DSH open; syncing will retry automatically when the connection or workspace is ready. Your local messages are retained.`;
+              this.syncFailures.set(input.dshSessionId, { identity: acceptedIdentity, messageId: input.clientMessageId, error: message });
+              this.onError(new Error(message));
+            }
+            // Keep this same ordered input until the daemon accepts it. After
+            // acceptance its existing durable outbox owns delivery/recovery.
+            await new Promise<void>(resolve => {
+              const done = () => { clearTimeout(timer); retryWaiters.delete(done); resolve(); };
+              const timer = setTimeout(done, this.retryDelaysMs[Math.min(attempt, this.retryDelaysMs.length - 1)]!);
+              timer.unref();
+              retryWaiters.add(done);
+            });
           }
         }
       }).catch((error: unknown) => {
-        this.onError(new Error(`Local session ${input.dshSessionId} could not sync to loop daemon: ${error instanceof Error ? error.message : String(error)}`));
+        if (disposed || identity() !== acceptedIdentity) return;
+        const message = `DSH session ${input.dshSessionId} could not sync to Loop: ${error instanceof Error ? error.message : String(error)}. Your local conversation is retained. Check Loop access and connection settings.`;
+        this.syncFailures.set(input.dshSessionId, { identity: acceptedIdentity, messageId: input.clientMessageId, error: message });
+        this.onError(new Error(message));
       });
       queues.set(input.dshSessionId, next);
       void next.then(() => { if (queues.get(input.dshSessionId) === next) queues.delete(input.dshSessionId); });
@@ -571,6 +637,6 @@ export class LocalTurnSyncClient {
       }
 
     });
-    return () => { disposed = true; unsubscribe(); localTurnActive.clear(); loopOwnedTurns.clear(); pendingAssistant.clear(); queues.clear(); };
+    return () => { disposed = true; unsubscribe(); for (const done of retryWaiters) done(); this.syncFailures.clear(); localTurnActive.clear(); loopOwnedTurns.clear(); pendingAssistant.clear(); queues.clear(); };
   }
 }

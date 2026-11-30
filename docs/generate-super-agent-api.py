@@ -181,6 +181,13 @@ def build(loop: Path, template: Path) -> str:
         body += schema_fields(schema) + schema_detail("完整 MCP 输入 Schema", schema)
         body += '<p class="source-path">调用：tools/call → params.name=' + escaped(name) + '，params.arguments 使用上方 Schema。</p>'
         mcp_cards.append(f'<details class="api" id="mcp-{escaped(name)}"><summary><b>{escaped(name)}</b><span>{escaped(MCP_TITLES.get(name,name))}</span></summary><div class="api-body">{body}</div></details>')
+    manager = (template.parent.parent / "plugins/loop-dsh/src/daemon-manager.ts").read_text()
+    capability_match = re.search(r"export const REQUIRED_DAEMON_CAPABILITIES = (\[[^\]]+\]) as const;", manager)
+    if not capability_match:
+        raise ValueError("Cannot read the plugin's required daemon capabilities")
+    capabilities = json.loads(capability_match.group(1))
+    if not capabilities or len(set(capabilities)) != len(capabilities):
+        raise ValueError("Invalid required daemon capability list")
     result = template.read_text()
     replacements = {
         "@@ACTION_COUNT@@": str(len(audit)),
@@ -188,6 +195,7 @@ def build(loop: Path, template: Path) -> str:
         "@@DOMAIN_OPTIONS@@": "".join(f'<option value="{escaped(d)}">{escaped(d)} · {escaped(DOMAINS.get(d,d))}</option>' for d in sorted(by_domain)),
         "@@ACTION_CARDS@@": "\n".join(cards),
         "@@MCP_CARDS@@": "\n".join(mcp_cards),
+        "@@DAEMON_CAPABILITIES@@": "、".join(f"<code>{escaped(c)}</code>" for c in capabilities),
     }
     for key, value in replacements.items():
         if result.count(key) != 1:

@@ -226,6 +226,11 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
   const localClosures: string[] = [];
   const bridge = new RuntimeBridge({
     resolveReceipt: () => receipt,
+    resolveConversation: async (request, assertCurrent) => {
+      assertCurrent();
+      assert.equal(request.scopeId, "incoming-thread");
+      return { dshSessionId: request.dshSessionId, cwd: "/host/default" };
+    },
     resolveLocalTurnSync: () => ({ serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] }),
     onLocalSessionClosed: id => { assert.ok(closedSessions.includes(id)); assert.equal(bridge.getSessionContext(id), undefined); localClosures.push(id); },
     hostAdapter: {
@@ -263,6 +268,13 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     assert.equal(bridge.currentDaemonInstanceId, "inst-bridge-1");
     assert.equal(bridge.isConnected, true);
     assert.deepEqual(receivedHello?.localTurnSync, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] });
+    assert.ok((receivedHello?.capabilities as string[]).includes("host.conversation.resolve"));
+    activeHostSocket!.send(JSON.stringify({ type: "host.rpc", envelope: { jsonrpc: "2.0", id: "location-1", method: "conversation.resolve", params: { scopeId: "incoming-thread", dshSessionId: "incoming-session" } } }));
+    await waitForFrames(() => inboundFrames.some(frame => frame.type === "host.rpc"));
+    const location = inboundFrames.find(frame => frame.type === "host.rpc")!.envelope as { id: string; result: unknown };
+    assert.equal(location.id, "location-1");
+    assert.deepEqual(location.result, { dshSessionId: "incoming-session", cwd: "/host/default" });
+    assert.equal(promptExecutions, 0, "location preparation must not dispatch a model turn");
 
     const sendRpc = (id: string, method: string, params: Record<string, unknown>, streamId = "stream-1") => {
       activeHostSocket!.send(

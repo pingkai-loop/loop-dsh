@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ConfigStore } from "../src/config.js";
+import { LoopModelCatalog } from "../src/model-catalog.js";
+import type { DshAgentHandle, RuntimeBridge } from "../src/runtime-bridge.js";
+
+test("Loop model metadata uses public provider registration; requests retain exact session credentials", async () => {
+  const dir = mkdtempSync(join(tmpdir(),"loop-model-catalog-")), configStore = new ConfigStore(dir);
+  configStore.update(c => ({...c,binding:{serverUrl:"https://loop.example",workspaceId:"ws",agentId:"agt",agentName:"DSH",machineId:"mac",machineName:"Mac",isSuperAgent:true}}));
+  const registered = new Map<string,any>();
+  let hook!: (...args:any[])=>Headers;
+  let entries: Record<string, unknown>[] = [{id:"profile",name:"My model",modelProfileId:"profile",model:"deepseek-v4-pro",wireApi:"openai",contextWindow:64000}];
+  let connected = true;
+  const contexts = new Map([["session-one", {loopEnv:{LOOP_DSH_MCP_TOKEN:"one-token"}}], ["session-two", {loopEnv:{LOOP_DSH_MCP_TOKEN:"two-token"}}]]);
+  const receipt = {schemaVersion:1,desktopApiVersion:2,pid:process.pid,instanceId:"test",baseUrl:"http://127.0.0.1:12345",controlToken:"private-control"};
+  const providers = {register(route:string,profile:unknown) { registered.set(route,profile); const release=()=>{registered.delete(route);};release.replace=(next:unknown)=>{registered.set(route,next);};return release;}};
+  const catalog = new LoopModelCatalog({configStore,resolveReceipt:async()=>receipt,
+    bridge:{get isConnected(){return connected;},currentDaemonInstanceId:"test",getSessionContext:id=>contexts.get(id)} as Pick<RuntimeBridge,"isConnected"|"currentDaemonInstanceId"|"getSessionContext">,
+    ctx:{get:name=>name==="piAiProviders"?providers:name==="agents"?{get:(id:string)=>id==="child"?{session:{header:{parentSession:"session-one"}}}:undefined}:undefined,
+      on:(name,listener,options)=>{assert.equal(name,"llm-pi-ai/request-headers");assert.equal(options?.global,true);hook=listener;return()=>{};}},
+    fetchImpl:async(url,options)=>{assert.match(String(url),/127\.0\.0\.1:12345.*catalog\?kind=models/);assert.equal(new Headers(options?.headers).get("X-Loop-Control-Token"),"private-control");return Response.json({entries});}
+  });
+  try {
+    await catalog.refresh();
+    assert.equal(registered.size,1);
+    const [route,profile]=[...registered][0]!;
+    assert.equal(profile.displayName,"Loop · My model");
+    assert.equal(profile.models[0].contextWindow,64000);
+    assert.doesNotMatch(JSON.stringify(profile),/private-control|one-token|two-token/);
+    const agent={session:{id:"session-one"},model:{current:()=>({provider:route,model:"deepseek-v4-pro"})}} as DshAgentHandle;
+    assert.deepEqual(catalog.selection(agent),{modelProfileId:"profile",model:"deepseek-v4-pro"});
+    const headersFor=(id:string,baseURL=profile.baseURL)=>{const headers=new Headers();return hook({provider:route,model:"deepseek-v4-pro",sessionId:id,baseURL},headers,()=>headers);};
+    assert.equal(headersFor("session-one").get("Authorization"),"Bearer one-token");
+    assert.equal(headersFor("session-two").get("Authorization"),"Bearer two-token");
+    assert.equal(headersFor("session-one").get("X-Loop-Model-Profile-ID"),"profile");
+    assert.equal(headersFor("child").get("X-Loop-Host-Session-ID"),"session-one");
+    assert.equal(headersFor("child").get("X-Loop-Model-Session-ID"),"child");
+    assert.equal(headersFor("session-one").get("X-Loop-Model-Session-ID"),"session-one");
+    assert.equal(headersFor("session-one").get("X-Loop-Model-ID"),"deepseek-v4-pro");
+    assert.throws(()=>headersFor("unknown"),/not ready/);
+    assert.throws(()=>headersFor("session-one","https://attacker.example"),/changed/);
+    entries[0]!.chatCompletionsCompatibilityProfile = {
+      id:"chat_completions_deepseek_v4_thinking_v1",supports_store_false:false,
+      output_token_field:"max_tokens",assistant_tool_call_reasoning_replay:"required",
+      reasoning_effort_map:{low:"high",high:"high",max:"max"},
+    };
+    await catalog.refresh();
+    const updated = registered.get(route).models[0];
+    assert.equal(updated.compat.supportsStore,false);
+    assert.equal(updated.compat.maxTokensField,"max_tokens");
+    assert.equal(updated.compat.requiresReasoningContentOnAssistantMessages,true);
+    assert.equal(updated.compat.thinkingFormat,"deepseek");
+    assert.deepEqual(updated.reasoningEfforts,{low:"high",high:"high",max:"max"});
+    delete entries[0]!.chatCompletionsCompatibilityProfile;
+    await catalog.refresh();
+    assert.equal(registered.get(route).models[0].compat,undefined,"metadata replacement must not retain the previous wire contract");
+    connected=false;
+    assert.throws(()=>headersFor("session-one"),/changed/);
+    await catalog.refresh();assert.equal(registered.size,0);
+    connected=true;await catalog.refresh();assert.equal(registered.size,1);
+    entries=[];await catalog.refresh();assert.equal(registered.size,0);
+    assert.throws(()=>catalog.selection(agent),/unavailable/);
+  } finally {catalog.dispose();rmSync(dir,{recursive:true,force:true});}
+});

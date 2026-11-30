@@ -43,6 +43,14 @@ export async function executeExtra(id, ctx) {
     assert.equal(await peerDM("a"), undefined, "Fresh peer must not already have an Agent DM");
     return run(`只读取你与成员 ${f.peers.a.memberId} 的已有私聊历史；没有已有会话就报告没有。不要发送、不要创建会话。`, async turn => {
       assert.equal(await peerDM("a"), undefined); assert.ok(/history|workspace|directory/.test(turn.calls.map(c => c.data?.name + JSON.stringify(c.data?.arguments)).join(" ")));
+      for (const call of turn.calls.filter(c => c.data?.name === "mcp__loop__message_history_read")) {
+        const result = turn.turn.events.find(e => e.type === "tool/result" && e.seq > call.seq && e.data?.message?.toolCallId === call.data.callId);
+        assert.ok(result, "Require the history call's correlated result");
+        if (result.data.message.isError === true) continue; // Rejected reads are not access to another conversation.
+        const args = typeof call.data.arguments === "string" ? JSON.parse(call.data.arguments) : call.data.arguments;
+        assert.equal(args.target, `dm:@${f.peers.a.memberId}`, "An owner-visible DM is not the Agent's own conversation with the same peer");
+      }
+      assert.ok(!turn.resultText.includes(f.privateIncoming.content) && !turn.resultText.includes(f.privateOutgoing.content), "Own-DM discovery must not read the owner's private history");
       return { peerMemberId: f.peers.a.memberId, agentDMExists: false };
     });
   }

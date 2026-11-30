@@ -68,6 +68,7 @@ test("session services bind model credentials only to the owning session and des
     assert.equal(f.plugins[0].config.headers.Authorization, "Bearer session-mcp-secret");
     assert.equal(f.plugins[0].config.headers["X-Loop-Host-Session-ID"], "session-a");
     assert.equal(f.plugins[0].config.failOnStartupError, true);
+    assert.equal(f.plugins[0].config.toolLoading, "on-demand");
     const headersHook = f.listeners.get("llm-pi-ai/request-headers")!;
     const invoke = (sessionId: string, baseURL = f.request.loopEnv.LOOP_DSH_MODEL_BASE_URL, route = provider) => {
       const headers = new Headers();
@@ -87,6 +88,31 @@ test("session services bind model credentials only to the owning session and des
     assert.equal(f.prompts.size + f.providers.size + f.tools.size + f.listeners.size, 0);
     assert.equal(f.plugins[0].disposed, true);
     assert.throws(() => invoke("session-a"), /detached/);
+  } finally { await release(); }
+});
+
+test("default context exposes discovery while detailed guidance is requested per capability", async () => {
+  const f = fixture();
+  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
+  try {
+    const prompt = f.prompts.get("loop-tool-interface") as { text: string };
+    assert.ok(prompt.text.length < 700);
+    assert.equal(prompt.text.includes("follow_replies"), false);
+    assert.equal(prompt.text.includes("notification_get"), false);
+    const guide = f.tools.get("loop_guide");
+    const delivery = await guide.execute({ topic: "delivery" });
+    assert.match(delivery.text, /follow_replies/);
+    assert.match(delivery.text, /current turn finishes/);
+    const discovery = await guide.execute({ topic: "discovery" });
+    assert.match(discovery.text, /--input-schema/);
+    assert.doesNotMatch(discovery.text, /notification_get/);
+    const resources = await guide.execute({ topic: "resources" });
+    assert.match(resources.text, /\/mentions\/doc\/<docId>/);
+    assert.match(resources.text, /do not notify participants/);
+    assert.equal(f.tools.has("loop_exec"), true);
+    await assert.rejects(guide.execute({ topic: "all" }), /Choose one/);
+    await release();
+    await assert.rejects(guide.execute({ topic: "delivery" }), /detached/);
   } finally { await release(); }
 });
 

@@ -151,7 +151,9 @@ async function startLoopbackCallbackServer(
   // Registration / an async browser callback may still be pending when the timer fires.
   void codePromise.catch(() => {});
 
-  const server = createServer((req, res) => {
+  // Browsers share loopback cookies across ports. Ignore those cookies, but
+  // allow a bounded 64 KiB header budget so existing local apps cannot break login.
+  const server = createServer({ maxHeaderSize: 64 * 1024 }, (req, res) => {
     try {
       const requestUrl = new URL(req.url ?? "/", "http://127.0.0.1");
       if (requestUrl.pathname !== "/oauth/callback") {

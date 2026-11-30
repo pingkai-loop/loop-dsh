@@ -32,7 +32,7 @@ export class ConnectionUiController {
   private mutation?: string;
   private closed = false;
 
-  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode">) {}
+  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode" | "readCatalog" | "catalogReference">) {}
 
   private async snapshot(): Promise<ConnectionView> {
     return { status: await this.service.getStatus(), login: { ...this.login } };
@@ -80,13 +80,20 @@ export class ConnectionUiController {
     finally { this.mutation = undefined; }
   }
 
-  async handle(endpoint: string, payload: unknown, peer: { principal?: { kind?: string } }): Promise<UiRpcResult> {
+  async handle(endpoint: string, payload: unknown, peer: { principal?: { kind?: string } }, signal?: AbortSignal): Promise<UiRpcResult> {
     if (peer.principal?.kind !== "owner") return { ok: false, error: { code: "loop-dsh/forbidden", message: "Only the DSH owner can manage the Loop connection", details: {} } };
     if (this.closed) return { ok: false, error: { code: "loop-dsh/closed", message: "Loop plugin has stopped", details: {} } };
     try {
       if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Expected an object request");
       const input = payload as Record<string, unknown>;
       switch (endpoint) {
+        case "catalog": {
+          if ((input.kind !== "agents" && input.kind !== "knowledge") ||
+              (input.query !== undefined && (typeof input.query !== "string" || input.query.length > 200)) ||
+              (input.cursor !== undefined && (typeof input.cursor !== "string" || input.cursor.length > 512))) throw new Error("Invalid catalog query");
+          return { ok: true, value: await this.service.readCatalog(input.kind, input.query as string | undefined, input.cursor as string | undefined, signal) };
+        }
+        case "catalog-reference": return { ok: true, value: this.service.catalogReference(input.reference) };
         case "status": return { ok: true, value: await this.snapshot() };
         case "sessions": return { ok: true, value: await this.service.listLocalSessions() };
         case "session-resource-origin": {
