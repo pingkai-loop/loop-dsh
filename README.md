@@ -4,7 +4,8 @@
 
 ## End-to-End Flow
 
-1. **Install Plugin**: Install `loop-dsh.tgz` into DSH (`dsh plugin --profile desktop add ./loop-dsh.tgz` or via DSH Settings -> Plugins). Pure JavaScript/TypeScript package with zero native C/C++ addons.
+1. **Install Plugin**: In DSH Desktop, open **Plugins → Add plugin**, enter the absolute path to `loop-dsh.tgz`, then install and enable it. Desktop manages its own profile. Web/headless users can run `dsh plugin --profile <profile-name> add /absolute/loop-dsh.tgz`. Pure JavaScript/TypeScript package with zero native C/C++ addons.
+   After upgrading an existing plugin, fully quit and reopen DSH so the host reloads the new package entry point. Confirm the installed version and running status on the Plugins page.
 2. **Configure & Sign In via OAuth 2.1 + PKCE**: Open **Settings → Loop**, choose the server and sign in. CLI users can run `loop-dsh login --server-url https://loop.example.com --dsh-home /absolute/dsh-home` against the same host home.
 3. **Provision / Reuse Headless `loop daemon`**:
    - Reuses a compatible live Loop Desktop or `loop daemon` instance via `~/.loop/run/daemon.json`;

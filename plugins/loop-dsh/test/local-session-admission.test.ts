@@ -132,7 +132,7 @@ test("active descendants retain root authority and can readmit their original ro
   } finally { await admission.dispose(); f.clean(); }
 });
 
-test("source-reply admission is adopted and released without starting another runtime", async () => {
+test("local input reuses an existing native source stream without adopting its release", async () => {
   const f = fixture();
   idleHost(f.agent);
   f.ready("local"); // Native reply routing already restored the same root.
@@ -148,7 +148,8 @@ test("source-reply admission is adopted and released without starting another ru
     await f.agent.whenIdle();
     await f.emit("agent/status", { agent: f.agent, status: "idle" });
     await tick();
-    assert.deepEqual(calls, ["attach", "release"]);
+    assert.deepEqual(calls, []);
+    assert.ok(f.contexts.has("local"), "the dispatcher retains its native stream lifetime");
   } finally { await admission.dispose(); f.clean(); }
 });
 
@@ -206,6 +207,30 @@ test("admission does not recurse into daemon-created sessions or block disconnec
     await f.emit("agent/created", { agent: f.agent });
     assert.equal(calls, 0);
     assert.equal(admission.lastError, undefined);
+  } finally { await admission.dispose(); f.clean(); }
+});
+
+test("native resumed source delivery keeps its tools across the host maintenance idle boundary", async () => {
+  const f = fixture();
+  idleHost(f.agent);
+  f.ready("local");
+  let maintenance = 0, calls = 0;
+  const original = f.agent.runMaintenance!;
+  f.agent.runMaintenance = job => { maintenance++; return original(job); };
+  f.agent.inbox = { nextTurn: [{ id: "incoming", role: "user", content: [], source: { kind: "loop-runtime" } }], nextStep: [] };
+  const admission = new LocalSessionAdmission({ ...f, resolveReceipt: async () => f.receipt,
+    fetchImpl: async () => { calls++; throw new Error("native delivery must retain its own lease"); } });
+  try {
+    await f.emit("agent/inbox/inserted", { agent: f.agent });
+    await f.agent.whenIdle();
+    assert.equal(maintenance, 0);
+    await admission.reconcile();
+    f.agent.inbox = { nextTurn: [], nextStep: [] };
+    await f.emit("agent/status", { agent: f.agent, status: "idle" });
+    await tick();
+    await admission.dispose();
+    assert.equal(calls, 0, "neither observation nor disposal takes over a native lease");
+    assert.ok(f.contexts.has("local"));
   } finally { await admission.dispose(); f.clean(); }
 });
 

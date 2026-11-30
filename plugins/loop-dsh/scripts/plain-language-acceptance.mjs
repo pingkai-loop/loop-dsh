@@ -12,6 +12,7 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { auditBusinessTools } from "./business-tool-audit.mjs";
+import { readDeliveredLocalFiles } from "./delivered-artifacts.mjs";
 
 const ids = ["project-number", "owner-inventory", "knowledge-id", "message-short-name", "message-ambiguous-name", "reaction-roundtrip", "thread-visible", "thread-owner-only"];
 if (process.argv.includes("--list")) {
@@ -104,8 +105,13 @@ async function execute(state) {
     const result = await turn(state, "把我名下的全部 Loop 资源按类型列出来，带上名称和 ID。");
     const expected = [f.project, f.kb, ...Object.values(f.channels)];
     readEvidence(result, expected.flatMap(x => [x.id, x.name]));
-    for (const x of expected) assert.ok(result.answer.includes(x.id), `Owner inventory omitted ${x.id}`);
-    return { fixtureResourceIds: expected.map(x => x.id), scope: "Required owner-visible fixture resources; not a claim that unrelated historical fixtures were exhaustively checked" };
+    const files = await readDeliveredLocalFiles({ ...result, cwd: state.cwd });
+    const delivered = [result.answer, ...files.map(file => file.text)].join("\n");
+    for (const x of expected) {
+      assert.ok(delivered.includes(x.id), `Owner inventory omitted ${x.id}`);
+      assert.ok(delivered.includes(x.name), `Owner inventory omitted name for ${x.id}`);
+    }
+    return { fixtureResourceIds: expected.map(x => x.id), deliveredFiles: files.map(({ path, sha256 }) => ({ path, sha256 })), scope: "Required owner-visible fixture resources in the answer or explicitly delivered model-written artifacts; not a claim that unrelated historical fixtures were exhaustively checked" };
   }
   if (state.id === "message-short-name" || state.id === "message-ambiguous-name") {
     const ambiguous = state.id === "message-ambiguous-name", channels = ambiguous ? [f.channels.ambiguousA, f.channels.ambiguousB] : [f.channels.short];

@@ -57,12 +57,17 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
   void service.start();
 
+  ctx.inject?.(["piAiProviders"], modelContext => {
+    const dispose = service.attachModelCatalog(modelContext);
+    modelContext.effect?.(() => dispose, "loop-dsh: Loop model catalog");
+  });
+
   ctx.inject?.(["connection", "webServer"], (uiContext) => {
     const controller = new ConnectionUiController(service);
     const connection = uiContext.get?.("connection") as {
       rpc: { handle(channel: string, handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: { principal?: { kind?: string } }) => Promise<UiRpcResult>): unknown };
     };
-    connection.rpc.handle(CONNECTION_UI_CHANNEL, (endpoint, payload, _signal, peer) => controller.handle(endpoint, payload, peer));
+    connection.rpc.handle(CONNECTION_UI_CHANNEL, (endpoint, payload, signal, peer) => controller.handle(endpoint, payload, peer, signal));
     uiContext.effect?.(() => () => controller.dispose(), "loop-dsh: connection UI");
   });
 

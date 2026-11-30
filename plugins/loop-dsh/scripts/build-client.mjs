@@ -5,7 +5,13 @@ import ts from "typescript";
 // DSH 0.2.3 client modules use the public closure-factory loader. React is
 // resolved from its shared module table; bundling a second React breaks hooks.
 const root = new URL("../", import.meta.url);
-const source = await readFile(new URL("src/client.ts", root), "utf8");
+const clientSource = await readFile(new URL("src/client.ts", root), "utf8");
+// One shared pure URL helper is used by the server-side reference codec too.
+// Inline this explicit browser-safe dependency; React remains host-owned.
+const linksSource = await readFile(new URL("src/resource-links.ts", root), "utf8");
+const source = linksSource + "\n" + clientSource
+  .replace(/^import \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "")
+  .replace(/^export \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");
 const sourceFile = ts.createSourceFile("client.ts", source, ts.ScriptTarget.ES2022, true);
 for (const statement of sourceFile.statements) {
   if (ts.isImportDeclaration(statement) && !statement.importClause?.isTypeOnly &&

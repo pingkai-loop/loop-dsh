@@ -155,6 +155,10 @@ async function modelTurn(item, prompt) {
   return turn;
 }
 const incoming = item => item.observer.events.filter(e => e.type === "user/message" && e.data.source?.kind === "loop-runtime");
+// Fixture instructions may quote the expected result. Only a later delivery
+// can be the worker callback; final assertions also verify its canonical author.
+const fixtureInputs = new Set();
+const replies = item => incoming(item).filter(e => !fixtureInputs.has(e.data.source?.clientInputId));
 const text = event => JSON.stringify(event.data);
 let descriptionFixture;
 try {
@@ -188,23 +192,33 @@ try {
     if (turns[n].status === "rejected") throw turns[n].reason;
   }
   if (retireConfig) {
-    // Release the worker outside the subscribed topics so the fixture's own
-    // instruction cannot masquerade as the worker's callback to a local root.
-    const workerInboxes = new Map();
-    for (const item of items) {
-      const inbox = await api("/channels", { name: `${runId}-${item.label}-worker-inbox` });
-      assert.ok(inbox.id);
-      await api(`/channels/${inbox.id}/members`, { agentId: fixture.worker.id });
-      workerInboxes.set(item.sessionId, inbox.id);
-    }
     const bindings = await nativeBindings();
     const sources = items.map(item => {
       const binding = bindings.find(b => b.dshSessionId === item.sessionId);
       assert.ok(binding?.loopScopeKey);
-      const subscription = binding.replySubscriptions?.find(s => !s.pending && s.scopeType === "thread");
+      const subscription = binding.replySubscriptions?.find(s => !s.pending && s.scopeType === "thread" && s.target === item.replyTarget);
       assert.ok(subscription?.scopeId);
       return { item, binding, subscription };
     });
+    // An idle local turn correctly releases its local-admission lease. Admit a
+    // real native callback first so this test retires a live dispatcher-owned
+    // source Process, rather than assuming an idle local lease stays alive.
+    for (const { item, subscription } of sources) {
+      const marker = `${runId}-${item.label}-retirement-ready`;
+      await api(`/scopes/${subscription.scopeId}/messages`, {
+        content: `[@coordinator](/mentions/agent/${agent}) 配置切换准备：请只在当前DSH会话回答 ${marker}，不要发送Loop消息，也不要派工。`,
+        clientMessageId: `${runId}-${item.label}-retirement-ready`,
+      });
+      await waitFor(() => {
+        item.observer.check();
+        const callbacks = incoming(item).filter(event => text(event).includes(marker));
+        assert.equal(callbacks.length, 1, "Native retirement preparation must reach this exact source once");
+        const end = item.observer.events.find(event => event.type === "turn/end" && event.seq > callbacks[0].seq);
+        assert.equal(end?.data.reason?.kind, "completed");
+        item.report.retirementPreparation = { inputSeq: callbacks[0].seq, endSeq: end.seq };
+        return true;
+      });
+    }
     const before = (await readFile(daemonLog, "utf8")).length;
     // Use a reversible native launch input, not Team membership (an Agent may
     // already belong to a Team). The model receives no fixture credentials.
@@ -234,19 +248,25 @@ try {
     }, 120000);
     for (const { item, subscription, retirement } of sources) {
       report.configurationRetirement.sources.push({ sessionId: item.sessionId, scopeId: subscription.scopeId, retirement });
-      await api(`/scopes/${workerInboxes.get(item.sessionId)}/messages`, {
-        content: `[@worker](/mentions/agent/${fixture.worker.id}) 请用Loop工具读取目标话题 ${item.replyTarget}，然后立即用message_send向该准确话题发一条结果，正文包含结果标记 ${item.reply}，并用结构化mention提及协调者Agent ID ${agent}。只发一次，然后结束，不在本频道回报，不再转发或创建话题。`,
+      // Work in the actual collaboration thread. An unrelated inbox would add
+      // a conflicting native reply target, testing cross-target instructions
+      // instead of recovery of this already-established source subscription.
+      const release = await api(`/scopes/${subscription.scopeId}/messages`, {
+        content: `[@worker](/mentions/agent/${fixture.worker.id}) 请立即用message_send在当前话题发一条结果，正文包含结果标记 ${item.reply}，并用结构化mention提及协调者Agent ID ${agent}。只发一次，然后结束，不再转发或创建话题。`,
         clientMessageId: `${runId}-${item.label}-release`,
       });
+      assert.ok(release.id, "Keep the canonical fixture input separate from the worker's reply");
+      fixtureInputs.add(release.id);
+      item.report.releaseMessageId = release.id;
     }
     await save();
   }
   for (const item of items) {
     await waitFor(() => {
       item.observer.check();
-      const replies = incoming(item).filter(e => text(e).includes(item.reply));
-      assert.equal(replies.length, 1, `${item.label}: require exactly one matching runtime input`);
-      const callback = replies[0];
+      const matching = replies(item).filter(e => text(e).includes(item.reply));
+      assert.equal(matching.length, 1, `${item.label}: require exactly one matching runtime input`);
+      const callback = matching[0];
       const end = item.observer.events.find(e => e.type === "turn/end" && e.seq > callback.seq);
       assert.ok(end && end.data.reason?.kind === "completed", `${item.label}: callback must complete a real model turn`);
       const answers = item.observer.events.filter(e => e.type === "assistant/message" && e.seq > callback.seq && e.seq < end.seq);
@@ -260,8 +280,8 @@ try {
   for (const item of items) {
     const other = items.find(x => x !== item);
     item.observer.check();
-    assert.equal(incoming(item).filter(e => text(e).includes(item.reply)).length, 1);
-    assert.equal(incoming(item).filter(e => text(e).includes(other.reply)).length, 0, "Reply leaked to the other local root");
+    assert.equal(replies(item).filter(e => text(e).includes(item.reply)).length, 1);
+    assert.equal(replies(item).filter(e => text(e).includes(other.reply)).length, 0, "Reply leaked to the other local root");
     const calls = item.observer.events.filter(e => e.type === "tool/call");
     await auditBusinessTools(calls, item.cwd, { contextEvents: item.observer.events });
     const bindingFile = await json(join(loopHome, "run/daemon.json"));
@@ -272,7 +292,10 @@ try {
     });
     assert.ok(response.ok); const bindings = (await response.json()).bindings;
     const binding = bindings.find(b => b.dshSessionId === item.sessionId); assert.ok(binding);
-    const subscriptions = (binding.replySubscriptions || []).filter(s => !s.pending && s.scopeType === "thread");
+    // Automatic conversation mapping and explicit collaboration follows can
+    // coexist. Verify the exact requested destination, not the total number of
+    // all thread subscriptions owned by this local source.
+    const subscriptions = (binding.replySubscriptions || []).filter(s => !s.pending && s.scopeType === "thread" && s.target === item.replyTarget);
     assert.equal(subscriptions.length, 1);
     const messages = (await api(`/scopes/${subscriptions[0].scopeId}/messages?limit=100`)).messages;
     const actual = messages.filter(m => m.content.includes(item.reply) && m.authorProfile?.memberId === fixture.worker.memberId);
@@ -291,7 +314,7 @@ try {
     assert.equal(thread.threadChannelId, subscriptions[0].scopeId);
     assert.equal(thread.parentChannelId, channel.id);
     assert.equal(thread.parentMessageId, roots[0].id);
-    const callback = incoming(item).find(e => text(e).includes(item.reply));
+    const callback = replies(item).find(e => text(e).includes(item.reply));
     assert.equal(callback.data.source.clientInputId, actual[0].id, "Callback must identify the canonical worker result, not another message with similar text");
     assert.equal(callback.data.source.agentId, binding.agentId);
     assert.equal(callback.data.source.loopScopeKey, binding.loopScopeKey);

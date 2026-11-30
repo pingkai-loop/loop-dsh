@@ -60,7 +60,7 @@ export interface HostRuntimeBridgeStatus {
   serverConnection?: { serverUrl?: string; workspaceId?: string; state: "connected" | "connecting" | "disconnected" | "revoked" | "unknown" };
 }
 
-export const REQUIRED_DAEMON_CAPABILITIES = ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"] as const;
+export const REQUIRED_DAEMON_CAPABILITIES = ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] as const;
 const supportsHostRuntime = (capabilities: unknown): boolean => Array.isArray(capabilities) &&
   REQUIRED_DAEMON_CAPABILITIES.every(capability => capabilities.includes(capability));
 
@@ -205,6 +205,7 @@ export async function probeDaemonStatus(
   } catch {
     return null;
   }
+  if (response.status === 429 || response.status >= 500) throw new DaemonDrainingError(receipt);
   if (response.status === 404) throw new DaemonCompatibilityError(receipt);
   if (!response.ok) throw new Error(`The running Loop Daemon rejected discovery (HTTP ${response.status}); check its local authorization and reconnect`);
   let status: HostRuntimeBridgeStatus;
@@ -510,6 +511,7 @@ export interface DaemonManagerOptions {
   fetchImpl?: typeof fetch;
   startupTimeoutMs?: number;
   upgradeTimeoutMs?: number;
+  reconnectGraceMs?: number;
   bundledDaemonDir?: string;
 }
 
@@ -519,9 +521,12 @@ export class DaemonManager {
   private readonly fetchImpl: typeof fetch;
   private readonly startupTimeoutMs: number;
   private readonly upgradeTimeoutMs: number;
+  private readonly reconnectGraceMs: number;
   private readonly bundledDaemonDir: string;
   private spawnedProcess: ChildProcess | null = null;
   private starting: Promise<EnsureDaemonResult> | null = null;
+  private upgrading: Promise<{ ok: true; stdout: string; stderr: string }> | null = null;
+  private observedDaemon?: { configDir: string; unavailableSince?: number };
 
   constructor(options: DaemonManagerOptions) {
     this.configStore = options.configStore;
@@ -529,6 +534,7 @@ export class DaemonManager {
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 15_000;
     this.upgradeTimeoutMs = options.upgradeTimeoutMs ?? 120_000;
+    this.reconnectGraceMs = options.reconnectGraceMs ?? 3_000;
     this.bundledDaemonDir = options.bundledDaemonDir ?? fileURLToPath(new URL("../daemon/", import.meta.url));
   }
 
@@ -569,6 +575,7 @@ export class DaemonManager {
       if (isReceiptProcessAlive(receipt)) throw new DaemonDrainingError(receipt);
       return null;
     }
+    this.observedDaemon = { configDir };
     return { receipt, status };
   }
 
@@ -643,6 +650,9 @@ export class DaemonManager {
   }
 
   async ensureDaemonRunning(artifactHint?: LoopDaemonArtifact, operation: DaemonOperationOptions = {}): Promise<EnsureDaemonResult> {
+    // An update owned by this manager controls the restart. Recovery joins it
+    // instead of competing for the native daemon's single-instance lock.
+    if (this.upgrading) await this.upgrading.catch(() => {});
     assertOperationCurrent(operation);
     if (!this.starting) {
       this.starting = this.startDaemon(artifactHint, operation).finally(() => { this.starting = null; });
@@ -726,7 +736,15 @@ export class DaemonManager {
         // Once drain was observed, an unavailable listener alone is not proof
         // that its single-instance owner has exited. Never start its competitor.
         const alive = draining ? isReceiptProcessAlive(draining) : false;
-        if (!alive) return null;
+        if (!alive) {
+          // A daemon seen alive in this host can be restarting under its native
+          // service/updater. Give that owner a short reattachment window before
+          // taking over crash recovery. Fresh installations have no such delay.
+          const previous = this.observedDaemon;
+          if (!previous || previous.configDir !== this.resolveConfigDir(config)) return null;
+          previous.unavailableSince ??= performance.now();
+          if (performance.now() - previous.unavailableSince >= this.reconnectGraceMs) return null;
+        }
       } catch (error) {
         if (!(error instanceof DaemonDrainingError)) throw error;
         draining = error.receipt;
@@ -772,6 +790,12 @@ export class DaemonManager {
   }
 
   async upgradeDaemon(): Promise<{ ok: true; stdout: string; stderr: string }> {
+    if (!this.upgrading) this.upgrading = this.runUpgrade().finally(() => { this.upgrading = null; });
+    return this.upgrading;
+  }
+
+  private async runUpgrade(): Promise<{ ok: true; stdout: string; stderr: string }> {
+    if (this.starting) await this.starting;
     const config = this.configStore.read();
     const configDir = this.resolveConfigDir(config);
     const childEnv = sanitizeDaemonEnv(this.env, configDir);

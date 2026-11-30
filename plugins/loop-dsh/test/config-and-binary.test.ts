@@ -38,7 +38,7 @@ test("bundled daemon installs offline, preserves reuse order and fails closed on
     const bundle = join(root, "package", "daemon");
     mkdirSync(bundle, { recursive: true });
     const binName = loopBinaryFilename();
-    const bytes = Buffer.from('#!/bin/sh\necho \'{"version":"2.0.0","daemonCapabilities":["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"]}\'\n');
+    const bytes = Buffer.from('#!/bin/sh\necho \'{"version":"2.0.0","daemonCapabilities":["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"]}\'\n');
     const archive = buildTarGz([{ name: binName, content: bytes, mode: 0o755 }]);
     const manifest = { schemaVersion: 1, artifacts: [{ platform: process.platform, arch: process.arch,
       version: "2.0.0", archive: "loop-test.tar.gz", sha256: createHash("sha256").update(archive).digest("hex") }] };
@@ -119,7 +119,7 @@ test("packaged upgrade uses a temporary native helper and waits for capable disc
   writeFileSync(managed, "original running binary", { mode: 0o755 });
   writeFileSync(join(configDir, "run", "daemon.json"), JSON.stringify({ instanceId: "existing-instance", pid: process.pid,
     baseURL: "http://127.0.0.1:43210", controlToken: "local-control" }));
-  const helper = Buffer.from(`#!${process.execPath}\nconst fs=require('node:fs');fs.writeFileSync(process.env.UPGRADE_CAPTURE,JSON.stringify({argv:process.argv.slice(2),binary:process.argv[1],scrubbed:!process.env.LOOP_EXEC_SECRET,managed:fs.readFileSync(process.env.LOOP_CONFIG_DIR+'/bin/loop','utf8')}));\n`);
+  const helper = Buffer.from(`#!${process.execPath}\nconst fs=require('node:fs');setTimeout(()=>fs.writeFileSync(process.env.UPGRADE_CAPTURE,JSON.stringify({argv:process.argv.slice(2),binary:process.argv[1],scrubbed:!process.env.LOOP_EXEC_SECRET,managed:fs.readFileSync(process.env.LOOP_CONFIG_DIR+'/bin/loop','utf8')})),200);\n`);
   const archive = buildTarGz([{ name: "loop", content: helper, mode: 0o755 }]);
   const sha256 = createHash("sha256").update(archive).digest("hex");
   writeFileSync(join(bundle, "loop.tar.gz"), archive);
@@ -127,14 +127,19 @@ test("packaged upgrade uses a temporary native helper and waits for capable disc
     version: "2.0.0", archive: "loop.tar.gz", sha256 }] }));
   const cfg = new ConfigStore(join(root, "state")); cfg.configure({ loopConfigDir: configDir });
   let probes = 0;
+  let probesBeforeUpdate = 0;
   const manager = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle, upgradeTimeoutMs: 2_000,
     env: { ...process.env, UPGRADE_CAPTURE: capture, LOOP_EXEC_SECRET: "must-not-inherit" },
     fetchImpl: (async () => {
+      if (!existsSync(capture)) probesBeforeUpdate++;
       assert.ok(existsSync(capture), "native updater must finish before readiness is reported");
-      return Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ++probes > 1 ? ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"] : [] });
+      return Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ++probes > 1 ? ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] : [] });
     }) as typeof fetch });
   try {
-    assert.equal((await manager.upgradeDaemon()).ok, true);
+    const [upgraded, recovered] = await Promise.all([manager.upgradeDaemon(), manager.ensureDaemonRunning()]);
+    assert.equal(upgraded.ok, true);
+    assert.equal(recovered.reused, true);
+    assert.equal(probesBeforeUpdate, 0, "automatic recovery joins the updater before daemon discovery");
     const execution = JSON.parse(readFileSync(capture, "utf8"));
     assert.equal(execution.managed, "original running binary");
     assert.equal(execution.scrubbed, true);
@@ -153,6 +158,32 @@ test("packaged upgrade uses a temporary native helper and waits for capable disc
     await assert.rejects(manager.upgradeDaemon(), /manifest is missing/);
     assert.equal(readFileSync(managed, "utf8"), "original running binary", "a damaged release never falls back to replacing or launching the old CLI");
   } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("recovery reuses a native restart after an observed daemon temporarily disappears", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-restart-window-"));
+  let publish: NodeJS.Timeout | undefined;
+  try {
+    const cfg = new ConfigStore(join(root, "state"));
+    cfg.configure({ loopConfigDir: join(root, "loop"), autoDownloadBinary: false });
+    const path = join(root, "loop/run/daemon.json");
+    mkdirSync(join(root, "loop/run"), { recursive: true });
+    const receipt = { instanceId: "before", pid: process.pid, baseURL: "http://127.0.0.1:43210", controlToken: "control" };
+    writeFileSync(path, JSON.stringify(receipt));
+    const manager = new DaemonManager({ configStore: cfg, env: { PATH: "" }, bundledDaemonDir: join(root, "absent"), reconnectGraceMs: 1_000,
+      fetchImpl: async () => Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] }) });
+    assert.ok(await manager.inspectRunningDaemon());
+    rmSync(path);
+    publish = setTimeout(() => writeFileSync(path, JSON.stringify({ ...receipt, instanceId: "after" })), 200);
+    const recovered = await manager.ensureDaemonRunning();
+    assert.equal(recovered.receipt.instanceId, "after");
+    assert.equal(recovered.reused, true);
+    assert.equal(recovered.spawnedPid, undefined);
+    assert.equal(existsSync(join(root, "loop/bin/loop")), false, "recovery did not install or spawn a competitor");
+  } finally {
+    if (publish) clearTimeout(publish);
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("bundled manifest selects each of the six published Loop platform archives", () => {

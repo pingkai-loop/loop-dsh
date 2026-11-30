@@ -1,3 +1,4 @@
+import { loopGuides } from "./capability-guide.js";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -59,13 +60,13 @@ export async function configureHostSessionServices(
         ? {
           transport: "streamable-http", serverName: "loop", url: env.LOOP_DSH_MCP_URL,
           headers: { Authorization: `Bearer ${env.LOOP_DSH_MCP_TOKEN}`, "X-Loop-Host-Session-ID": request.sessionId },
-          failOnStartupError: true,
+          failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
         }
         : {
           transport: "stdio", serverName: "loop", command: env.LOOP_DSH_MCP_COMMAND,
           args,
           env: execEnvironment(env), cwd: request.workDir || agent.session.header?.cwd || process.cwd(),
-          failOnStartupError: true,
+          failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
         };
       if (env.LOOP_DSH_MCP_URL) {
         assertLoopbackURL(env.LOOP_DSH_MCP_URL, "Loop MCP");
@@ -118,28 +119,24 @@ export async function configureHostSessionServices(
       assertLoopbackURL(env.LOOP_EXEC_BASE_URL, "Loop Exec");
       const tools = ctx.get("tools");
       const binary = request.loopBinaryPath || join(homedir(), ".loop", "bin", process.platform === "win32" ? "loop.exe" : "loop");
-      disposers.push(prompt.section({ name: "loop-tool-interface", order: 620, interpolate: false, text: [
-        "In DeepSeek Harness, call the loop_exec tool for native Loop CLI actions. Its arguments are one JSON object, not a shell command.",
-        "Loop Exec exposes the server's existing business capabilities, including resources, tasks, knowledge, schedules, and extensions; Loop MCP provides messaging and memory. DSH also has local tools and coordination capabilities. Resource names and IDs belong to the system that owns them; similar tool names do not make those namespaces interchangeable. Use the user's context, earlier receipts, or resource discovery to identify that system. A DSH lookup only describes DSH objects: an empty result does not establish that the referenced Loop resource is missing, already deleted, or requires no action. Choose and combine capabilities according to the goal and resource owner.",
-        "Resource discovery is organized by domain: workspace list discovers people and channels; project, kb, drive, and other domains expose their own resource APIs. A directory search is not an inventory of every resource type. When the user refers to an existing resource, use its domain's discovery capabilities before concluding it is absent or creating a replacement.",
-        "Loop conversation replies are published with the native messaging API. Plain assistant/final text is runtime output: it may be visible as an advisory runtime notice, but it does not send a collaboration message, wake mentioned participants, or establish a delivery receipt. Use message_send for a reply that other Loop participants should receive. Loop Agent IDs identify workspace participants; local DSH list_agents and wait_agent address only DSH subagents.",
-        "For discussion among several Loop Agents, a shared channel thread usually keeps participants and replies together; channel membership APIs can add collaborators when needed and authorized. For a defined assignment to a Loop Agent, a Loop Task usually provides the right owner, progress, execution, and delivery record. Task status, TaskRun outcome, and delivered content are separate facts: a result message or a finished execution does not itself change the Task status. Report the state you verified, and use Task updates when the work should advance. These are common choices, not mandatory workflows; local DSH delegation, Loop Tasks, and Loop conversations serve different purposes.",
-        'Help and schemas are available when you need to discover a capability or check its contract: {"argv":["--help"]}, {"argv":["<domain>","--help"]}, or {"argv":["<domain>","<action>","--input-schema"]}. They are discovery options, not a required sequence for every action.',
-        'Example call shape: {"argv":["workspace","list"],"input":{"kind":"agents","limit":10}}. Examples illustrate interfaces; choose your own plan, tools, and execution order.',
-        "Distinguish confirmed results from information the available interfaces cannot establish. Your access to a resource does not prove another person's access. If a requested check is unavailable, state the uncertainty and consider other supported approaches appropriate to the goal and authorization.",
-        "A name or shortened reference may match several resources. Use resource metadata, relevant authorized searches, or clarification to identify the intended target. If a read returns several plausible results, keep their sources distinct instead of presenting one as certain. Resolve consequential ambiguity before changing a resource.",
-        "Carry verified participant and resource references through delegation and handoffs. A display name is a label, not an identity; do not invent mention IDs. Canonical actor profiles expose the identities of participants such as a Task's creator and assignee, whose roles may differ from the person currently requesting the work.",
-        "When CLI help or instructions show a command followed by a quoted JSON request, put that request directly in input as an object. Keep argv as the domain and action; do not copy shell quotes or escape a second JSON string into argv.",
-        "For actions with a caller-chosen requestId or idempotencyKey, choose a fresh unique key for each new operation and retain the same key and parameters when retrying that operation. Keys can outlive this DSH session; example keys are not reusable defaults. A conflict means that key already identifies different input, not that permission was denied. Check the action's replay contract and existing result before deciding whether a new operation is needed.",
-        "Loop credentials are private to the installed tools. Use the provided Loop MCP tools for messaging, and check loop_exec exitCode before interpreting its output.",
-        "When the user's goal includes a later result, arrange how you will observe it and return it to the requesting chat. A Task creation or start receipt confirms asynchronous handoff only. You can read the result through Loop APIs or arrange automatic delivery; choose according to the goal. Sending the user a progress link alone does not fulfill a request to see the result here.",
-        "Automatic delivery to a local DSH chat has two independent parts: native Watch (notification_get/set) or a structured mention determines whether Loop wakes this Agent; message_send with follow_replies:true on the exact thread, Task or DM selects which local root chat receives the delivered reply. Watch alone does not select this chat, and follow_replies alone does not enable Watch. A channel receipt provides threadReplyTarget. Subscribing on the request that wakes collaborators reserves its route before their replies. Child sessions cannot subscribe for a parent. Preserve verified participant identities in handoffs.",
-        "Incoming Loop replies enter this DSH session's inbox and are processed after its current turn finishes. DSH wait_agent waits for local DSH delegates, not Loop Agents or Tasks; keeping this turn in that wait does not process Loop replies. After arranging asynchronous delivery, you can finish the current turn and continue when the reply arrives, or use Loop's read APIs when a current status or result is needed.",
-        "A Loop reconnect can retire tools captured by a model request already in flight. If a Loop call reports UNKNOWN_TOOL or detached session services, use the current tool list on the next step after reconnection and retry the failed read. Before repeating a write with an uncertain outcome, read its canonical Loop state to avoid duplicate changes. If the tools remain unavailable, report the connection problem and request reconnection; never substitute login credentials or direct HTTP calls.",
-      ].join("\n") }));
+      disposers.push(prompt.section({ name: "loop-tool-interface", order: 620, interpolate: false, text:
+        "Loop manages remote workspace projects, tasks, schedules, knowledge, Agents, people and conversations through loop_exec and on-demand MCP tools. Local files, schedules, goals and subagents belong to DSH; their lookup results do not establish Loop resource state or absence. Discover resources through their owning domain: project, kb, workspace and others expose help/schema as needed. DSH list_agents describes local subagents, not Loop Agents. loop_guide offers optional capability guidance. Choose your workflow; unrelated local tasks need no Loop discovery."
+      }));
+      disposers.push(tools.register({
+        name: "loop_guide",
+        description: "Read optional Loop guidance for one relevant capability: discovery, resources, collaboration, delivery, or errors. Live action contracts remain in loop_exec help and schemas.",
+        parameters: { type: "object", additionalProperties: false, properties: { topic: { type: "string", enum: Object.keys(loopGuides), required: true } } },
+        output: { schema: { type: "object", required: ["text"], properties: { text: { type: "string" } } }, render: (_args: unknown, result: unknown) => [{ type: "text", text: (result as { text: string }).text }] },
+        async execute(value: unknown) {
+          assertActive();
+          const topic = (value as { topic?: unknown })?.topic;
+          if (typeof topic !== "string" || !Object.hasOwn(loopGuides, topic)) throw new Error("Choose one Loop guide topic: discovery, resources, collaboration, delivery, or errors");
+          return { text: loopGuides[topic as keyof typeof loopGuides] };
+        },
+      }));
       disposers.push(tools.register({
         name: "loop_exec",
-        description: 'Call Loop workspace business APIs as this Agent through its Daemon: directory and channel membership, Agent and Task management/delegation, projects and teams, knowledge and documents, files, workflows, scheduled messages (scheduled-message), and extensions. Use the owning system for resource lookup and changes: DSH local tools cannot establish whether a Loop object exists, even when their names or ID formats look similar. Discover available actions or schemas as needed with argv:["--help"], argv:["<domain>","--help"], or argv:["<domain>","<action>","--input-schema"]. Call shape: {"argv":["workspace","list"],"input":{"kind":"humans"}}. Supply input as an object, serialized once for the CLI; no shell quoting or stdin syntax. Without input, argv contains literal CLI arguments. Check exitCode before interpreting stdout; nonzero means failure. Messaging uses Loop MCP tools. Loop decides business permissions.',
+        description: 'Call native Loop business APIs as this Agent. Domains include project (projects), task (assignments), scheduled-message (Loop reminders), kb (knowledge), and workspace (Agents, people, channels). DSH schedule_* tools address local session jobs, not Loop scheduled-message resources. Discover all domains with argv:["--help"], actions with ["<domain>","--help"], and input with ["<domain>","<action>","--input-schema"]. Call {argv:[domain,action],input:{...}} with an object, not quoted JSON. Check exitCode. For complete inventories, follow hasMore/nextCursor and deliver the requested records, inline or in a linked file. Reading all pages does not make an abbreviated answer complete; label summaries and samples as partial. Loop owns permissions; messaging and memory use Loop MCP tools.',
         parameters: { type: "object", additionalProperties: false, properties: {
           argv: { type: "array", required: true, items: { type: "string" }, description: "Literal arguments after loop exec. When input is present, use exactly the command group and action." },
           input: { type: "object", additionalProperties: true, description: "Optional native action request object. Use the live --input-schema. Do not stringify this object or also put JSON in argv." },

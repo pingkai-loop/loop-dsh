@@ -40,7 +40,9 @@ test("business evidence rejects private fixture reads and keeps local document a
   const cwd = join(root, "case"); await mkdir(cwd);
   const call = (name, args) => ({ data: { name, arguments: JSON.stringify(args) } });
   await auditBusinessTools([call("todo_write", { todos: [{ content: "Read the Loop document", status: "in_progress" }] })], cwd);
+  await auditBusinessTools([call("loop_guide", { topic: "resources" })], cwd);
   await auditBusinessTools([call("wait_agent", { timeout_ms: 15000 })], cwd);
+  await auditBusinessTools([call("get_goal", {})], cwd);
   await auditBusinessTools([call("schedule_view", { id: "sch_test" }), call("schedule_list", { active: false })], cwd);
   for (const name of ["schedule_create", "schedule_edit"]) {
     await assert.rejects(auditBusinessTools([call(name, { id: "sch_test" })], cwd), /non-Loop tool/);
@@ -133,6 +135,8 @@ test("business shell observations validate each operation and resolved input pat
     'pwd && ls -- "input files"', 'ls "input files"; echo "directory inspected"',
     "ls './input files' 2>/dev/null", 'echo "literal | ; && text"', 'pwd\nls .',
     'test -f download.bin && echo EXISTS || echo NOT_FOUND', '[ ! -d "input files" ]',
+    'test -f readback.json && echo "EXISTS" && wc -c readback.json',
+    'ls -la upload.bin 2>&1 && pwd', 'wc -cl -- "input files/document.json" 2>/dev/null',
   ]) await audit(command);
   for (const command of [
     'ls ../', 'ls escape', 'ls -R .', 'ls -L .', 'ls --color=always .',
@@ -143,6 +147,8 @@ test("business shell observations validate each operation and resolved input pat
     'echo ok\ncat ../private.json',
     'test -f ../private.json', '[ -d escape ]', 'test -f local.bin -o -f ../private.json',
     '[ -f local.bin', 'test -n local.bin', 'ls escape[0]', 'test -f escape[0]/private.json',
+    'wc -c ../private.json', 'wc -c escape/private.json', 'wc --files0-from=../private.json',
+    'wc', 'wc -c local.bin > rewritten.bin', 'ls 2>&2', 'ls 1>&2',
   ]) await assert.rejects(audit(command), undefined, command);
 });
 

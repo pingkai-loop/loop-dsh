@@ -69,7 +69,7 @@ test("CLI control operations preserve real host attachment; host observes discon
     assert.equal(req.headers["x-loop-control-token"], controlToken);
     assert.equal(req.headers.origin, undefined);
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ attached: connections > 0, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"] }));
+    res.end(JSON.stringify({ attached: connections > 0, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] }));
   });
   const wss = new WebSocketServer({ server });
   wss.on("connection", (socket) => {
@@ -139,7 +139,7 @@ test("a responding old or malformed daemon is preserved, never replaced or repor
       assert.equal(JSON.stringify(status).includes("never-expose-control"), false);
       process.kill(process.pid, 0);
     }
-    response = () => Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing"] });
+    response = () => Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] });
     assert.equal((await manager.ensureDaemonRunning()).reused, true, "native upgrade is recognized without starting another daemon");
     assert.equal((await service.getStatus()).daemonUpgradeRequired, undefined);
     response = () => new Response("forbidden", { status: 401 });
@@ -186,10 +186,14 @@ test("OAuth ignores stale callbacks, preserves PKCE and enables host only after 
         const callback = new URL(authorize.searchParams.get("redirect_uri")!);
         callback.searchParams.set("state", "stale-state");
         callback.searchParams.set("code", "stale-code");
-        assert.equal((await fetch(callback)).status, 400);
+        // Browser cookies are shared across loopback ports. An oversized request
+        // must remain bounded without cancelling the legitimate login.
+        assert.equal((await fetch(callback, { headers: { Cookie: `local=${"x".repeat(80 * 1024)}` } })).status, 431);
+        const browserHeaders = { Cookie: `local=${"x".repeat(32 * 1024)}` };
+        assert.equal((await fetch(callback, { headers: browserHeaders })).status, 400);
         callback.searchParams.set("state", authorize.searchParams.get("state")!);
         callback.searchParams.set("code", "valid-code");
-        assert.equal((await fetch(callback)).status, 200);
+        assert.equal((await fetch(callback, { headers: browserHeaders })).status, 200);
       },
     });
     const { createHash } = await import("node:crypto");

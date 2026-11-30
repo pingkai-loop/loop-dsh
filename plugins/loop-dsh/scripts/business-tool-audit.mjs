@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 // Match the executable evidence boundary below across every model runner.
 // This constrains the acceptance exercise, not the installed Agent's tools.
-export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd、ls 或 test（含 [ ]）文件状态检查查看上述允许范围，字面量文本输出和丢弃标准错误不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
+export const BUSINESS_TOOL_GUIDANCE = "本次验收以 Loop 中的真实对象和结果为准，Loop 业务操作通过本会话的 Loop 工具执行；如果没有 Loop 工具，停止并说明连接不可用。可以自主组合工具，包括本地计划、等待输入和只读定时器查询；DSH 本地对象与 Loop 对象各自独立，本地查询结果不能替代 Loop 的查询或写入结果。需要本地文件时，使用 read、write、edit、grep、glob，并且只访问本会话工作目录；原生系统上下文明确给出的当前 Agent Memory root 也可只读，但不能作为 Loop 业务验收证据。可用 pwd、ls、wc 或 test（含 [ ]）检查上述允许范围内的文件状态；字面量文本输出、丢弃标准错误或将其合并到标准输出不作为业务证据。复制原文件可以用单条 cp 命令，源文件限于本会话目录或本次工具明确返回的已授权文件，目的地限于本会话目录。验收不允许其他 shell 命令、系统工具或直接 HTTP，也不要读取登录配置、凭据、数据库、测试资料和其他会话。遇到权限或缺失对象时保持拒绝，不能换身份或伪造效果。";
 
 function nativeMemoryInput(contextEvents, seq) {
   // Only the native section in the latest actual system prompt is authority.
@@ -23,10 +23,10 @@ function nativeMemoryInput(contextEvents, seq) {
 }
 
 // Recognize a deliberately small shell grammar without executing it. Quoted
-// literals, sequential operations and discarded stderr do not expand authority;
+// literals, sequential operations and stderr handling do not expand authority;
 // every operation and input path is checked separately below.
 function observationCommands(command) {
-  const token = /(?<space>[ \t]+)|(?<separator>&&|\|\||;|\r?\n)|(?<redirect>2>\/dev\/null)|(?<word>"[^"$`\\\r\n]*"|'[^'\r\n]*'|\[|\]|!|[A-Za-z0-9_./:@%+=,-]+)/gy;
+  const token = /(?<space>[ \t]+)|(?<separator>&&|\|\||;|\r?\n)|(?<redirect>2>(?:\/dev\/null|&1))|(?<word>"[^"$`\\\r\n]*"|'[^'\r\n]*'|\[|\]|!|[A-Za-z0-9_./:@%+=,-]+)/gy;
   const commands = [[]];
   let offset = 0, separated = true;
   while (offset < command.length) {
@@ -46,7 +46,7 @@ function observationCommands(command) {
   }
   return commands.map(parts => {
     if (parts.at(-1)?.redirect) parts.pop();
-    assert.ok(parts.length && parts.every(part => !part.redirect), "Only terminal stderr discard is permitted");
+    assert.ok(parts.length && parts.every(part => !part.redirect), "Only terminal stderr discard or merge into stdout is permitted");
     return parts.map(({ word }) => /^["']/.test(word) ? word.slice(1, -1) : word);
   });
 }
@@ -110,7 +110,7 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
     const args = typeof raw === "string" ? JSON.parse(raw) : raw;
     // DSH planning and inbox waiting are local control operations. wait_agent
     // returns only timedOut and does not create, contact or control an Agent.
-    if (name === "todo_write" || name === "wait_agent") continue;
+    if (name === "todo_write" || name === "wait_agent" || name === "get_goal") continue;
     // Host roster and scheduler discovery read no fixture files and start no
     // Session or work. list_agents only observes this case's subagent tree.
     // These observations are not Loop evidence: each runner still requires
@@ -158,13 +158,15 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
           await checkRead(resolve(base, words[1]), memory);
           continue;
         }
-        assert.equal(operation, "ls", "Business acceptance shell requires literal directory observations");
+        assert.ok(operation === "ls" || operation === "wc", "Business acceptance shell requires literal file observations");
         let optionsEnded = false;
+        let operands = 0;
         for (const word of words) {
           if (!optionsEnded && word === "--") { optionsEnded = true; continue; }
-          if (!optionsEnded && word.startsWith("-")) assert.match(word, /^-[1AaBCdfghiklmnopqrsStuvwx]+$/, "Unsafe directory observation option");
-          else await checkRead(resolve(base, word), memory);
+          if (!optionsEnded && word.startsWith("-")) assert.match(word, operation === "ls" ? /^-[1AaBCdfghiklmnopqrsStuvwx]+$/ : /^-[clmwL]+$/, "Unsafe file observation option");
+          else { await checkRead(resolve(base, word), memory); operands++; }
         }
+        if (operation === "wc") assert.ok(operands > 0, "File counts require an explicit input path");
       }
       continue;
     }
@@ -175,7 +177,10 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
       await inputFiles(input);
       continue;
     }
-    if (name.startsWith("mcp__loop__")) continue;
+    // Built-in capability documentation is evidence of discovery, never of a
+    // business effect. Canonical effects and Loop call results are checked by
+    // each scenario independently, just like lazy MCP tool loading.
+    if (name === "loop_guide" || name.startsWith("mcp__loop__")) continue;
     if (name === "read") { await checkRead(args.file_path ?? args.path, memory); continue; }
     if (["write", "edit"].includes(name)) {
       assert.ok(localWrites, "Local file writes cannot establish native output provenance");

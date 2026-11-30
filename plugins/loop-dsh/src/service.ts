@@ -1,3 +1,5 @@
+import { localWorkspace, resolveIncomingConversation } from "./workspace-routing.js";
+import { LoopModelCatalog } from "./model-catalog.js";
 import {
   ConfigStore,
   publicLoopDshConfig,
@@ -37,6 +39,7 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { loopBinaryFilename } from "./daemon-manager.js";
 import { LocalSessionAdmission } from "./local-session-admission.js";
+import { serializeCatalogReference, type CatalogKind, type CatalogPage } from "./catalog.js";
 
 export interface LoopDshServiceOptions {
   stateDir?: string;
@@ -60,6 +63,7 @@ export interface LoopDshStatusSnapshot {
   bridgeConnected: boolean;
   daemonInstanceId?: string;
   connectionError?: string;
+  modelCatalogError?: string;
   localSessionsConnecting?: boolean;
   daemonUpgradeRequired?: boolean;
 }
@@ -87,6 +91,7 @@ export class LoopDshService {
   private lastConnectionError?: string;
   private readonly localSessions?: LocalSessionAdmission;
   private readonly cordisContext?: CordisLikeContext;
+  private modelCatalog?: LoopModelCatalog;
 
   constructor(options: LoopDshServiceOptions = {}) {
     const env = options.env ?? process.env;
@@ -185,6 +190,19 @@ export class LoopDshService {
     }
 
     this.runtimeBridge = new RuntimeBridge({
+      resolveConversation: options.cordisContext ? async (request, assertAttached) => {
+        const original = this.configStore.read().binding;
+        const assertCurrent = () => {
+          assertAttached();
+          const config = this.configStore.read();
+          const current = config.binding;
+          if (this.disposed || config.enabled === false || !current || !original || current.serverUrl !== request.serverUrl || current.workspaceId !== request.workspaceId || current.agentId !== request.agentId || current.ownerMemberId !== request.ownerMemberId || JSON.stringify(current) !== JSON.stringify(original)) throw new Error("Loop connection changed. Reconnect the original workspace to receive this conversation.");
+          if (!request.scopeId || !request.dshSessionId || config.sessionSyncModes[request.dshSessionId] === "local_only") throw new Error("This conversation is unavailable for Loop sync. Check the session's sync setting.");
+        };
+        assertCurrent();
+        const bindings = await this.localTurnSync.listBindings(request.agentId);
+        return resolveIncomingConversation(options.cordisContext!, request, bindings, assertCurrent, options.dshHome);
+      } : undefined,
       resolveReceipt: async () => {
         if (this.disposed || !this.hasHostAdapter) return null;
         const config = this.configStore.read();
@@ -198,6 +216,7 @@ export class LoopDshService {
       dshHome: options.dshHome,
       onLocalSessionClosed: sessionId => { void this.localSessions?.recover(sessionId); },
       onStateChange: ({ connected }) => {
+        void this.modelCatalog?.refresh();
         if (connected) {
           void this.localSessions?.reconcile();
           void this.localTurnSync?.listBindings(this.configStore.read().binding?.agentId).catch(() => {});
@@ -214,6 +233,7 @@ export class LoopDshService {
 
     this.localTurnSync = new LocalTurnSyncClient({
       configStore: this.configStore,
+      getWorkspace: options.cordisContext ? (sessionId, cwd) => localWorkspace(options.cordisContext!, sessionId, cwd) : undefined,
       getSessionContext: (sessionId) => this.runtimeBridge.getSessionContext(sessionId),
       resolveReceipt: async () => {
         const running = await this.daemonManager.inspectRunningDaemon();
@@ -227,6 +247,7 @@ export class LoopDshService {
         ctx: options.cordisContext,
         configStore: this.configStore,
         bridge: this.runtimeBridge,
+        modelSelection: agent => this.modelCatalog?.selection(agent),
         resolveBindings: (sessionId) => this.localTurnSync.listBindings(undefined, sessionId),
         resolveReceipt: async () => (await this.daemonManager.inspectRunningDaemon())?.receipt ?? null,
         fetchImpl: this.fetchImpl,
@@ -242,6 +263,14 @@ export class LoopDshService {
 
   configure(patch: ConfigureLoopDshPatch): LoopDshConfig {
     return this.configStore.configure(patch);
+  }
+
+  attachModelCatalog(ctx: CordisLikeContext): () => void {
+    this.modelCatalog?.dispose();
+    const catalog = new LoopModelCatalog({ ctx, configStore:this.configStore, bridge:this.runtimeBridge,
+      resolveReceipt:async () => (await this.daemonManager.inspectRunningDaemon())?.receipt ?? null, fetchImpl:this.fetchImpl });
+    this.modelCatalog = catalog;
+    return () => { catalog.dispose(); if (this.modelCatalog === catalog) this.modelCatalog = undefined; };
   }
 
   /** Start the host attachment and observe login/disconnect performed by the CLI. */
@@ -299,7 +328,8 @@ export class LoopDshService {
       bridgeConnected: this.runtimeBridge.isConnected,
       daemonInstanceId: this.runtimeBridge.currentDaemonInstanceId,
       localSessionsConnecting: this.localSessions?.connecting,
-      connectionError: this.lastConnectionError ?? (this.localSessions?.connecting ? undefined : this.localSessions?.lastError),
+      connectionError: this.lastConnectionError ?? (this.localSessions?.connecting ? undefined : this.localSessions?.lastError) ?? this.localTurnSync.lastSyncError,
+      modelCatalogError: this.modelCatalog?.lastError,
     };
   }
 
@@ -341,6 +371,33 @@ export class LoopDshService {
 
   async listBindings(agentId?: string): Promise<HostSessionBinding[]> {
     return await this.localTurnSync.listBindings(agentId);
+  }
+
+  private catalogIdentity() {
+    const config = this.configStore.read();
+    if (this.disposed || config.enabled === false || !config.binding || !this.runtimeBridge.isConnected) throw new Error("Connect to Loop before browsing its resources");
+    return { serverUrl: config.binding.serverUrl, workspaceId: config.binding.workspaceId, agentId: config.binding.agentId };
+  }
+
+  async readCatalog(kind: CatalogKind, query = "", cursor = "", signal?: AbortSignal): Promise<CatalogPage> {
+    const identity = this.catalogIdentity();
+    const generation = this.configStore.read().connectionGeneration;
+    const running = await this.daemonManager.inspectRunningDaemon();
+    if (!running || running.receipt.instanceId !== this.runtimeBridge.currentDaemonInstanceId) throw new Error("Loop daemon connection changed; reconnect Loop");
+    const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/catalog?${new URLSearchParams({ kind, query, cursor })}`, {
+      redirect: "error", headers: { "X-Loop-Control-Token": running.receipt.controlToken },
+      signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]),
+    });
+    if (!response.ok) throw new Error(response.status === 404 ? "Update Loop Daemon to restore input catalog support" : `Loop catalog could not be loaded (HTTP ${response.status})`);
+    const page = await response.json() as Omit<CatalogPage, "identity">;
+    if (generation !== this.configStore.read().connectionGeneration || JSON.stringify(identity) !== JSON.stringify(this.catalogIdentity()) ||
+        running.receipt.instanceId !== this.runtimeBridge.currentDaemonInstanceId) throw new Error("Loop connection changed while loading resources; try again");
+    if (!Array.isArray(page.entries) || page.entries.length > 100 || typeof page.hasMore !== "boolean" || (page.hasMore && !page.nextCursor)) throw new Error("Loop returned an invalid catalog page");
+    return { ...page, identity };
+  }
+
+  catalogReference(value: unknown): string {
+    return serializeCatalogReference(value, this.catalogIdentity());
   }
 
   /** Navigation metadata only. Loop's normal browser session authorizes the resource read. */
@@ -425,6 +482,7 @@ export class LoopDshService {
 
   async dispose(options: { stopSpawnedDaemon?: boolean } = {}): Promise<void> {
     this.disposed = true;
+    this.modelCatalog?.dispose();
     // Detach once through the native bridge while per-session cleanup drains.
     // Keeping the attachment alive until every release finishes serializes
     // native shutdown timeouts across all loaded local sessions.

@@ -178,7 +178,151 @@ The queue is daemon-owned; the plugin does not create a second upload database. 
 
 Daemon capabilities are native executable metadata, separate from the attached host's `capabilities`. The same array is available from `loop --version -f json` before startup. The plugin requires `host-session-admission`, `durable-local-turns`, `local-execution-epochs`, `machine-connect-recovery`, and `source-session-routing`, rejects a live missing/invalid/older status response without spawning another instance, and delegates upgrades to the native CLI. A packaged update uses a SHA-256-verified temporary helper and local archive; native upgrade retains instance/owner checks, rollback and health ownership.
 
-## 6. Local execution epochs
+## 6. Conversation locations and progressive discovery
+
+New clients require daemon capabilities `host-resource-catalog` and
+`host-conversation-mapping` alongside the existing admission/queue capabilities.
+These do not change the required session-stream handshake.
+
+### Local destination
+
+`/local-turns` accepts optional `conversation` alongside the durable identity,
+mutually exclusive with an explicit `target` on that primary write:
+
+- `{}` opens a standalone Loop conversation through the existing composer. Its
+  hidden carrier is not a visible channel.
+- `{hostWorkspace:{id,name}}` opens a topic for a registered, non-default DSH
+  workspace. The public registry ID is stable; the name is an initial hint.
+- `{scopeId}` continues the retained conversation. The server resolves its
+  current target, authorizes it and fences writes by exact scope ID.
+
+The current Loop workspace remains unchanged. The daemon resolves the first
+workspace name through native Agent `/channels/create` with
+`reuseAccessibleName:true` and its existing request receipt. Loop checks the
+live owner: reuse a joined channel, join a joinable public channel, or create
+a suffixed channel when the name is inaccessible. Transport/storage failures
+are not treated as denied access. The plugin checks no business permission.
+
+Existing daemon bindings retain `hostWorkspaceId`, `hostWorkspaceName`,
+`channelId`, and `conversationOpeningId`. Initial names are frozen for receipt
+replay; subsequent lookup uses IDs. The opening message key distinguishes a
+lost opening ACK from a later turn. Queue ownership, Human/Agent authorship,
+`local_only` and `loop-runtime` echo fencing remain unchanged. Omitting
+`conversation` preserves released clients' private-DM behavior. An existing
+confirmed Task/Project association still produces its separate future-only
+projection in the same queue; that projection carries its association target
+without the primary `conversation`.
+
+### Incoming destination
+
+The host may advertise `host.conversation.resolve`. For an unmapped thread/DM,
+the daemon calls native Agent `/resolve-channel` with
+`{purpose:"host_conversation",scopeId,expectedOwnerMemberId}`. The server returns
+`{scopeId,scopeType,target,ownerMemberId,rootMessageId?,channelId?,channelName?,title?}`; hidden
+standalone carriers have no `channelId` in this projection.
+
+The existing opening marker retains `loop:<rootMessageId>` for a server-created
+thread. Its opener lives on the parent and is delivered with child sequence
+zero. Only that exact server-confirmed opening ID may enter at watermark zero;
+ordinary replies remain after the watermark and explicit `follow_replies`
+subscriptions retain their original semantics. No message body is fabricated.
+
+Over the authenticated attachment, `host.rpc` carries a JSON-RPC envelope with
+method `conversation.resolve`, a unique ID, and parameters
+`{serverUrl,workspaceId,agentId,ownerMemberId,scopeId,dshSessionId,channelId?,channelName?,title?}`.
+The correlated result is `{dshSessionId,cwd,hostWorkspaceId?,hostWorkspaceName?}`
+or a JSON-RPC error. It contains no transcript or credentials. The daemon bounds
+the exchange to 30 seconds and discards replaced-attachment replies. The plugin
+rechecks connection/privacy after asynchronous host operations.
+
+Public DSH workspace/session APIs prepare the empty local session. Existing
+workspace IDs win over names; initial name matching excludes the default and
+workspaces linked elsewhere. New channel directories live under the default
+workspace's parent at `loop/<server-and-workspace-hash>/<channel-hash>`, or under
+`<dshHome>/workspaces/loop/…` without a default. Standalone conversations use the
+default directory or an unregistered `<dshHome>/conversations` fallback, never
+a placeholder workspace/channel. A deterministic session ID and existing
+bindings make retries reuse the same session.
+
+The existing outbound delivery fence orders opening ACKs and incoming mapping.
+The daemon then uses existing source-session reply reservation, admission,
+Process and delivery receipts. There is no second execution pipeline; other
+runtimes retain their behavior. A thread opener lives outside its reply
+sequence, so mapped topics start at reply watermark zero. Explicit MCP
+`follow_replies` keeps its accepted-message watermark semantics.
+
+### Resource and tool discovery
+
+Control-authenticated `/catalog` provides paged `agents` and `knowledge`
+searches for the attached identity through native Agent APIs. DSH `@` and `/`
+query this catalog when used. Selected references retain IDs and connection
+namespace; the catalog is not preloaded into every model request.
+
+The DSH prompt compiler preserves identity, role and workspace instructions
+while replacing domain manuals with a compact discovery block. The plugin uses
+the public MCP client's `toolLoading:"on-demand"`: only a loader and short
+summaries appear initially; requested schemas load for the calling Agent.
+`loop_exec` exposes live CLI help/schemas; `loop_guide` returns one optional
+topic: `discovery`, `resources`, `collaboration`, `delivery`, or `errors`.
+Reconnect and disposal use the host's existing tool generation lifecycle.
+User/role instructions are not truncated and other runtimes' prompts are unchanged.
+
+### Model catalog and selection
+
+The `host-model-selection` daemon capability, required by the current plugin, adds `kind=models` to
+the same control-authenticated catalog. Entries contain model/profile IDs,
+display names, wire API and context/input metadata only. Hosted Chat Completions
+entries also forward the existing MaaS `chatCompletionsCompatibilityProfile`.
+The plugin maps that declared wire contract to public DSH provider compatibility
+and reasoning settings; the local proxy URL is not an upstream-provider hint.
+This metadata carries no credentials or permission decisions. The plugin registers
+these with the public DSH provider service for model selection; this catalog
+does not enter prompts. Personal profiles use the current Super Agent owner's
+existing profile resolver; hosted options use existing MaaS catalog/admission.
+Loop validates the live owner and Machine/Agent identity, including after
+asynchronous resolution. The plugin supplies no owner, endpoint or upstream key.
+
+The DSH-only Chat Completions route bridges the declared
+`assistant_tool_call_content=non_null_string` representation when the host
+serializes a tool-call-only assistant message with null or absent content. It
+changes that empty body to an empty string after native authorization, preserving
+tool calls, reasoning, other message content and opaque JSON values. Requests
+remain bounded to 8 MiB. Undeclared models and other Runtime routes are unchanged;
+the bridge does not insert dialogue or relax MaaS validation.
+
+Local `/sessions/attach` accepts optional
+`modelSelection:{modelProfileId?,model?}`. Omission preserves the retained
+selection during native recovery; an explicit empty object selects the host
+default. The existing binding journal retains IDs only. Daemon resolves the
+selection through native Agent `/runtime/model-binding`, reuses its Process
+model binding/forwarder, and uses the existing MaaS issuer for hosted models.
+Credentials and custom provider headers remain in Daemon.
+
+Provider requests use the fixed local
+`/api/internal/runtimes/deepseek-harness/models/v1` wire routes. They require
+the control token, current Process bearer, exact `X-Loop-Host-Session-ID`, and
+`X-Loop-Model-Profile-ID` (empty for hosted models), `X-Loop-Model-ID`, and
+`X-Loop-Model-Session-ID` (the requesting DSH session), with no Origin header.
+The last ID distinguishes a root selection from a child borrowing its root's
+Process authority; children do not overwrite the root's persisted selection.
+The binding validates both model and profile; local control headers are removed
+before forwarding. Another Session's bearer cannot select this binding.
+
+Each model request resolves current server authorization before using the
+Process-owned model binding. Changing a selection replaces model resources,
+not the Process, runtime stream, Exec/MCP credentials, or delivery ownership.
+In-flight requests retain their admitted immutable provider snapshot; replaced
+MaaS resources are released when those requests finish. Process exit cancels
+the model requests and releases its model resources. A cached provider key is
+not a substitute for current server authorization.
+
+Native resumed input keeps its dispatcher-owned stream. The plugin's local
+admission helper must not acquire and release that stream simply because it
+observes an inbox or maintenance idle notification. A local lease only owns
+the stream it admitted; native delivery and Process retirement retain their
+existing ownership.
+
+## 7. Local execution epochs
 
 `initialize.serverUrl` and `initialize.workspaceId` identify the actual native Process connection. They are not inferred from the plugin's currently selected Agent. Public DSH lifecycle hooks await `POST /api/internal/runtimes/deepseek-harness/sessions/turn` before the step or Loop tool runs. Its strict JSON body is `{serverUrl, workspaceId, agentId, dshSessionId, parentDshSessionId?, ancestorDshSessionIds?, turnId, phase, executionId?}`. It accepts no transcript content and uses the same loopback control authentication and Origin rejection as attachment. `turnId` is the canonical decimal DSH turn number; `phase` is `start` or `end`.
 

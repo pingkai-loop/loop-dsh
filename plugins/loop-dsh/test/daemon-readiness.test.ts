@@ -6,16 +6,17 @@ import { tmpdir } from "node:os";
 import test from "node:test";
 import { ConfigStore, DaemonManager, REQUIRED_DAEMON_CAPABILITIES, type EnsureDaemonResult } from "../src/index.js";
 
-test("daemon discovery waits through native drain without spawning or killing the shared owner", async () => {
+for (const transientStatus of [200, 429, 503]) {
+test(`daemon discovery waits through native drain/status ${transientStatus} without spawning or killing the shared owner`, async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-drain-"));
   const configDir = join(root, "loop"); mkdirSync(join(configDir, "run"), { recursive: true });
-  let instanceId = "old-instance", draining = true, healthRequests = 0;
+  let instanceId = "old-instance", draining = true, statusRequests = 0, statusCode = transientStatus;
   const server = createServer((req, res) => {
     assert.equal(req.headers["x-loop-control-token"], "control");
     assert.equal(req.headers.origin, undefined);
     res.setHeader("Content-Type", "application/json");
-    if (req.url === "/api/health") { healthRequests++; res.end(JSON.stringify({ instanceId, draining })); }
-    else res.end(JSON.stringify({ attached: false, activeStreams: 0, daemonCapabilities: REQUIRED_DAEMON_CAPABILITIES }));
+    if (req.url === "/api/health") { res.end(JSON.stringify({ instanceId, draining })); }
+    else { statusRequests++; res.statusCode = statusCode; res.end(JSON.stringify({ attached: false, activeStreams: 0, daemonCapabilities: REQUIRED_DAEMON_CAPABILITIES })); }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address === "object");
@@ -28,11 +29,16 @@ test("daemon discovery waits through native drain without spawning or killing th
   try {
     const pending = manager.ensureDaemonRunning();
     await new Promise(resolve => setTimeout(resolve, 200));
-    assert.ok(healthRequests > 0);
-    draining = false; instanceId = "new-instance"; saveReceipt();
+    assert.ok(statusRequests > 0);
+    draining = false; statusCode = 200; instanceId = "new-instance"; saveReceipt();
     const ready = await pending;
     assert.equal(ready.receipt.instanceId, instanceId); assert.equal(ready.reused, true);
     process.kill(process.pid, 0);
+    for (const terminalStatus of [400, 401, 403, 404]) {
+      statusCode = terminalStatus;
+      await assert.rejects(manager.ensureDaemonRunning(), terminalStatus === 404 ? /too old/ : /rejected discovery/);
+    }
+    statusCode = 200;
     draining = true;
     const bounded = new DaemonManager({ configStore: store, startupTimeoutMs: 25 });
     bounded.ensureBinary = manager.ensureBinary;
@@ -45,6 +51,7 @@ test("daemon discovery waits through native drain without spawning or killing th
     process.kill(process.pid, 0);
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true }); }
 });
+}
 
 test("connect invokes native no-start once and rediscovers the shared daemon after saving", async () => {
   if (process.platform === "win32") return;
