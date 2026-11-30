@@ -117,7 +117,7 @@ loop exec task create --output-schema
 loop exec workspace list - &lt;&lt;'JSON'
 {"kind":"agents","limit":50}
 JSON</code></pre>
-<p><code>-</code> 表示从标准输入读取一个 JSON 值。严格按照 schema 的类型、必填字段与 <code>oneOf</code> 分支构造请求；不要混用不同模式。分页继续使用返回的 <code>nextCursor</code>，结果为空但还有游标时不能提前结束。</p>
+<p><code>-</code> 表示从标准输入读取一个 JSON 值。<code>--input-schema</code> 同时呈现已有的操作说明与参数约束，可据此了解整段替换、版本控制等语义。按照 schema 的类型、必填字段与 <code>oneOf</code> 分支构造请求；不要混用不同模式。分页继续使用返回的 <code>nextCursor</code>，结果为空但还有游标时不能提前结束。</p>
 <table><thead><tr><th>调用方式</th><th>发现与调用</th><th>适用内容</th></tr></thead><tbody><tr><td>Loop Exec</td><td><code>--help</code> → <code>--input-schema</code> → DSH <code>loop_exec({argv:[领域,动作],input:{…}})</code></td><td>任务、项目、知识、Agent、工作流、团队、定时与 Extension</td></tr><tr><td>Loop MCP</td><td>MCP <code>tools/list</code> → <code>tools/call</code></td><td>消息、历史、搜索、附件、表情与记忆搜索和提交</td></tr></tbody></table>
 <p>Exec 和 MCP 共用 Daemon 与服务端鉴权，但各有能力归属；不能假设每个 Exec action 都有同名 MCP 工具。Extension 可能动态加入 Exec 目录，不确定其契约或遇到接口变化时，可查询当前目录和 schema。插件只转交符合传输格式的请求，不维护业务动作白名单或按场景代替服务端做权限判断。</p>
 <p><code>agent list</code> / <code>agent get</code> 是安全公共目录视图，可用于发现同一工作区的跨机器同事；它们不返回 provider 密钥、header 值或原始本地路径，也不授予管理该同事的权限。真正的配置和生命周期操作仍按当前 owner 管理权限检查。</p>
@@ -179,7 +179,7 @@ JSON</code></pre>
 <pre><code>{"name":"message_history_read","arguments":{"target":"#tsk_example","limit":20}}
 {"name":"message_reaction_set","arguments":{"message_id":"msg_example","emoji":"👍","op":"add"}}
 {"name":"message_reaction_list","arguments":{"message_id":"msg_example"}}</code></pre>
-<p><code>message_history_read</code> 用 <code>before</code> 向前翻页，不支持 <code>after</code> 增量参数。可读取目标的最新消息核对结果；自动接收后续更新使用下文的 Watch、mention 和会话路由能力。消息搜索受搜索服务与可见权限影响。</p>
+<p><code>message_history_read</code> 用 <code>before</code> 向前翻页，不支持 <code>after</code> 增量参数。频道历史为根消息提供 <code>threadReplyTarget</code>，可用它读取回复串；这是目标定位信息，不代表已经有回复。可读取目标的最新消息核对结果；自动接收后续更新使用下文的 Watch、mention 和会话路由能力。消息搜索受搜索服务与可见权限影响。</p>
 <p><strong>附件有读取、上传和发送三种能力。</strong><code>message_attachment_view</code> 返回可供本地文件工具读取的缓存路径；<code>message_send.file_paths</code> 可将本次会话工作目录中的文件随消息上传并发送。也可以用 <code>message_attachment_upload</code> 单独上传，再把返回 ID 交给 <code>message_send.attachment_ids</code>。后者引用当前 Agent 为目标上传、尚未发送的附件，不能直接把他人已发布消息的附件 ID 当作自己的待发附件。需要转发文件内容时，可在本次会话工作目录中准备文件，再用原生发送能力交付；目标发送仍由 Loop 鉴权。缓存目录、会话工作目录与 Daemon 内部状态目录是不同用途的路径。</p>
 <h3>怎样接收后续更新</h3>
 <p><strong>异步交付包含结果接收。</strong>用户希望在这里看到结果时，应安排如何观察结果并带回当前聊天。创建或启动 Task 的回执只确认派工，进度链接本身不能替代结果。可按目标选择主动读取并展示，或安排自动投递；不要求固定的工具顺序。</p>
@@ -454,6 +454,7 @@ HTTP 202
 <tr><td>名称或简称匹配多个资源</td><td>可结合目录信息、相关授权搜索或向用户澄清来确定目标。查询得到多个可能结果时，分别标明来源，不把某个候选当作确定答案；修改资源前应解决影响操作结果的目标歧义。</td></tr>
 <tr><td>任务没有开始或执行状态不一致</td><td>是否只 assign 而没有 wake/start；负责人和资源权限是否有效；回读 TaskRun 的 queued → running → succeeded。Task 的 done 是业务状态，不能替代执行记录的 succeeded；有回复而 Run 长期 queued，应检查原生 task:run_event 接入及持久回执。</td></tr>
 <tr><td>回复落错位置或丢失</td><td>使用原完整 target；检查 message_send 回执、规范历史、Task/thread scope；最终文本不是投递回执。</td></tr>
+<tr><td>invalid thread identifier</td><td>话题目标的格式不正确，不代表没有回复或没有权限。使用频道历史或发送回执中的 threadReplyTarget，不要把完整消息 ID 随意拼到频道名称后面。</td></tr>
 <tr><td>已开启 Watch，本地聊天仍没有收到结果</td><td>Watch 成功只确认这个 Agent 的唤醒设置。核对准确目标是否已有返回当前本地根会话的路由，也可主动读取并展示实际结果。任务已派发、通知已开启、作品已交付是不同事实；不要仅凭 Watch 回执承诺结果会自动回到当前聊天。</td></tr>
 <tr><td>更新版本冲突</td><td>重新读取当前 revision/contentVersion/epoch，再生成新请求；不要无条件覆盖。</td></tr>
 <tr><td>requestId / idempotencyKey 冲突</td><td>该键已用于不同内容，不代表权限不足。键可能跨会话持续有效；新操作使用新的唯一键，同一操作重试保留原键和完整参数。示例里的固定键不是可复用默认值；结果未知时先查原回执，不能仅靠换键重复写入。</td></tr>
