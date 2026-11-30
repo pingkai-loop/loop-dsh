@@ -266,6 +266,9 @@ summaries appear initially; requested schemas load for the calling Agent.
 topic: `discovery`, `resources`, `collaboration`, `delivery`, or `errors`.
 Reconnect and disposal use the host's existing tool generation lifecycle.
 User/role instructions are not truncated and other runtimes' prompts are unchanged.
+Persistent Team identity retains the current Agent's membership and duties,
+while full Team rosters are discovered through native queries. Relevant incoming
+Team context continues to follow the native delivery contract.
 
 ### Model catalog and selection
 

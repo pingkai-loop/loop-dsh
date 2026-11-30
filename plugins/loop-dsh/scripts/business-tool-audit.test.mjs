@@ -62,7 +62,7 @@ test("business evidence rejects private fixture reads and keeps local document a
     await assert.rejects(auditBusinessTools([call(name, { id: "sch_test" })], cwd), /non-Loop tool/);
   }
   await auditBusinessTools([call("bash", { command: "ls -la" }), call("bash", { command: "pwd -P", workdir: "." })], cwd);
-  for (const command of ["ls ../", "ls -RL", "ls; cat ../business-fixtures.json", "pwd && curl localhost", "ls $(cat secret)", "cat document.md"]) {
+  for (const command of ["ls ../", "ls -RL", "ls; cat ../business-fixtures.json", "pwd && curl localhost", "ls $(cat secret)", "cat ../document.md"]) {
     await assert.rejects(auditBusinessTools([call("bash", { command })], cwd), /literal|outside|Unsafe/);
   }
   await assert.rejects(auditBusinessTools([call("bash", { command: "ls", workdir: root })], cwd), /outside/);
@@ -150,18 +150,23 @@ test("business shell observations validate each operation and resolved input pat
     "ls './input files' 2>/dev/null", 'echo "literal | ; && text"', 'pwd\nls .',
     'test -f download.bin && echo EXISTS || echo NOT_FOUND', '[ ! -d "input files" ]',
     'test -f readback.json && echo "EXISTS" && wc -c readback.json',
-    'ls -la upload.bin 2>&1 && pwd', 'wc -cl -- "input files/document.json" 2>/dev/null',
+    'ls -la upload.bin 2>&1 && pwd', 'cat -- local.json', 'head -c 200 readback.json',
+    'tail -n 10 readback.json', 'head -c200 readback.json', 'tail -10 readback.json',
+    'cat -n local.json; head -- local.json', 'wc -cl -- "input files/document.json" 2>/dev/null',
   ]) await audit(command);
   for (const command of [
     'ls ../', 'ls escape', 'ls -R .', 'ls -L .', 'ls --color=always .',
     'pwd || curl localhost', 'echo "$(cat ../private.json)"', 'ls > output',
-    'ls 2>/tmp/capture', 'ls 2>/dev/null; cat private.json', 'ls | cat',
+    'ls 2>/tmp/capture', 'ls 2>/dev/null; cat ../private.json', 'ls | cat',
     'ls &', 'ls *', 'ls {a,b}', 'ls `pwd`', 'ls "unterminated',
     'ls ".""./private"', 'ls ./"escape"', 'ls . -L',
     'echo ok\ncat ../private.json',
     'test -f ../private.json', '[ -d escape ]', 'test -f local.bin -o -f ../private.json',
     '[ -f local.bin', 'test -n local.bin', 'ls escape[0]', 'test -f escape[0]/private.json',
     'wc -c ../private.json', 'wc -c escape/private.json', 'wc --files0-from=../private.json',
+    'cat', 'cat -', 'head -c', 'head -c ../private.json', 'tail -f local.json',
+    'head -c 10 ../private.json', 'tail -n 10 escape/private.json', 'head -c 10 -',
+    'cat local.json > overwritten.json', 'cat -- ../private.json', 'tail --pid=1 local.json',
     'wc', 'wc -c local.bin > rewritten.bin', 'ls 2>&2', 'ls 1>&2',
   ]) await assert.rejects(audit(command), undefined, command);
 });
