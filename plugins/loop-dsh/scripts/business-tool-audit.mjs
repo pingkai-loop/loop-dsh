@@ -182,6 +182,16 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
     // each scenario independently, just like lazy MCP tool loading.
     if (name === "loop_guide" || name.startsWith("mcp__loop__")) continue;
     if (name === "read") { await checkRead(args.file_path ?? args.path, memory); continue; }
+    // Native DSH delivery only declares existing local files. It neither
+    // performs a Loop operation nor establishes the contents' provenance.
+    if (name === "present") {
+      assert.ok(Array.isArray(args.files) && args.files.length > 0, "File delivery requires explicit files");
+      for (const file of args.files) {
+        await checkPath(file.path);
+        assert.ok((await stat(resolve(root, file.path))).isFile(), "File delivery requires a regular file");
+      }
+      continue;
+    }
     if (["write", "edit"].includes(name)) {
       assert.ok(localWrites, "Local file writes cannot establish native output provenance");
       await checkPath(args.file_path ?? args.path); continue;
