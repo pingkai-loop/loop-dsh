@@ -13,7 +13,7 @@ const navigationSource = await readFile(new URL("src/navigation.ts", root), "utf
 const source = linksSource + "\n" + navigationSource + "\n" + clientSource
   .replace(/^import \{ loopPages, loopPanelId, loopPageUrl, loopPageFrameName \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import type \{ LoopPage \} from "\.\/navigation\.js";\n/m, "")
-  .replace(/^import \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "")
+  .replace(/^import \{ loopReferenceUrl, loopReferenceRule \} from "\.\/resource-links\.js";\n/m, "")
   .replace(/^export \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");
 const sourceFile = ts.createSourceFile("client.ts", source, ts.ScriptTarget.ES2022, true);
 for (const statement of sourceFile.statements) {

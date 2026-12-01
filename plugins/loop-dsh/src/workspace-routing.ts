@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 
 export type LocalWorkspace = { kind: "standalone" } | { kind: "channel"; id: string; name: string; cwd: string };
 
-interface WorkspaceView { id: string; title: string; path: string; sessionIds: readonly string[] }
+interface WorkspaceView { id: string; title: string; path: string; sessionIds: readonly string[]; attachSession(sessionId: string): Promise<void> }
 interface WorkspaceRegistry { list(): WorkspaceView[] }
 interface StorageDomainView { get(name: string): { global?: { get(): unknown } } | undefined }
 
@@ -47,7 +47,7 @@ export async function resolveIncomingConversation(
   const state = storage?.get("workspace")?.global?.get() as { initialized?: boolean; defaultWorkspaceId?: string } | undefined;
   const controller = ctx.get?.("sessionController") as {
     resolveAgent(id: string): Promise<{ agent?: DshAgentHandle; error?: { code?: string; message?: string } }>;
-    create(input: { sessionId: string; cwd: string }): Promise<{ sessionId: string }>;
+    create(input: { sessionId: string; cwd?: string; workspaceId?: string }): Promise<{ sessionId: string }>;
     rename(input: { sessionId: string; title: string }): Promise<unknown>;
   } | undefined;
   if (!registry || !state?.initialized || !controller) throw new WorkspaceNotReadyError();
@@ -87,7 +87,8 @@ export async function resolveIncomingConversation(
   assertCurrent();
   if (!resolved.agent) {
     if (resolved.error?.code !== "session/not-found") throw new Error(resolved.error?.message || "DSH could not load the conversation. Retry when session loading completes.");
-    const created = await controller.create({ sessionId: request.dshSessionId, cwd });
+    const location = workspace ?? (defaultWorkspace?.path === cwd ? defaultWorkspace : undefined);
+    const created = await controller.create({ sessionId: request.dshSessionId, ...(location ? { workspaceId: location.id } : { cwd }) });
     if (created.sessionId !== request.dshSessionId) throw new Error("DSH returned an unexpected session identity");
     assertCurrent();
     resolved = await controller.resolveAgent(request.dshSessionId);
@@ -95,5 +96,35 @@ export async function resolveIncomingConversation(
   }
   assertCurrent();
   if (!resolved.agent || resolved.agent.session.header?.cwd !== cwd) throw new Error("The DSH conversation did not load in its expected directory. Restore the original session directory and retry.");
+  const location = workspace ?? (defaultWorkspace?.path === cwd ? defaultWorkspace : undefined);
+  if (location && !location.sessionIds.includes(request.dshSessionId)) {
+    await location.attachSession(request.dshSessionId);
+    assertCurrent();
+  }
   return { dshSessionId: request.dshSessionId, cwd, ...(workspace ? { hostWorkspaceId: workspace.id, hostWorkspaceName: workspace.title } : {}) };
+}
+
+/** Reconcile only existing durable mappings. The host validates persisted
+ * headers; no session is created, loaded, moved or woken by this repair. */
+export async function restoreWorkspaceMemberships(
+  ctx: CordisLikeContext, bindings: HostSessionBinding[], assertCurrent: () => void,
+): Promise<void> {
+  const registry = ctx.get?.("workspaceRegistry") as WorkspaceRegistry | undefined;
+  const storage = ctx.get?.("storageDomain") as StorageDomainView | undefined;
+  const state = storage?.get("workspace")?.global?.get() as { initialized?: boolean; defaultWorkspaceId?: string } | undefined;
+  if (!registry || !state?.initialized) throw new WorkspaceNotReadyError();
+  const failures: Error[] = [];
+  for (const binding of bindings) {
+    assertCurrent();
+    if (!binding.scopeId) continue;
+    const workspaces = registry.list();
+    if (workspaces.some(w => w.sessionIds.includes(binding.dshSessionId))) continue;
+    const id = binding.hostWorkspaceId ?? (!binding.channelId ? state.defaultWorkspaceId : undefined);
+    const workspace = workspaces.find(w => w.id === id && w.path === binding.cwd);
+    if (!workspace) continue;
+    try { await workspace.attachSession(binding.dshSessionId); }
+    catch (error) { failures.push(new Error(`Could not restore session ${binding.dshSessionId}: ${String(error)}`)); }
+    assertCurrent();
+  }
+  if (failures.length) throw new AggregateError(failures, failures.map(error => error.message).join("; "));
 }

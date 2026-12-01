@@ -73,6 +73,12 @@ Attached DSH Sessions receive identity, role, policy and the current input conte
 
 The initial Loop tool surface contains `loop_exec`, `loop_guide`, and the native MCP loader. The loader advertises compact tool names/descriptions; complete tool schemas appear after the Agent requests them. Resource contents are fetched by the Agent when relevant, rather than loaded merely because the user opened the selector. A selected `@` or `/` resource contributes its readable reference, not the inventory behind the selector. Model catalog metadata serves the model picker and is not prompt content. These are discovery surfaces, not a mandatory sequence: known valid interfaces and resource IDs can be used directly.
 
+Sent references use DSH's public user-text renderer to display compact resource
+names, including historical canonical links. Activating one opens the existing
+resource/browser sidebar. Copy, model input and synchronization retain the
+original canonical address; presentation neither fetches resource bodies nor
+changes authorization.
+
 Context acceptance inspects actual model request transcripts, distinguishing Loop additions from the host's own tools, Skills and instructions. Counting registered tools alone does not establish that large manuals or catalogs were omitted from the prompt.
 
 ## 5. Configuration Surface

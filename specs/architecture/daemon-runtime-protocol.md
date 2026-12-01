@@ -243,7 +243,12 @@ workspace's parent at `loop/<server-and-workspace-hash>/<channel-hash>`, or unde
 `<dshHome>/workspaces/loop/…` without a default. Standalone conversations use the
 default directory or an unregistered `<dshHome>/conversations` fallback, never
 a placeholder workspace/channel. A deterministic session ID and existing
-bindings make retries reuse the same session.
+bindings make retries reuse the same session. Session creation supplies the
+public `workspaceId` (not just `cwd`) when a registered destination exists, so
+the host persists sidebar membership as well as the working directory. On
+reconnection, existing bindings repair missing membership through the host's
+header-validating `attachSession`; they do not create or wake sessions, recreate
+removed workspaces, or move sessions already accounted for elsewhere.
 
 The existing outbound delivery fence orders opening ACKs and incoming mapping.
 The daemon then uses existing source-session reply reservation, admission,
