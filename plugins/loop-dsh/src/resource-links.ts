@@ -12,6 +12,17 @@ export interface LoopReferenceNode {
   data: { label: string; url: string; kind: string };
 }
 
+/** A canonical link keeps its original server/base path and workspace. */
+export function parseLoopReferenceUrl(value: string): { serverUrl: string; workspaceId: string; path: string } | undefined {
+  try {
+    const url = new URL(value);
+    if (!/^https?:$/.test(url.protocol) || url.username || url.password || url.search || url.hash) return;
+    const match = /^(.*?)\/w\/([^/]+)(\/mentions\/[^/]+\/[^/]+(?:\/[^/]+)*)$/.exec(url.pathname);
+    if (!match || /[\x00-\x1f\x7f]/.test(decodeURIComponent(url.pathname))) return;
+    return { serverUrl: url.origin + match[1], workspaceId: decodeURIComponent(match[2]!), path: match[3]! };
+  } catch { return; }
+}
+
 /** Presentation only: retain the canonical source for copy, sync and models.
  * Relative Loop links use the session's existing resource navigation route. */
 export const loopReferenceRule = {

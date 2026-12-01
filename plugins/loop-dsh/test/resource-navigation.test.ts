@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { loopReferenceAddress, loopReferenceUrl } from "../src/client.js";
 import { LoopDshService } from "../src/service.js";
+import { parseLoopReferenceUrl } from "../src/resource-links.js";
+
+test("canonical resource pages retain their original server and workspace for the shared embedded session", () => {
+  assert.deepEqual(parseLoopReferenceUrl("https://loop.test/base/w/original%20workspace/mentions/kb/one/doc/two"), {
+    serverUrl: "https://loop.test/base", workspaceId: "original workspace", path: "/mentions/kb/one/doc/two",
+  });
+  for (const url of ["https://loop.test/w/ws/tasks", "https://secret@loop.test/w/ws/mentions/agent/a", "javascript:alert(1)",
+    "https://loop.test/w/ws/mentions/kb/a?token=secret", "https://loop.test/w/%FF/mentions/agent/a"]) {
+    assert.equal(parseLoopReferenceUrl(url), undefined);
+  }
+});
 
 test("resource navigation preserves the source session and delegates resource kinds to Loop", () => {
   for (const path of ["/mentions/doc/doc_1", "/mentions/kb/kb_1/doc/doc_1", "/mentions/task/tsk_1", "/mentions/future-kind/new_1"]) {
