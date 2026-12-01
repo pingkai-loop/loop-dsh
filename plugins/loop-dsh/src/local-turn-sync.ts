@@ -151,6 +151,7 @@ export class LocalTurnSyncClient {
   private readonly associationMutations = new Set<string>();
   private bindingRevision = 0;
   private readonly bindingUpdates = new Map<string, Promise<HostSessionBinding | null>>();
+  reconcileSessionTitles: () => void = () => {};
 
   constructor(options: LocalTurnSyncClientOptions) {
     this.retryDelaysMs = options.retryDelaysMs?.length ? options.retryDelaysMs : [500, 1_000, 2_000, 4_000, 8_000, 30_000];
@@ -436,6 +437,32 @@ export class LocalTurnSyncClient {
     return (await response.json()) as LocalTurnSyncResponse;
   }
 
+  private async syncSessionTitle(sessionId: string, title: string, sequence: number, identity: string, signal: AbortSignal): Promise<boolean> {
+    const current = () => !signal.aborted && this.identity() === identity && this.configStore.read().enabled !== false && this.getSessionSyncMode(sessionId) !== "local_only";
+    if (!current()) return true;
+    const config = this.configStore.read();
+    const owner = config.binding;
+    if (!owner) return true;
+    const bindings = await this.listBindings(undefined, sessionId);
+    if (!current()) return true;
+    if (!isLocalSourceSession(owner.agentId, sessionId, bindings, this.getSessionContext?.(sessionId))) return true;
+    const binding = bindings.find(item => item.agentId === owner.agentId);
+    // Wait for the ordinary first-message receipt. Never create a conversation
+    // for a title, nor rename an associated Task/Project or an inbound thread.
+    if (!binding?.scopeId) return false;
+    if (!binding.conversationOpeningId || binding.syncMode === "local_only") return true;
+    const receipt = await this.requireReceipt();
+    if (!current()) return true;
+    const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/title`, {
+      method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json" },
+      body: JSON.stringify({ serverUrl: owner.serverUrl, workspaceId: owner.workspaceId, agentId: owner.agentId,
+        expectedOwnerMemberId: owner.ownerMemberId, dshSessionId: sessionId, scopeId: binding.scopeId, title, sourceSequence: sequence }),
+    });
+    if (!response.ok) throw new LocalSyncError(`Loop session title sync returned HTTP ${response.status}`, response.status === 409 || response.status === 429 || response.status >= 500);
+    return true;
+  }
+
   /**
    * Subscribes to DSH `session/event` notifications and forwards strictly local
    * turns (never Loop-dispatched `source.kind === "loop-runtime"` turns) to `loop daemon`.
@@ -452,6 +479,65 @@ export class LocalTurnSyncClient {
     const pendingAssistant = new Map<string, { input: LocalTurnSyncInput; identity: string }>();
     const queues = new Map<string, Promise<void>>();
     let disposed = false;
+    const titleLifetime = new AbortController();
+    const titles = new Map<string, { title: string; sequence: number; identity: string; retryAt: number; attempts: number }>();
+    let flushingTitles = false;
+    const rememberTitle = (sessionId: string, title: unknown, sequence: unknown) => {
+      if (typeof title !== "string" || !title.trim() || typeof sequence !== "number" || !Number.isSafeInteger(sequence) || sequence < 0) return;
+      const old = titles.get(sessionId);
+      if (old && old.identity === this.identity() && old.sequence >= sequence) return;
+      titles.set(sessionId, { title: title.trim(), sequence, identity: this.identity(), retryAt: 0, attempts: 0 });
+    };
+    const readTitle = (session: unknown) => {
+      const source = session as { id?: string };
+      const service = ctx.get?.("sessionTitle") as { get(session: unknown): { title: string; eventSeq: number } | undefined } | undefined;
+      const title = service?.get(session);
+      if (source?.id && title) rememberTitle(source.id, title.title, title.eventSeq);
+    };
+    const flushTitles = async () => {
+      if (disposed || flushingTitles) return;
+      flushingTitles = true;
+      try {
+        // One bounded in-flight metadata request. Durable source events remain
+        // in DSH; this coalesced retry state is not a second delivery journal.
+        for (const [id, entry] of titles) {
+          if (disposed) break;
+          if (entry.identity !== this.identity() || this.getSessionSyncMode(id) === "local_only") { titles.delete(id); continue; }
+          if (entry.retryAt > Date.now()) continue;
+          try {
+            if (await this.syncSessionTitle(id, entry.title, entry.sequence, entry.identity, titleLifetime.signal)) {
+              if (titles.get(id) === entry) titles.delete(id);
+              if (this.syncFailures.get(id)?.messageId === "title") this.syncFailures.delete(id);
+              continue;
+            }
+          } catch (error) {
+            if (disposed) break;
+            if (error instanceof LocalSyncError && !error.retryable) {
+              if (titles.get(id) === entry) titles.delete(id);
+              const message = `Loop could not sync the session title (${error.message}); check Loop access and daemon compatibility.`;
+              this.syncFailures.set(id, { identity: entry.identity, messageId: "title", error: message });
+              this.onError(new Error(message));
+              continue;
+            }
+            if (entry.attempts === 4) {
+              const message = "Loop session title is waiting to sync; it will retry when the connection is ready.";
+              this.syncFailures.set(id, { identity: entry.identity, messageId: "title", error: message });
+              this.onError(new Error(message));
+            }
+          }
+          entry.attempts++;
+          entry.retryAt = Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(entry.attempts, 5));
+        }
+      } finally { flushingTitles = false; }
+    };
+    const titleTimer = setInterval(() => void flushTitles(), 1000);
+    titleTimer.unref();
+    this.reconcileSessionTitles = () => {
+      for (const agent of ctx.agents?.list?.() ?? []) readTitle(agent.session);
+      void flushTitles();
+    };
+    this.reconcileSessionTitles();
+    const unsubscribeTitle = ctx.on("agent/created", ({ agent }: { agent: { session: unknown } }) => { readTitle(agent.session); void flushTitles(); });
     const retryWaiters = new Set<() => void>();
     const enqueue = (input: LocalTurnSyncInput) => {
       const identity = () => this.identity();
@@ -530,6 +616,13 @@ export class LocalTurnSyncClient {
       if (!event?.type) {
         return;
       }
+
+      if (event.type === "session/title") {
+        rememberTitle(sessionId, event.data?.title, event.seq);
+        void flushTitles();
+        return;
+      }
+      if (event.type === "user/message") readTitle(session);
 
       if (event.type === "turn/start" || event.type === "turn/end") {
         const pending = pendingAssistant.get(sessionId);
@@ -626,6 +719,6 @@ export class LocalTurnSyncClient {
       }
 
     });
-    return () => { disposed = true; unsubscribe(); for (const done of retryWaiters) done(); this.syncFailures.clear(); localTurnActive.clear(); loopOwnedTurns.clear(); pendingAssistant.clear(); queues.clear(); };
+    return () => { disposed = true; this.reconcileSessionTitles = () => {}; titleLifetime.abort(); clearInterval(titleTimer); titles.clear(); unsubscribeTitle(); unsubscribe(); for (const done of retryWaiters) done(); this.syncFailures.clear(); localTurnActive.clear(); loopOwnedTurns.clear(); pendingAssistant.clear(); queues.clear(); };
   }
 }
