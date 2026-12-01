@@ -61,7 +61,7 @@
 <pre><code>dsh plugin --profile &lt;web-or-headless-profile&gt; add /absolute/loop-dsh.tgz</code></pre>
 <p>启动或重启对应 Web / headless Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>下方 Loop 配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
 <h3><span class="step">2</span>明确配置目录与服务地址</h3>
-<div class="callout"><strong>在 DSH 中使用：Settings → Loop。</strong><p>填写服务地址并保存，点击登录，在浏览器批准后回到设置查看工作区、Agent 和连接状态。该页面还提供取消登录、断开、重连，以及“打开 Loop 工作区”入口；工作区在新窗口按正常浏览器身份访问，链接不携带令牌。页面通过 DSH 自己的认证连接访问插件，浏览器不直接连接 Daemon 控制端口。下面的 CLI 是同一配置的开发与排障入口。</p></div>
+<div class="callout"><strong>在 DSH 中使用：Settings → Loop。</strong><p>填写服务地址，点击登录，在浏览器批准后回到设置查看工作区、Agent 和连接状态。该页面还提供取消登录、断开、重连，以及“打开 Loop 工作区”入口；工作区在新窗口按正常浏览器身份访问，链接不携带令牌。页面通过 DSH 自己的认证连接访问插件，浏览器不直接连接 Daemon 控制端口。下面的 CLI 是同一配置的开发与排障入口。</p></div>
 <pre><code>loop-dsh configure \
   --dsh-home /absolute/dsh-home \
   --config-dir /absolute/loop-config \
@@ -27741,7 +27741,7 @@ await service.start();
 <p>插件断开、OAuth 撤销、Machine 解除连接、停止 Agent 与停止 Daemon 是不同操作。<code>disconnect</code> 禁用这份插件配置，保留共享 Daemon；若需要撤销 Machine 的长期工作区连接，应在 Loop 的 Machine 管理中执行相应操作并单独核验。</p>
 <h3>原始作者、未来消息关联与准确回流</h3>
 <p>本地聊天同步保留原始作者：真实用户输入的副本署名当前 Human，助手回答署名当前 Agent，并记录可追溯的宿主会话来源。这是复制真实输入，不是让 Agent 的业务工具冒充 Human。Daemon 固定 enqueue 时的主人身份；转属后旧队列不能改投新主人，也不能继续写旧主人会话。</p>
-<p>在 DSH Settings → Loop 选择一个已打开的根会话，粘贴 Task 链接、可见任务编号，或 Project 链接。系统先展示真实名称；Project 还要从当前有权发言的关联频道中明确选择一个。确认规范目标后，再确认“仅共享之后的新消息”。确认前的历史不补传；之后的消息保留私人副本，并按当前权限额外投影到所选目标。停止或变更关联会推进代际，旧消息不会转投新目标。</p>
+<p>DSH Settings → Loop 展示当前连接和自动会话同步，并可将个别会话设为“仅本地”。工作区／频道与会话／话题按既有规则自动映射，无需填写任务编号或频道 ID。手工创建 Task／Project 共享不再作为设置项；已有额外共享仍展示目标并可停止。底层 future-only association API 保持兼容：显式接入必须先核实目标，再确认仅共享之后的新消息，既有代际与隐私边界保持不变。</p>
 <p>公开 DSH 事件序号从 0 开始。插件读取实际会话的当前位置，Daemon 固定 sourceSequence、associationGeneration、目标和主人，服务端在写事务中复核权限与项目关联。不要由模型构造水位，也不要把未知代际当成当前代际。目标删除、解除项目关联、撤权或转属后拒绝迟到写入。</p>
 <p>准确回复订阅只接受准确话题、Task 或 DM，不接受整个频道；新话题由原生 prepare 明确建立后再预留。它绑定发起调用的本地 host-admitted 根 DSH 会话，保留该会话的 cwd，不修改 Agent 主会话绑定。当前子 Agent 仍可发送业务消息，但不能请求 follow-replies；系统会明确拒绝，不会把子 Agent 的回复错误送到父会话。具体工具选项须以当前 MCP schema 为准。</p>
 <p><code>local_only</code> 关闭本地聊天的自动同步。显式业务调用仍会向 Loop 发送执行所需参数，例如 kb ask 的问题、写入文档的正文或 message_send 的内容；它不代表离线模式。执行轮次证明本身只传身份和生命周期元数据，不复制原始聊天作为 Human 触发消息。</p>
