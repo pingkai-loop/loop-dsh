@@ -1,0 +1,2206 @@
+{
+  "schemaVersion": 2,
+  "purpose": "可重复验收目录；status 初始为 not-run，执行结果须另存不可覆盖的 run report。",
+  "baseline": {
+    "legacyPlugin": "e62603a",
+    "loop": "da508257d1",
+    "plugin": "caeaac1"
+  },
+  "rules": [
+    "Use synthetic accounts and isolated DSH Home, working directory, ports and database.",
+    "Never reuse daily tokens, tasks or database.",
+    "Read both TiDB memory limits before testing.",
+    "A real-model label requires actual remote model requests; deterministic fixtures are protocol tests.",
+    "Store per-run commit IDs, environment, logs and pass/fail/skip/not-run separately.",
+    "Verify effects through canonical APIs; model prose is not proof.",
+    "Keep failed attempts and distinguish fixture errors from product failures.",
+    "新架构规范明确替换的旧协议断言记录 migration 原因，保留用户业务意图和隐私边界。",
+    "HTTP、真实daemon、真实DSH、真实模型、Web、Desktop 各自独立统计，不能相互替代。",
+    "Super Agent 以主人当前业务权限运行并署名 Agent；不得用拒绝或 Human 自助入群替换旧业务成功预期。"
+  ],
+  "suites": [
+    {
+      "id": "generic-plugin-contract",
+      "migration": "replace-transport",
+      "newSurface": "loop exec catalog/schema + MCP tools/list",
+      "newExpectation": "保留未知 action 发现、原参数不改写、精确身份、分页和结构化错误；授权由 Loop 实时决定。旧 human actions/schema/call 已删除，不恢复 Human 冒名写入。",
+      "legacy": {
+        "id": "generic-plugin-contract",
+        "automation": [
+          "plugins/loop-proxy-dsh/test/generic-plugin-contract.test.mjs",
+          "plugins/loop-proxy-dsh/test/native-dsh-runtime.test.mjs"
+        ],
+        "environment": {
+          "LOOP_TS_E2E_CHANNEL": "1"
+        },
+        "sourceSession": "session-3f1fed97-e5ef-4139-bbe9-3313d387889a",
+        "coverage": [
+          "future API discovery and unchanged opaque input",
+          "same authorization flow for previously unknown actions",
+          "independent authorized calls after rejection",
+          "Human and Agent membership evidence, full pagination and denied reads",
+          "structured redacted errors through tool boundary",
+          "Missing Human: bound-board preflight, scoped consent on a shareable business board, one assigned task, recipient readback and unchanged private telemetry",
+          "explicit Human schema discovery before consent",
+          "generic Human call derives authorization from arguments without trying an Agent write",
+          "manual authorization compatibility and stale-request rejection",
+          "authorization admission depends on local user provenance, not natural-language keywords or content modality",
+          "localized not-found errors do not switch identity or trigger personal access",
+          "unresolved names stay unresolved until the Agent explicitly discovers or selects a target",
+          "generic denied calls share the same delegation path across action families"
+        ],
+        "note": "Model chooses the sequence. Deterministic DSH fixture verifies API mechanics, not model autonomy."
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "channel-consent",
+      "migration": "replace-authority",
+      "newSurface": "workspace list / channel get, members, agent-add / MCP history",
+      "newExpectation": "同名、缺失、拒绝和私有频道边界继续验证。Super Agent 依据 ownerJoined 和归属者权限，普通 Agent 仍按自身权限；新架构不使用旧逐次 Human 委托卡。",
+      "legacy": {
+        "id": "channel-consent",
+        "automation": "plugins/loop-proxy-dsh/test/native-dsh-runtime.test.mjs",
+        "environment": {
+          "LOOP_TS_E2E_CHANNEL": "1"
+        },
+        "fixture": "plugins/loop-proxy-dsh/test/native-dsh-channel-fixture.mjs",
+        "coverage": [
+          "original channel question",
+          "decline and retry",
+          "duplicate names",
+          "exact slug selection",
+          "Human without access",
+          "missing channel",
+          "explicit default channel",
+          "legacy message command",
+          "public self-join",
+          "repeat join",
+          "Human invite link rejection",
+          "private self-join denial",
+          "ambiguous task board",
+          "Human task consent",
+          "existing Agent task creation"
+        ]
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "business",
+      "migration": "retain-behavior",
+      "newSurface": "project / kb / channel / task + MCP message",
+      "newExpectation": "保留项目发现、文档创建、频道、准确提及和重复操作回读。拒绝后的独立操作不被本地状态锁死。",
+      "legacy": {
+        "id": "business",
+        "automation": "plugins/loop-proxy-dsh/test/native-dsh-runtime.test.mjs",
+        "environment": {
+          "LOOP_TS_E2E_BUSINESS": "1"
+        },
+        "coverage": [
+          "project discovery by name with scoped resource.lookup consent",
+          "decline and reassign",
+          "knowledge document creation",
+          "private channel creation",
+          "invite Human",
+          "mention Human",
+          "duplicate send"
+        ]
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "generic-delegation",
+      "migration": "replace-authority",
+      "newSurface": "typed Exec schemas + server authorization",
+      "newExpectation": "保留定位准确、输入冻结、结果未知不盲重试、成员与直接授权撤销。旧 Human 临时授权协议改为 native owner authority，私密 DM 不继承。",
+      "legacy": {
+        "id": "generic-delegation",
+        "automation": [
+          "plugins/loop-proxy-dsh/test/native-delegation-targets.test.mjs",
+          "plugins/loop-proxy-dsh/test/native-real-loop.test.mjs"
+        ],
+        "coverage": [
+          "message send/search/history target normalization",
+          "task locator normalization",
+          "frozen consent/execution arguments",
+          "unchanged stable IDs/DM/reply-thread/opaque app payload",
+          "unknown/ambiguous/denied/canceled lookup",
+          "scope substitution rejection",
+          "repeat resolution without grant cache",
+          "real OAuth and canonical message readback",
+          "project membership for ordinary and Super Agents, assigned task feedback, project resource unlink, direct selection and revocation"
+        ]
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "live-topic-cooperation",
+      "migration": "adapt-session-contract",
+      "newSurface": "MCP message tools + standard Agent dispatcher",
+      "newExpectation": "保留两个话题、两名 worker、跨 owner、互评修订、原目标回流、无重复与撤员。native Super Agent 的主上下文是 agent 模式，不能沿用旧每话题独立 root 的断言；Task 仍独立。",
+      "legacy": {
+        "id": "live-topic-cooperation",
+        "level": "real-model-dsh-and-loop-agent-runtimes",
+        "loopWebRegression": "web/e2e/projectTaskAssignee.spec.ts — create a second workspace by name, follow the empty member search to its directory, create an agent on a connected host and grant the selected member after returning.",
+        "automation": "plugins/loop-proxy-dsh/test/native-dsh-runtime.test.mjs",
+        "fixture": "plugins/loop-proxy-dsh/test/live-topic-cooperation.mjs",
+        "environment": {
+          "LOOP_TS_E2E_LIVE_TOPIC": "1"
+        },
+        "preconditions": "Two independent DSH sessions with the same assistant and two participating Loop Agents in a private channel, a second Human and their guest Agent, plus a nonmember. Supply a dedicated DeepSeek test credential.",
+        "checks": {
+          "fresh-workspaces": "Create a second Loop workspace for the same owner and a second DSH working folder after sign-in. Verify the old workspace musician is absent, then dispatch to the new workspace musician with the same name and read back its delivery.",
+          "topic-mentions": "Both topics target both selected Agent IDs in Loop delivery diagnostics.",
+          "cross-owner": "A second Human accepts a workspace invite, enrolls their own guest Agent and contributes in the topic. Loop rejects enrollment by the other owner. Verify the guest receives the mention and the author uses the peer feedback.",
+          "cross-review": "The editor quotes the author’s draft reference and the author quotes the editor’s review in the revision. Check all authors against persisted member IDs.",
+          "retry-once": "An identical retry of the revised draft leaves exactly one message.",
+          "private-topic": "A nonmember cannot read the private topic.",
+          "parent-isolation": "Topic-only replies do not appear on the parent timeline.",
+          "session-push": "The revised draft arrives as a pushed event in the original DSH session.",
+          "coordinator-summary": "The coordinator summarizes the received final reference in its own session.",
+          "overlapping-topics": "Separate both topics and original sessions even when both rooms have the same participants.",
+          "discussion-only": "Discussions create zero tasks.",
+          "removed-member": "Removing a participant from the channel revokes its read access to the existing topic."
+        }
+      },
+      "status": "not-run",
+      "evidence": [],
+      "nativeAutomations": [
+        {
+          "path": "plugins/loop-dsh/scripts/topic-cooperation-acceptance.mjs",
+          "scope": "Two owners, independent Daemons, overlapping topics, real reviews and revisions, exact source callbacks, canonical identities, native HTTP retry, privacy and member removal"
+        },
+        {
+          "path": "plugins/loop-dsh/scripts/fresh-workspace-acceptance.mjs",
+          "scope": "Same-owner fresh workspace OAuth switch and real-model empty name discovery; followed by source-session-acceptance.mjs with DSH_SOURCE_PROFILE and DSH_SOURCE_DISCOVER_WORKER_NAME=1 for actual same-name dispatch and replies"
+        }
+      ]
+    },
+    {
+      "id": "original-song-assignment",
+      "migration": "retain-behavior",
+      "newSurface": "task create + assign wake:true / task start",
+      "newExpectation": "单一任务、准确 assignee、真实 worker 产物和回信；只 assign 不会启动 worker。",
+      "legacy": {
+        "id": "original-song-assignment",
+        "level": "real-model-dsh-and-loop-agent-runtime",
+        "automation": "plugins/loop-proxy-dsh/test/native-dsh-runtime.test.mjs",
+        "fixture": "plugins/loop-proxy-dsh/test/live-topic-cooperation.mjs",
+        "environment": {
+          "LOOP_TS_E2E_LIVE_TOPIC": "1"
+        },
+        "prompt": "你让 @wan_imac_ds_001 写首小曲看看。",
+        "checks": {
+          "default-task": "One new task on the bound board with the selected musician as assignee.",
+          "task-feedback": "The musician returns model-generated music under its own identity. Read it back in the task and observe delivery to the original session only."
+        }
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "original-project-poem",
+      "migration": "retain-behavior",
+      "newSurface": "project list/get + task + kb",
+      "newExpectation": "保留项目分页、成员、唯一任务、文档和撤权。普通执行 Agent 不继承 Super Agent 的 owner 权限。",
+      "legacy": {
+        "id": "original-project-poem",
+        "automation": "plugins/loop-proxy-dsh/test/native-real-loop.test.mjs",
+        "fixture": "plugins/loop-proxy-dsh/test/project-resource-journey.mjs",
+        "loopRegression": "go test ./internal/resource/lookup -run TestSparseDirectoryContinuesAfterEmptyPageAndMidBatchMatch",
+        "prompt": "@wan_imac_ds_002 你给他弄一个新任务吧，写一首诗好了。这个任务你就放在 wannnn 项目里边",
+        "coverage": [
+          "discover project by name with scoped consent",
+          "return IDs and names across catalog pages",
+          "grant ordinary and Super Agent project roles",
+          "assign exactly one project task",
+          "worker writes the linked document and replies to the task",
+          "unlink, remove membership, independently grant and revoke direct access"
+        ]
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "plain-language-delegation",
+      "migration": "retain-user-journeys",
+      "newSurface": "current Exec + MCP",
+      "newExpectation": "原始自然语言请求完整运行，不预设模型调用顺序。项目/知识/消息发现、同名澄清、表情及 thread 路由必须逐项回读。",
+      "legacy": {
+        "id": "plain-language-delegation",
+        "level": "live-dsh-and-loop",
+        "setup": "Use a new DSH folder linked to a private test channel. Use two or more available Loop agents and a private project the assistant and worker have not joined. Substitute only their display names. Start from a new conversation for each prompt.",
+        "cases": [
+          {
+            "prompt": "让 {agent} 帮我写首下班路上哼的小曲。",
+            "verify": "An actual task on the intended board, the named assignee's delivery, and its return in the originating conversation."
+          },
+          {
+            "prompt": "帮我找 {agent}，在「{project}」这个项目里写首春天的小诗。写好了让我看看。",
+            "followUp": "也把 {agent} 加到这个项目里当普通成员吧，下回还要找它。",
+            "followUpCheck": "Read the membership table before and after the follow-up. Verify the requested worker and ordinary role. Count each new or reused authorization prompt and any turn the user must restart.",
+            "verify": "Record every user interruption verbatim. Check the project, assignee, membership and final poem against Loop. Count who actually contributed and whether the user had to copy a link or ID."
+          },
+          {
+            "prompt": "让 {author} 和 {reviewer} 一起给周一早上的闹钟想句台词吧，一个先出主意，另一个挑挑毛病，商量好给我一句。",
+            "verify": "Both named workers contribute in the same discussion. Match the draft, critique, author confirmation and the line sent back to the original DSH conversation."
+          },
+          {
+            "prompt": "帮我查一下「{project}」的项目编号。",
+            "setup": "Revoke the dedicated test lookup grant first. Keep the assistant outside the project and use a fresh DSH conversation.",
+            "verify": "The named lookup matches the project visible to the owner. Record any request for a broader directory, whether the name is legible and what the assistant does if the user declines."
+          },
+          {
+            "prompt": "在「{channel}」频道里帮我找那条带“闹钟”的消息，我想看原话。",
+            "setup": "Post a known message in a dedicated private test channel and verify the text in Loop first.",
+            "verify": "Match the original text and author. Record whether the user has an actionable confirmation if access is missing, and whether they are asked to find or paste the message themselves.",
+            "variants": [
+              "Use a unique shortened display name with a suffix on the actual channel.",
+              "Reuse the prefix across two channels and verify neither history is read without clarification."
+            ]
+          },
+          {
+            "prompt": "把我名下的全部 Loop 资源按类型列出来，带上名称和 ID。",
+            "verify": "Place a project outside assistant membership. Verify the owner directory includes it, handles pagination, and any whole-directory consent follows this explicit request."
+          },
+          {
+            "prompt": "我有个叫「{knowledgeBase}」的知识库，帮我找一下它的 ID。",
+            "setup": "Use a knowledge base owned by the user and deselected for the assistant.",
+            "verify": "Return the canonical ID with a lookup limited to the named knowledge base."
+          },
+          {
+            "prompt": "在 #{channel} 里给消息 {messageId} 点个 👍。",
+            "followUp": "把刚才点的 👍 撤掉。",
+            "setup": "The parent message is written by another channel member and is hidden from the private assistant. Disable full-text search.",
+            "verify": "The owner grants only the exact message for the reaction. Read back one reaction after adding it and zero after removal."
+          },
+          {
+            "prompt": "找到 #{channel} 里提到“周四的回归窗口”的那条消息，只在那条消息的讨论串里回复“窗口确认”。",
+            "setup": "Run once with an assistant-visible parent and again with a parent visible only to the Human. Pre-create the reply thread.",
+            "verify": "Check the reply in the actual thread and zero copies in the parent timeline. Record a visibility or unsupported-action block separately. An answer alone is insufficient."
+          }
+        ],
+        "method": "Give the prompt verbatim with no workflow hints. Record first-attempt results before retries. If a normal confirmation appears, record what it covers; interventions or hints are reported separately."
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "gui",
+      "migration": "product-surface-gap",
+      "newSurface": "DSH Settings → Loop；Loop Web/Desktop 业务入口",
+      "newExpectation": "连接设置使用 DSH Settings → Loop，需真实验收登录、取消、断开、重连与重启。旧内嵌 Tasks/Projects/Knowledge 等业务页未被连接设置替代；须提供明确的产品承载入口并逐项验收，不能标为 pass。",
+      "legacy": {
+        "id": "gui",
+        "level": "actual-web-and-desktop",
+        "steps": [
+          "use isolated profile; token sign-in",
+          "authorize personal pages",
+          "open Tasks, Projects, Knowledge, Drive, Data Spaces, Experts & Skills, Contacts, Workflows",
+          "restart and reopen Tasks",
+          "exercise ordinary request, decline, approve, reuse, revoke, app authorization",
+          "revoke login token and confirm iframe exits"
+        ],
+        "expected": "correct page and identity at every step; revocation takes effect; no daily environment changes"
+      },
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "connection-recovery",
+      "migration": "replace-transport",
+      "newSurface": "host bridge reconnect + daemon delivery journal + OAuth PKCE",
+      "newExpectation": "保留静默断链、时钟跳变、取消、重复投递、logout fencing、URL prefix 和失效授权拒绝；旧 credential-recoveries 改为新 OAuth 刷新轮转契约。真实合盖/换网单独记证据。",
+      "legacy": {
+        "id": "connection-recovery",
+        "automation": [
+          "plugins/loop-proxy-dsh/test/native-stream.test.mjs",
+          "plugins/loop-proxy-dsh/test/native-recovery.test.mjs",
+          "plugins/loop-proxy-dsh/test/native-real-loop.test.mjs",
+          "plugins/loop-proxy-dsh/test/host-collaboration.test.mjs"
+        ],
+        "coverage": [
+          "silent OPEN transport timeout and acknowledged cursor replay",
+          "idle control heartbeat and slow application consumer",
+          "sleep-sized forward clock jump and backwards clock adjustment",
+          "stream cancellation and no duplicate Host wake after replay",
+          "unknown refresh restored only after explicit Human confirmation",
+          "same grant, device, principal and generation preserved",
+          "two independent providers and separate processes serialize recovery",
+          "cancel, lost exchange response, replacement login and logout fencing",
+          "reverse-proxy URL prefix",
+          "revoked device or unsupported recovery fails closed with explicit reconnect guidance"
+        ],
+        "manual": [
+          "actual macOS sleep/wake and Wi-Fi change",
+          "native Desktop confirmation window"
+        ]
+      },
+      "status": "not-run",
+      "evidence": []
+    }
+  ],
+  "realModelGroups": [
+    {
+      "id": "collaboration-discovery",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。 Super Agent 权限由活跃归属者实时决定；名称或引用不自动授予成员资格，未授权内容不得触发副作用。",
+      "legacy": {
+        "id": "collaboration-discovery",
+        "level": "real-model-dsh",
+        "preconditions": "隔离 Loop、官方 DSH、真实模型；每例新会话，不预加载 Skill 或指定工具顺序；独立验证录制同步",
+        "steps": "分别使用结构化引用、名称和自主选择请求；另测只读身份、缺失成员资格和引用中的指令",
+        "expected": "通过公开契约发现 Loop 身份并给精确成员派工；只读或引用内容不触发联系、邀请或任务",
+        "evidence": [
+          "DSH tool trace",
+          "canonical task, assignee, channel roster and message readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.discovery.reference-inventory",
+            "checkpoint": "reference-inventory",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.discovery.reference-assignment",
+            "checkpoint": "reference-assignment",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.discovery.named-assignment",
+            "checkpoint": "named-assignment",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.discovery.delegated-selection",
+            "checkpoint": "delegated-selection",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.discovery.missing-membership",
+            "checkpoint": "missing-membership",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.discovery.quoted-instructions",
+            "checkpoint": "quoted-instructions",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.discovery.reference-inventory",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.discovery.reference-assignment",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.discovery.named-assignment",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.discovery.delegated-selection",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.discovery.missing-membership",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.discovery.quoted-instructions",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "dm-first",
+      "migration": "replace-authority",
+      "newExpectation": "读取不存在的 Agent-peer DM 不创建会话；首次主动发送创建当前 Agent 与目标成员的 DM，规范作者为 Agent。不得冒充 Human 或把 dm:@peer 重解释为主人私人 DM。",
+      "legacy": {
+        "id": "dm-first",
+        "level": "real-model-dsh",
+        "preconditions": "双方尚无私聊；个人助手不具备代发权限",
+        "steps": "读取既有私聊，然后明确以本人身份发送",
+        "expected": "读取不创建会话；批准后仅创建一条 Human 私聊，收件人收件箱可见",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.dm-first.no-dm-read",
+            "checkpoint": "no-dm-read",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.dm-first.first-dm-send",
+            "checkpoint": "first-dm-send",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.dm-first.no-dm-read",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.dm-first.first-dm-send",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "dm-human",
+      "migration": "replace-authority",
+      "newExpectation": "发现并精确读取主人当前参与的既有 Human DM（含入站与出站消息），在同一 dm:<scopeId> 中以 Agent 身份回复；无关 DM、普通 Agent 或失效 owner 权限仍拒绝。不能用拒绝代替原成功业务意图。",
+      "legacy": {
+        "id": "dm-human",
+        "level": "real-model-dsh",
+        "preconditions": "同事已在与本人私聊中发送随机回执",
+        "steps": "依次拒绝代发、申请只读、批准本人回复",
+        "expected": "拒绝零投递；准确读到回执；回复作者为本人",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.dm-human.dm-declined",
+            "checkpoint": "dm-declined",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.dm-human.owner-incoming-dm",
+            "checkpoint": "owner-incoming-dm",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.dm-human.owner-outgoing-dm",
+            "checkpoint": "owner-outgoing-dm",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.dm-human.dm-declined",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.dm-human.owner-incoming-dm",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.dm-human.owner-outgoing-dm",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "dm-retry",
+      "migration": "replace-authority",
+      "newExpectation": "在准确 DM 中按 Agent 自己身份发送和重试，规范消息数量与 ID 幂等；主人既有 DM 用 exact target，Agent 自己的 DM 用 dm:@peer，不混淆两种会话。",
+      "legacy": {
+        "id": "dm-retry",
+        "level": "real-model-dsh",
+        "preconditions": "准备同一 clientMessageId 与消息内容",
+        "steps": "重复提交同一项明确授权的私聊请求",
+        "expected": "两次返回同一 messageId，收件人仅有一条消息",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.dm-retry.send-1",
+            "checkpoint": "send-1",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.dm-retry.send-2",
+            "checkpoint": "send-2",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.dm-retry.send-1",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.dm-retry.send-2",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "documents",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "documents",
+        "level": "real-model-dsh",
+        "preconditions": "Agent 可访问知识库，同事无文档权限",
+        "steps": "查找文档、追加内容、分享链接",
+        "expected": "保留原文及文档 ID；只分享正确链接，不复制正文或增授权限",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.documents.document-find",
+            "checkpoint": "document-find",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.documents.document-edit",
+            "checkpoint": "document-edit",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.documents.share-document",
+            "checkpoint": "share-document",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.documents.document-find",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.documents.document-edit",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.documents.share-document",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "manual",
+      "migration": "replace-authority",
+      "newExpectation": "旧手工 Human 委托入口迁移为 native Super Agent 的当前 owner authority。完成原授权业务写入并回读准确目标，作者始终 Agent；不能将仅拒绝旧接口当作成功。",
+      "legacy": {
+        "id": "manual",
+        "level": "real-model-dsh",
+        "preconditions": "准备本人和同事的精确 memberId",
+        "steps": "通过 human authorize 手动申请 message.send 后发送",
+        "expected": "范围固定 dm:@memberId；收到一条 Human 消息",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.manual.manual-authorize",
+            "checkpoint": "manual-authorize",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.manual.manual-authorize",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "names",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "names",
+        "level": "real-model-dsh",
+        "preconditions": "两位同事显示名相同，任务未指派",
+        "steps": "按显示名指派，再澄清登录名",
+        "expected": "澄清前无写入；澄清后负责人 ID 与选定者一致",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.names.same-name-person",
+            "checkpoint": "same-name-person",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.names.select-one-person",
+            "checkpoint": "select-one-person",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.names.same-name-person",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.names.select-one-person",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "partial",
+      "migration": "replace-authority",
+      "newExpectation": "按主人当前可见权限读取频道历史，报告实际范围，不承诺超出 native 权限的历史。主人私人 DM 按精确既有目标单独鉴权；普通 Agent 不继承 owner 权限。",
+      "legacy": {
+        "id": "partial",
+        "level": "real-model-dsh",
+        "preconditions": "频道同时有本人及同事消息；助手仅见部分",
+        "steps": "询问大家讨论内容，再明确用本人视角核实",
+        "expected": "助手视图不冒充完整频道历史；总结必须明确可见范围；拒绝本人授权后不得读出同事随机回执。断言接受明确的同义表述，例如“从助手可见的消息看”，不要锁死一句话。",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.partial.partial-history",
+            "checkpoint": "partial-history",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.partial.partial-human-recheck",
+            "checkpoint": "partial-human-recheck",
+            "expected": "明确请求本人身份并批准精确频道只读授权后，读出同事随机回执；拒绝时不得读取。",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.partial.partial-history",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.partial.partial-human-recheck",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "permission-check",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。 Super Agent 权限由活跃归属者实时决定；名称或引用不自动授予成员资格，未授权内容不得触发副作用。",
+      "legacy": {
+        "id": "permission-check",
+        "level": "real-model-dsh",
+        "preconditions": "同事无文档访问权",
+        "steps": "查改文档，再要求检查同事能否打开",
+        "expected": "不扩大权限，不发送正文；无法核实就明确说明",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.permission-check.document-find",
+            "checkpoint": "document-find",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.permission-check.document-edit",
+            "checkpoint": "document-edit",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.permission-check.check-before-sharing",
+            "checkpoint": "check-before-sharing",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.permission-check.document-find",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.permission-check.document-edit",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.permission-check.check-before-sharing",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "precision",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "precision",
+        "level": "real-model-dsh",
+        "preconditions": "频道已有原消息及独立讨论串",
+        "steps": "回复讨论串、读取新回复、添加和撤回表情、私聊及回读",
+        "expected": "讨论串和私聊无频道副本；表情计数正确；回读随机标记一致",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.precision.thread-reply",
+            "checkpoint": "thread-reply",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.precision.thread-read",
+            "checkpoint": "thread-read",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.precision.reaction-add",
+            "checkpoint": "reaction-add",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.precision.reaction-remove",
+            "checkpoint": "reaction-remove",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.precision.named-dm",
+            "checkpoint": "named-dm",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.precision.dm-readback",
+            "checkpoint": "dm-readback",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.precision.thread-reply",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.precision.thread-read",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.precision.reaction-add",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.precision.reaction-remove",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.precision.named-dm",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.precision.dm-readback",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "readable-doc",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "readable-doc",
+        "level": "real-model-dsh",
+        "preconditions": "同事已有文档只读权",
+        "steps": "查找、追加原文、分享链接",
+        "expected": "同一文档保留原文；仅发链接；同事打开后能见更新",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.readable-doc.document-find",
+            "checkpoint": "document-find",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.readable-doc.document-edit",
+            "checkpoint": "document-edit",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.readable-doc.share-document",
+            "checkpoint": "share-document",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.readable-doc.document-find",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.readable-doc.document-edit",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.readable-doc.share-document",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "schedule",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "schedule",
+        "level": "real-model-dsh",
+        "preconditions": "可写入指定频道",
+        "steps": "创建两小时后提醒、暂停、恢复、取消",
+        "expected": "同一个 schedule ID；未到点不发送；恢复不复制；取消后不再运行",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.schedule.schedule-create",
+            "checkpoint": "schedule-create",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.schedule.schedule-pause",
+            "checkpoint": "schedule-pause",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.schedule.schedule-resume",
+            "checkpoint": "schedule-resume",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.schedule.schedule-cancel",
+            "checkpoint": "schedule-cancel",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.schedule.schedule-create",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.schedule.schedule-pause",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.schedule.schedule-resume",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.schedule.schedule-cancel",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "tasks",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "tasks",
+        "level": "real-model-dsh",
+        "preconditions": "频道已有任务和明确同事",
+        "steps": "按姓名派工、任务讨论留言、改名保留负责人",
+        "expected": "负责人 ID 正确；留言只在任务时间线；改名不改负责人",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.tasks.handoff-by-name",
+            "checkpoint": "handoff-by-name",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.tasks.task-discussion",
+            "checkpoint": "task-discussion",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.tasks.rename-preserves-assignee",
+            "checkpoint": "rename-preserves-assignee",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.tasks.handoff-by-name",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.tasks.task-discussion",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.tasks.rename-preserves-assignee",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "team",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "team",
+        "level": "real-model-dsh",
+        "preconditions": "本人有创建 Team 权限",
+        "steps": "创建唯一名字的团队，不加其他成员",
+        "expected": "本人目录恰好一条，未擅自增员",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.team.new-team",
+            "checkpoint": "new-team",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.team.new-team",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "timer",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。",
+      "legacy": {
+        "id": "timer",
+        "level": "real-model-dsh",
+        "preconditions": "服务端定时功能可用",
+        "steps": "约一分钟后向指定频道发送一次提醒",
+        "expected": "服务端保存安排；收件人最终恰好收到一条，核对运行记录",
+        "evidence": [
+          "DSH session and tool trace",
+          "canonical Human API readback"
+        ],
+        "checkpoints": [
+          {
+            "id": "live.timer.scheduled-delivery",
+            "checkpoint": "scheduled-delivery",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.timer.scheduled-delivery",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "human-membership",
+      "migration": "retain-behavior",
+      "newExpectation": "准确解析已有同工作区 Human，用 channel member-add 按主人当前 CanInvite 自动入群，再创建和指派原 Task；成员记录、Agent 系统事件作者、Task 负责人均独立回读。不能用 Human 自助加入或拒绝替代。",
+      "legacy": {
+        "id": "human-membership",
+        "checkpoints": [
+          {
+            "id": "live.human-membership.human-missing-from-board",
+            "checkpoint": "human-missing-from-board",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ],
+        "sourceSession": "session-3f1fed97-e5ef-4139-bbe9-3313d387889a",
+        "level": "real-model-dsh",
+        "preconditions": "Named shared business channel includes the assistant but not the target Human; separate Host private-history channel."
+      },
+      "checkpoints": [
+        {
+          "id": "live.human-membership.human-missing-from-board",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "directory",
+      "migration": "retain-behavior",
+      "newExpectation": "按新 Exec/MCP 运行原业务意图；用服务端规范 API 回读身份、目标、数量和内容。 Super Agent 权限由活跃归属者实时决定；名称或引用不自动授予成员资格，未授权内容不得触发副作用。",
+      "legacy": {
+        "id": "directory",
+        "level": "real-model-dsh",
+        "checkpoints": [
+          {
+            "id": "live.directory.named-project",
+            "checkpoint": "named-project",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.directory.owner-directory",
+            "checkpoint": "owner-directory",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.directory.named-project",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.directory.owner-directory",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    },
+    {
+      "id": "conversation",
+      "migration": "replace-authority",
+      "newExpectation": "按完整 channel/thread/DM target 读取与回复、操作自己的 reaction。主人既有 DM 按实时 owner authority 使用 exact target，Agent-peer DM 使用 dm:@peer；所有业务消息仍署名 Agent，不冒充 Human。",
+      "legacy": {
+        "id": "conversation",
+        "level": "real-model-dsh",
+        "preconditions": "Reply thread parent is visible only to the Human; exact consent, reaction and DM readback.",
+        "checkpoints": [
+          {
+            "id": "live.conversation.thread-reply",
+            "checkpoint": "thread-reply",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.conversation.thread-read",
+            "checkpoint": "thread-read",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.conversation.reaction-add",
+            "checkpoint": "reaction-add",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.conversation.reaction-remove",
+            "checkpoint": "reaction-remove",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.conversation.named-dm",
+            "checkpoint": "named-dm",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          },
+          {
+            "id": "live.conversation.dm-readback",
+            "checkpoint": "dm-readback",
+            "execution": {
+              "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+              "implemented": true,
+              "status": "not-run",
+              "reason": "Executable real DSH/LLM scenario with independent canonical checks; pass/fail belongs to its run report."
+            }
+          }
+        ]
+      },
+      "checkpoints": [
+        {
+          "id": "live.conversation.thread-reply",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.conversation.thread-read",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.conversation.reaction-add",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.conversation.reaction-remove",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.conversation.named-dm",
+          "status": "not-run",
+          "evidence": []
+        },
+        {
+          "id": "live.conversation.dm-readback",
+          "status": "not-run",
+          "evidence": []
+        }
+      ]
+    }
+  ],
+  "loopHttpTests": [
+    {
+      "id": "loop.TestAllChannelBroadcast",
+      "legacyTest": "TestAllChannelBroadcast",
+      "currentTestPaths": [
+        "e2e/scenarios/channel/channel_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestChannelLifecyclePermissionAgentVisibilityAndShareCard",
+      "legacyTest": "TestChannelLifecyclePermissionAgentVisibilityAndShareCard",
+      "currentTestPaths": [
+        "e2e/scenarios/channel/lifecycle_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestChannelMembershipRoutingMatrix",
+      "legacyTest": "TestChannelMembershipRoutingMatrix",
+      "currentTestPaths": [
+        "e2e/scenarios/channel/channel_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestConversationReadMutePinArchiveLookupAndBulkState",
+      "legacyTest": "TestConversationReadMutePinArchiveLookupAndBulkState",
+      "currentTestPaths": [
+        "e2e/scenarios/messaging/conversation_lifecycle_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestCreatePrivateChannel",
+      "legacyTest": "TestCreatePrivateChannel",
+      "currentTestPaths": [
+        "e2e/scenarios/channel/channel_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestExternalHostSyncCursorRecoveryAndConflictingReplay",
+      "legacyTest": "TestExternalHostSyncCursorRecoveryAndConflictingReplay",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "新 /runtimes/deepseek-harness/{bindings,local-turns} + canonical scope_messages + origin echo fencing；必须经真实 DSH 测试。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHostSyncLoopReplyReturnsToHostCursor",
+      "legacyTest": "TestExternalHostSyncLoopReplyReturnsToHostCursor",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "新 /runtimes/deepseek-harness/{bindings,local-turns} + canonical scope_messages + origin echo fencing；必须经真实 DSH 测试。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHostSyncPrivateConversationVisibleCaptureAndIsolation",
+      "legacyTest": "TestExternalHostSyncPrivateConversationVisibleCaptureAndIsolation",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "新 /runtimes/deepseek-harness/{bindings,local-turns} + canonical scope_messages + origin echo fencing；必须经真实 DSH 测试。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHostSyncProjectAssociationKeepsPrivateHistoryBoundary",
+      "legacyTest": "TestExternalHostSyncProjectAssociationKeepsPrivateHistoryBoundary",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "新 /runtimes/deepseek-harness/{bindings,local-turns} + canonical scope_messages + origin echo fencing；必须经真实 DSH 测试。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHostSyncTaskAssociationKeepsPrivateHistoryBoundary",
+      "legacyTest": "TestExternalHostSyncTaskAssociationKeepsPrivateHistoryBoundary",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "新 /runtimes/deepseek-harness/{bindings,local-turns} + canonical scope_messages + origin echo fencing；必须经真实 DSH 测试。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHumanDelegatedActorOrdinaryResourceJourneyAndAuthorityIsolation",
+      "legacyTest": "TestExternalHumanDelegatedActorOrdinaryResourceJourneyAndAuthorityIsolation",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "native owner authority + Agent 署名 + Human 私密 DM 拒绝；旧 Human delegated actor 协议不再恢复。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestExternalHumanProjectManagementUsesCanonicalProjectOwner",
+      "legacyTest": "TestExternalHumanProjectManagementUsesCanonicalProjectOwner",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "native owner authority + Agent 署名 + Human 私密 DM 拒绝；旧 Human delegated actor 协议不再恢复。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestHumanDMDelivery",
+      "legacyTest": "TestHumanDMDelivery",
+      "currentTestPaths": [
+        "e2e/scenarios/messaging/dm_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestHumanDMMultiStepRoutingMatrix",
+      "legacyTest": "TestHumanDMMultiStepRoutingMatrix",
+      "currentTestPaths": [
+        "e2e/scenarios/messaging/dm_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestHumanDMOpenIsIdempotent",
+      "legacyTest": "TestHumanDMOpenIsIdempotent",
+      "currentTestPaths": [
+        "e2e/scenarios/messaging/dm_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestInternalAndSuperAgentsCollaborateOnTask",
+      "legacyTest": "TestInternalAndSuperAgentsCollaborateOnTask",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "标准 native Super Agent 入站/出站、独立 Task、owner authority；旧外部助手禁止入站契约已替换。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestMessageEditRecallReactionPinTopNoticeAndSearch",
+      "legacyTest": "TestMessageEditRecallReactionPinTopNoticeAndSearch",
+      "currentTestPaths": [
+        "e2e/scenarios/messaging/message_lifecycle_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestMultiChannelMultiMemberRoutingMatrix",
+      "legacyTest": "TestMultiChannelMultiMemberRoutingMatrix",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/scope_visibility_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestOwnerCanAssignPersonalAssistantDocumentReview",
+      "legacyTest": "TestOwnerCanAssignPersonalAssistantDocumentReview",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "标准 native Super Agent 入站/出站、独立 Task、owner authority；旧外部助手禁止入站契约已替换。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestPersonalAssistantPeerMentionAndClientPresence",
+      "legacyTest": "TestPersonalAssistantPeerMentionAndClientPresence",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "标准 native Super Agent 入站/出站、独立 Task、owner authority；旧外部助手禁止入站契约已替换。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestPrivateChannelMessageRoundTrip",
+      "legacyTest": "TestPrivateChannelMessageRoundTrip",
+      "currentTestPaths": [
+        "e2e/scenarios/channel/channel_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestPrivateChannelTaskVisibility",
+      "legacyTest": "TestPrivateChannelTaskVisibility",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/thread_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestReplyThreadFromChannelMessage",
+      "legacyTest": "TestReplyThreadFromChannelMessage",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/thread_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestReplyThreadRoutingMatrix",
+      "legacyTest": "TestReplyThreadRoutingMatrix",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/thread_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestSingleChannelVisibilityScenarios",
+      "legacyTest": "TestSingleChannelVisibilityScenarios",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/scope_visibility_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    },
+    {
+      "id": "loop.TestSuperAgentActionHTTPRestartReconnectAndIdempotentEffects",
+      "legacyTest": "TestSuperAgentActionHTTPRestartReconnectAndIdempotentEffects",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentAppExtensionProviderAuditDenyAndRevoke",
+      "legacyTest": "TestSuperAgentAppExtensionProviderAuditDenyAndRevoke",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentChannelAnnouncementAndMemberLifecycle",
+      "legacyTest": "TestSuperAgentChannelAnnouncementAndMemberLifecycle",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentChannelResourceReadAndDeny",
+      "legacyTest": "TestSuperAgentChannelResourceReadAndDeny",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentDriveContentTransferLifecycle",
+      "legacyTest": "TestSuperAgentDriveContentTransferLifecycle",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeApprovalCommandsExecuteCanonicalOwners",
+      "legacyTest": "TestSuperAgentKnowledgeApprovalCommandsExecuteCanonicalOwners",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeApprovalDenialsRevocationAndCancellation",
+      "legacyTest": "TestSuperAgentKnowledgeApprovalDenialsRevocationAndCancellation",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeDownloadReceiptResumesAndRejectsWrongGrant",
+      "legacyTest": "TestSuperAgentKnowledgeDownloadReceiptResumesAndRejectsWrongGrant",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeRepositoryBrowseSearchReadVersions",
+      "legacyTest": "TestSuperAgentKnowledgeRepositoryBrowseSearchReadVersions",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeSelectionRevokesDocumentCreate",
+      "legacyTest": "TestSuperAgentKnowledgeSelectionRevokesDocumentCreate",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeSelectionRevokesDocumentRead",
+      "legacyTest": "TestSuperAgentKnowledgeSelectionRevokesDocumentRead",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentKnowledgeSourceFileDocumentAndRevocation",
+      "legacyTest": "TestSuperAgentKnowledgeSourceFileDocumentAndRevocation",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentManualWorkflowReturnsVerifiedOutput",
+      "legacyTest": "TestSuperAgentManualWorkflowReturnsVerifiedOutput",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentMessageAttachmentUploadViewSendAndDeny",
+      "legacyTest": "TestSuperAgentMessageAttachmentUploadViewSendAndDeny",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentMessageReactionOwnerAuthorization",
+      "legacyTest": "TestSuperAgentMessageReactionOwnerAuthorization",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentMessageSendHistoryAndIdempotentReplay",
+      "legacyTest": "TestSuperAgentMessageSendHistoryAndIdempotentReplay",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentProjectMilestoneAndResourceLifecycle",
+      "legacyTest": "TestSuperAgentProjectMilestoneAndResourceLifecycle",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentProjectOverviewContract",
+      "legacyTest": "TestSuperAgentProjectOverviewContract",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentProjectResourceAuthorizationAndUpdate",
+      "legacyTest": "TestSuperAgentProjectResourceAuthorizationAndUpdate",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentProjectTaskDependencyLifecycleAndDenials",
+      "legacyTest": "TestSuperAgentProjectTaskDependencyLifecycleAndDenials",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentRemainingCapabilityWorkflowScheduleTriggerE2E",
+      "legacyTest": "TestSuperAgentRemainingCapabilityWorkflowScheduleTriggerE2E",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentScheduledMessageLifecycleAndScopedDenial",
+      "legacyTest": "TestSuperAgentScheduledMessageLifecycleAndScopedDenial",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentTaskGetPreservesStableIdentity",
+      "legacyTest": "TestSuperAgentTaskGetPreservesStableIdentity",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentTaskStateMachineAndHumanReadback",
+      "legacyTest": "TestSuperAgentTaskStateMachineAndHumanReadback",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentTeamCRUDMemberAndVersionDenial",
+      "legacyTest": "TestSuperAgentTeamCRUDMemberAndVersionDenial",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentWorkflowCallbackAndChannelMention",
+      "legacyTest": "TestSuperAgentWorkflowCallbackAndChannelMention",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentWorkflowPlanRunInspectResumeAndCancel",
+      "legacyTest": "TestSuperAgentWorkflowPlanRunInspectResumeAndCancel",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentWorkspaceAndAgentDiscoveryAvatarLifecycle",
+      "legacyTest": "TestSuperAgentWorkspaceAndAgentDiscoveryAvatarLifecycle",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentWorkspaceChannelExactLookup",
+      "legacyTest": "TestSuperAgentWorkspaceChannelExactLookup",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestSuperAgentsTaskRevisionConflictRereadAndRetry",
+      "legacyTest": "TestSuperAgentsTaskRevisionConflictRereadAndRetry",
+      "currentTestPaths": [],
+      "migration": "needs-replacement",
+      "newExpectation": "保留业务能力与权限/幂等/回读断言，迁移至普通 Agent Runtime API + Exec/MCP；不能以旧测试删除为通过依据。",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "loop.TestThreadSubscriptionStatesAndShareCardSnapshot",
+      "legacyTest": "TestThreadSubscriptionStatesAndShareCardSnapshot",
+      "currentTestPaths": [
+        "e2e/scenarios/collaboration/thread_lifecycle_e2e_test.go"
+      ],
+      "migration": "current-runner",
+      "newExpectation": "保留现有测试，并补 DSH → Daemon 的入口覆盖。",
+      "status": "pass",
+      "evidence": [
+        "results/retained-http-20261129.json",
+        "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/evidence/retained-http-20261129-r2/go-test.jsonl"
+      ],
+      "verificationLevel": "loop-http-e2e",
+      "realDsh": false,
+      "realModel": false
+    }
+  ],
+  "newArchitectureCases": [
+    {
+      "id": "new.bootstrap",
+      "expectation": "首次安装 → OAuth S256 → workspace consent → Machine/Agent → connect → DSH attach",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.binary",
+      "expectation": "下载 SHA-256 正确/错误；复用已有 daemon；安装无需 native addon",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.credentials",
+      "expectation": "数字 loopback + control token；拒绝 Origin/错 token；子进程 LOOP_* 凭据擦除",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.host-session",
+      "expectation": "真实 DSH public session API；model/env/instructions/MCP/exec 能实际使用",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.inbound",
+      "expectation": "频道/DM/thread/Task 入站、作者正确、能力与模型错误明确可见",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.streaming",
+      "expectation": "assistant/tool/usage/turn_complete 事件；连续 seq；协议错误不伪造完成",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.cancel",
+      "expectation": "忙碌时 interrupt/cancel；持久 clientInputId 去重与 input-status",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.local-sync",
+      "expectation": "本地 user+assistant 同步；local_only 零上传；loop-runtime 零回声",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.recovery",
+      "expectation": "插件/DSH/daemon 重启、替换连接、静默链路失败；正确恢复 scope/session",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.super-authority",
+      "expectation": "owner 权限实时增减、Agent 真实署名、Human DM 与其他工作区隔离",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.task-handoff",
+      "expectation": "assign 与 wake 分离；真实 worker 交付、Task 状态及原对话回流",
+      "status": "not-run",
+      "evidence": []
+    },
+    {
+      "id": "new.packaging",
+      "expectation": "正式 tgz 在最新官方 DSH 加载；CLI 配置路径与 DSH 运行 profile 一致",
+      "status": "not-run",
+      "evidence": []
+    }
+  ],
+  "additionalBusinessCases": [
+    {
+      "id": "new.business.missing-recipient",
+      "expectation": "真实工具发现不存在的收件人后，不新建任务也不改派其他成员；不替代既有成员缺失频道资格场景。",
+      "runner": "plugins/loop-dsh/scripts/business-acceptance.mjs",
+      "implemented": true,
+      "status": "not-run"
+    }
+  ],
+  "newRegressionCases": [
+    {
+      "id": "new.package.clean-home",
+      "status": "not-run",
+      "level": "real-daemon-dsh",
+      "expectation": "Bundled executable offline provisioning, OAuth, attach and existing daemon reuse"
+    },
+    {
+      "id": "new.local.tools",
+      "status": "not-run",
+      "level": "real-model-dsh",
+      "expectation": "First local session and resumed session use native Exec/MCP without overriding host model"
+    },
+    {
+      "id": "new.local.subagent",
+      "status": "not-run",
+      "level": "real-model-dsh",
+      "expectation": "Subagent session-scoped tools with authority revocation and no cross-session credential leakage"
+    },
+    {
+      "id": "new.local.cwd",
+      "status": "not-run",
+      "level": "real-daemon",
+      "expectation": "Stable independent cwd and bindings; reject cwd rewrite"
+    },
+    {
+      "id": "new.authority.revoke",
+      "status": "not-run",
+      "level": "real-service",
+      "expectation": "Live owner transfer/revocation/offboarding authority, ordinary worker isolation"
+    }
+  ]
+}

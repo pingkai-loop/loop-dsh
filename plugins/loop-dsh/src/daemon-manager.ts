@@ -5,14 +5,21 @@ import {
   chmodSync,
   constants as fsConstants,
   existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
+  rmSync,
   unlinkSync,
+  unwatchFile,
+  watchFile,
   writeFileSync,
 } from "node:fs";
 import { delimiter, dirname, join, posix, resolve } from "node:path";
+import { isIP } from "node:net";
 import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 import {
@@ -42,12 +49,39 @@ export interface DaemonReceipt {
 
 export interface HostRuntimeBridgeStatus {
   attached: boolean;
+  daemonCapabilities?: string[];
   protocolVersion?: number;
   hostVersion?: string;
   dshHome?: string;
   capabilities?: string[];
   activeStreams: number;
   attachedAt?: string;
+  localTurnSync?: { pending: number; failed: number; lastError?: string };
+  serverConnection?: { serverUrl?: string; workspaceId?: string; state: "connected" | "connecting" | "disconnected" | "revoked" | "unknown" };
+}
+
+export const REQUIRED_DAEMON_CAPABILITIES = ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] as const;
+const supportsHostRuntime = (capabilities: unknown): boolean => Array.isArray(capabilities) &&
+  REQUIRED_DAEMON_CAPABILITIES.every(capability => capabilities.includes(capability));
+
+/** A responding daemon must never be mistaken for an absent daemon. */
+export class DaemonCompatibilityError extends Error {
+  constructor(readonly receipt: DaemonReceipt) {
+    super("This running Loop Daemon is too old for local DSH sessions. Upgrade it with the Upgrade Loop Daemon button or native `loop upgrade`, then reconnect. Existing Loop sessions are left running.");
+    this.name = "DaemonCompatibilityError";
+  }
+}
+
+export class DaemonDrainingError extends Error {
+  constructor(readonly receipt: DaemonReceipt) {
+    super("Loop Daemon is temporarily unavailable or finishing shutdown; waiting for an available instance");
+    this.name = "DaemonDrainingError";
+  }
+}
+
+function isReceiptProcessAlive(receipt: DaemonReceipt): boolean {
+  try { process.kill(receipt.pid, 0); return true; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
 }
 
 export interface EnsureDaemonResult {
@@ -56,6 +90,28 @@ export interface EnsureDaemonResult {
   reused: boolean;
   binaryPath?: string;
   spawnedPid?: number;
+}
+
+export interface DaemonOperationOptions {
+  signal?: AbortSignal;
+  assertCurrent?: () => void;
+}
+
+function assertOperationCurrent(options: DaemonOperationOptions): void {
+  options.signal?.throwIfAborted();
+  options.assertCurrent?.();
+}
+
+/** Never send a daemon control token to a hostname, remote address or redirected URL. */
+export function normalizeDaemonBaseUrl(raw: string): string {
+  const url = new URL(raw);
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  if (url.protocol !== "http:" || url.username || url.password || url.search || url.hash ||
+      (url.pathname !== "/" && url.pathname !== "") ||
+      !((isIP(host) === 4 && host.startsWith("127.")) || host === "::1")) {
+    throw new Error("Daemon receipt must use a numeric loopback HTTP origin");
+  }
+  return url.origin;
 }
 
 export function loopBinaryFilename(platform: NodeJS.Platform = process.platform): string {
@@ -104,17 +160,15 @@ export function readDaemonReceipt(configDir: string): DaemonReceipt | null {
         ? raw.baseURL
         : typeof raw.baseUrl === "string"
           ? raw.baseUrl
-          : "";
-    const controlToken = typeof raw.controlToken === "string" ? raw.controlToken.trim() : "";
-    const instanceId = typeof raw.instanceId === "string" ? raw.instanceId.trim() : "";
+          : typeof raw.base_url === "string" ? raw.base_url : "";
+    const controlTokenRaw = raw.controlToken ?? raw.control_token;
+    const instanceIdRaw = raw.instanceId ?? raw.instance_id;
+    const controlToken = typeof controlTokenRaw === "string" ? controlTokenRaw.trim() : "";
+    const instanceId = typeof instanceIdRaw === "string" ? instanceIdRaw.trim() : "";
     const pid = typeof raw.pid === "number" ? raw.pid : 0;
     const schemaVersion = typeof raw.schemaVersion === "number" ? raw.schemaVersion : 1;
     const desktopApiVersion = typeof raw.desktopApiVersion === "number" ? raw.desktopApiVersion : 2;
-    if (!baseUrlRaw || !controlToken || !instanceId || pid <= 0) {
-      return null;
-    }
-    const parsedUrl = new URL(baseUrlRaw);
-    if (parsedUrl.protocol !== "http:") {
+    if (!baseUrlRaw || !controlToken || !instanceId || !Number.isInteger(pid) || pid <= 0 || schemaVersion !== 1 || desktopApiVersion !== 2) {
       return null;
     }
     return {
@@ -122,7 +176,7 @@ export function readDaemonReceipt(configDir: string): DaemonReceipt | null {
       desktopApiVersion,
       instanceId,
       pid,
-      baseUrl: parsedUrl.origin,
+      baseUrl: normalizeDaemonBaseUrl(baseUrlRaw),
       controlToken,
     };
   } catch {
@@ -134,11 +188,13 @@ export async function probeDaemonStatus(
   receipt: DaemonReceipt,
   fetchImpl: typeof fetch = fetch,
 ): Promise<HostRuntimeBridgeStatus | null> {
+  let response: Response;
   try {
-    const response = await fetchImpl(
-      `${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/status`,
+    response = await fetchImpl(
+      `${normalizeDaemonBaseUrl(receipt.baseUrl)}/api/internal/runtimes/deepseek-harness/status`,
       {
         method: "GET",
+        redirect: "error",
         headers: {
           "X-Loop-Control-Token": receipt.controlToken,
           Accept: "application/json",
@@ -146,13 +202,36 @@ export async function probeDaemonStatus(
         signal: AbortSignal.timeout(3_000),
       },
     );
-    if (!response.ok) {
-      return null;
-    }
-    return (await response.json()) as HostRuntimeBridgeStatus;
   } catch {
     return null;
   }
+  if (response.status === 429 || response.status >= 500) throw new DaemonDrainingError(receipt);
+  if (response.status === 404) throw new DaemonCompatibilityError(receipt);
+  if (!response.ok) throw new Error(`The running Loop Daemon rejected discovery (HTTP ${response.status}); check its local authorization and reconnect`);
+  let status: HostRuntimeBridgeStatus;
+  try { status = await response.json() as HostRuntimeBridgeStatus; }
+  catch { throw new DaemonCompatibilityError(receipt); }
+  if (!status || typeof status.attached !== "boolean" || !Number.isInteger(status.activeStreams) ||
+      !supportsHostRuntime(status.daemonCapabilities)) {
+    throw new DaemonCompatibilityError(receipt);
+  }
+  // Native health already exposes the exact instance and shutdown boundary.
+  // A runtime/status response can remain available during graceful drain.
+  let health: { instanceId?: string; draining?: boolean };
+  try {
+    const response = await fetchImpl(`${normalizeDaemonBaseUrl(receipt.baseUrl)}/api/health`, {
+      method: "GET", redirect: "error",
+      headers: { "X-Loop-Control-Token": receipt.controlToken, Accept: "application/json" },
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!response.ok) throw new Error("Daemon health is unavailable");
+    health = await response.json() as typeof health;
+  } catch { throw new DaemonDrainingError(receipt); }
+  if (!health || (health.instanceId && health.instanceId !== receipt.instanceId)) {
+    throw new Error("Loop Daemon identity changed during discovery; reconnect to discover the current instance");
+  }
+  if (health.draining) throw new DaemonDrainingError(receipt);
+  return status;
 }
 
 function parseExpectedSha256(raw: string): string {
@@ -161,6 +240,27 @@ function parseExpectedSha256(raw: string): string {
     throw new Error(`Invalid SHA-256 checksum metadata: "${raw}"`);
   }
   return token;
+}
+
+/** Compare native release versions; unknown development labels are never downgraded. */
+export function compareDaemonVersions(left: string, right: string): number | null {
+  const parse = (value: string) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
+  const a = parse(left), b = parse(right);
+  if (!a || !b) return null;
+  for (let i = 1; i <= 3; i++) {
+    if (Number(a[i]) !== Number(b[i])) return Number(a[i]) > Number(b[i]) ? 1 : -1;
+  }
+  if (!a[4] || !b[4]) return a[4] === b[4] ? 0 : a[4] ? -1 : 1;
+  const ap = a[4].split("."), bp = b[4].split(".");
+  for (let i = 0; i < Math.max(ap.length, bp.length); i++) {
+    if (ap[i] === bp[i]) continue;
+    if (ap[i] === undefined || bp[i] === undefined) return ap[i] === undefined ? -1 : 1;
+    const an = /^\d+$/.test(ap[i]!), bn = /^\d+$/.test(bp[i]!);
+    if (an && bn) return Number(ap[i]) > Number(bp[i]) ? 1 : -1;
+    if (an !== bn) return an ? -1 : 1;
+    return ap[i]! > bp[i]! ? 1 : -1;
+  }
+  return 0;
 }
 
 function parseTarOctal(field: Buffer): number {
@@ -295,22 +395,84 @@ export async function downloadAndInstallHeadlessBinary(
   options: {
     fetchImpl?: typeof fetch;
     platform?: NodeJS.Platform;
+    signal?: AbortSignal;
+    beforeInstall?: () => void;
   } = {},
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const platform = options.platform ?? process.platform;
   const expectedSha256 = parseExpectedSha256(artifact.sha256);
-  const binDir = join(resolve(configDir), "bin");
-  mkdirSync(binDir, { recursive: true, mode: 0o700 });
-
   const response = await fetchImpl(artifact.archiveUrl, {
     method: "GET",
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.any([AbortSignal.timeout(120_000), ...(options.signal ? [options.signal] : [])]),
   });
   if (!response.ok) {
     throw new Error(`Failed to download headless loop archive (${response.status}) from ${artifact.archiveUrl}`);
   }
   const archiveBytes = Buffer.from(await response.arrayBuffer());
+  options.signal?.throwIfAborted();
+  options.beforeInstall?.();
+  return installHeadlessArchive(archiveBytes, expectedSha256, configDir, platform);
+}
+
+/** The release manifest describes packaged executables, never Node native addons. */
+export interface BundledDaemonManifest {
+  schemaVersion: 1;
+  artifacts: Array<{
+    platform: "darwin" | "linux" | "win32";
+    arch: "x64" | "arm64";
+    version: string;
+    archive: string;
+    sha256: string;
+  }>;
+}
+
+export function validateBundledDaemonManifest(raw: unknown): BundledDaemonManifest {
+  if (!raw || typeof raw !== "object") throw new Error("Invalid bundled daemon manifest");
+  const manifest = raw as BundledDaemonManifest;
+  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.artifacts) || !manifest.artifacts.length) {
+    throw new Error("Invalid bundled daemon manifest version or artifacts");
+  }
+  const platforms = new Set<string>();
+  for (const artifact of manifest.artifacts) {
+    if (!artifact || !["darwin", "linux", "win32"].includes(artifact.platform) ||
+        !["x64", "arm64"].includes(artifact.arch) || typeof artifact.version !== "string" || !artifact.version.trim() ||
+        typeof artifact.archive !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.gz$/.test(artifact.archive) ||
+        typeof artifact.sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(artifact.sha256)) {
+      throw new Error("Invalid bundled daemon artifact metadata");
+    }
+    const target = `${artifact.platform}/${artifact.arch}`;
+    if (platforms.has(target)) throw new Error(`Duplicate bundled daemon target: ${target}`);
+    platforms.add(target);
+  }
+  return manifest;
+}
+
+/** Returns null only for development/source packages that carry no daemon bundle. */
+export function installBundledHeadlessBinary(
+  bundleDir: string,
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | null {
+  const manifestPath = join(bundleDir, "manifest.json");
+  if (!existsSync(manifestPath)) {
+    const packagePath = join(dirname(bundleDir), "package.json");
+    const requiresBundle = existsSync(packagePath) && JSON.parse(readFileSync(packagePath, "utf8")).loopDaemonBundle === 1;
+    if (requiresBundle || existsSync(bundleDir)) throw new Error("Bundled Loop Daemon manifest is missing; reinstall the plugin package");
+    return null;
+  }
+  if (!lstatSync(manifestPath).isFile()) throw new Error("Bundled daemon manifest must be a regular file");
+  const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+  const artifact = manifest.artifacts.find((entry) => entry.platform === platform && entry.arch === arch);
+  if (!artifact) throw new Error(`This plugin package has no bundled Loop Daemon for ${platform}/${arch}; install a release that supports this platform`);
+  const archivePath = join(bundleDir, artifact.archive);
+  if (!existsSync(archivePath) || !lstatSync(archivePath).isFile()) throw new Error("Bundled Loop Daemon archive is missing or is not a regular file; reinstall the plugin package");
+  return installHeadlessArchive(readFileSync(archivePath), artifact.sha256, configDir, platform);
+}
+
+function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDir: string, platform: NodeJS.Platform): string {
+  const expectedSha256 = parseExpectedSha256(checksum);
   const actualSha256 = createHash("sha256").update(archiveBytes).digest("hex").toLowerCase();
   if (actualSha256 !== expectedSha256) {
     throw new Error(
@@ -320,6 +482,8 @@ export async function downloadAndInstallHeadlessBinary(
 
   const binaryName = loopBinaryFilename(platform);
   const binaryBytes = extractLoopBinaryFromTarGz(archiveBytes, binaryName);
+  const binDir = join(resolve(configDir), "bin");
+  mkdirSync(binDir, { recursive: true, mode: 0o700 });
   const targetPath = join(binDir, binaryName);
   const tempPath = join(binDir, `.${binaryName}.${randomUUID()}.tmp`);
   try {
@@ -346,6 +510,9 @@ export interface DaemonManagerOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   startupTimeoutMs?: number;
+  upgradeTimeoutMs?: number;
+  reconnectGraceMs?: number;
+  bundledDaemonDir?: string;
 }
 
 export class DaemonManager {
@@ -353,17 +520,44 @@ export class DaemonManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly fetchImpl: typeof fetch;
   private readonly startupTimeoutMs: number;
+  private readonly upgradeTimeoutMs: number;
+  private readonly reconnectGraceMs: number;
+  private readonly bundledDaemonDir: string;
   private spawnedProcess: ChildProcess | null = null;
+  private starting: Promise<EnsureDaemonResult> | null = null;
+  private upgrading: Promise<{ ok: true; stdout: string; stderr: string }> | null = null;
+  private observedDaemon?: { configDir: string; unavailableSince?: number };
 
   constructor(options: DaemonManagerOptions) {
     this.configStore = options.configStore;
     this.env = options.env ?? process.env;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 15_000;
+    this.upgradeTimeoutMs = options.upgradeTimeoutMs ?? 120_000;
+    this.reconnectGraceMs = options.reconnectGraceMs ?? 3_000;
+    this.bundledDaemonDir = options.bundledDaemonDir ?? fileURLToPath(new URL("../daemon/", import.meta.url));
   }
 
   resolveConfigDir(config: LoopDshConfig = this.configStore.read()): string {
     return defaultLoopConfigDir(config.loopConfigDir, this.env);
+  }
+
+  private guardOperation(config: LoopDshConfig, options: DaemonOperationOptions) {
+    const cancelled = new AbortController();
+    const signal = AbortSignal.any([cancelled.signal, ...(options.signal ? [options.signal] : [])]);
+    const configDir = this.resolveConfigDir(config);
+    const assertCurrent = () => {
+      signal.throwIfAborted();
+      options.assertCurrent?.();
+      const current = this.configStore.read();
+      if (current.connectionGeneration !== config.connectionGeneration || current.loopServerUrl !== config.loopServerUrl ||
+          current.loopBinaryPath !== config.loopBinaryPath || this.resolveConfigDir(current) !== configDir) {
+        throw new Error("Loop connection operation cancelled because its configuration changed");
+      }
+    };
+    const changed = () => { try { assertCurrent(); } catch (error) { cancelled.abort(error); } };
+    watchFile(this.configStore.configPath, { persistent: false, interval: 50 }, changed);
+    return { signal, assertCurrent, dispose: () => unwatchFile(this.configStore.configPath, changed) };
   }
 
   async inspectRunningDaemon(
@@ -376,15 +570,21 @@ export class DaemonManager {
     }
     const status = await probeDaemonStatus(receipt, this.fetchImpl);
     if (!status) {
+      // Graceful shutdown closes the listener before deleting its receipt.
+      // A closed port is not permission to compete with that live owner.
+      if (isReceiptProcessAlive(receipt)) throw new DaemonDrainingError(receipt);
       return null;
     }
+    this.observedDaemon = { configDir };
     return { receipt, status };
   }
 
   async ensureBinary(
     config: LoopDshConfig = this.configStore.read(),
     artifactHint?: LoopDaemonArtifact,
+    operation: DaemonOperationOptions = {},
   ): Promise<string> {
+    assertOperationCurrent(operation);
     if (config.loopBinaryPath) {
       if (!isExecutableFile(config.loopBinaryPath)) {
         throw new Error(`Configured loopBinaryPath is missing or not executable: ${config.loopBinaryPath}`);
@@ -395,8 +595,40 @@ export class DaemonManager {
     const configDir = this.resolveConfigDir(config);
     const managedCandidate = join(configDir, "bin", loopBinaryFilename());
     if (isExecutableFile(managedCandidate)) {
-      return managedCandidate;
+      const manifestPath = join(this.bundledDaemonDir, "manifest.json");
+      // Source checkouts have no bundled version to compare. Live discovery
+      // still enforces the same native protocol before any host attaches.
+      if (!existsSync(manifestPath)) return managedCandidate;
+      let native: { version?: string; daemonCapabilities?: string[] } | undefined;
+      try {
+        const { stdout } = await execFileAsync(managedCandidate, ["--version", "-f", "json"], {
+          env: sanitizeDaemonEnv(this.env, configDir), timeout: 5_000, windowsHide: true, signal: operation.signal,
+        });
+        native = JSON.parse(stdout) as typeof native;
+      } catch { /* An unknown executable is not safe to replace automatically. */ }
+      assertOperationCurrent(operation);
+      if (supportsHostRuntime(native?.daemonCapabilities)) return managedCandidate;
+      const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+      const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch);
+      const order = native?.version && artifact ? compareDaemonVersions(native.version, artifact.version) : null;
+      if (order === null || order > 0) {
+        throw new Error("The installed Loop CLI lacks local DSH session support, but its version is unknown or newer than this plugin's bundle. Run native `loop upgrade` or select a compatible loopBinaryPath; the installed binary was preserved.");
+      }
+      // Direct calls to ensureBinary (for example management commands) must not
+      // replace a binary belonging to a responding shared daemon.
+      const running = await this.inspectRunningDaemon(config);
+      assertOperationCurrent(operation);
+      if (running) return managedCandidate;
+      // This managed executable is older, no compatible live daemon was reused,
+      // and the packaged replacement still passes the full checksum/atomic path.
+      return installBundledHeadlessBinary(this.bundledDaemonDir, configDir)!;
     }
+
+    // Desktop reads the user's login shell and can restore an older `loop` on
+    // PATH. A verified release bundle is authoritative for a fresh installation;
+    // the live daemon and an explicit/managed binary were already preferred.
+    const bundled = installBundledHeadlessBinary(this.bundledDaemonDir, configDir);
+    if (bundled) return bundled;
 
     const cleanEnv = sanitizeDaemonEnv(this.env, configDir);
     const pathCandidate = findLoopBinaryOnPath(cleanEnv);
@@ -407,7 +639,7 @@ export class DaemonManager {
     const artifact = artifactHint ?? config.daemonArtifact;
     if (config.autoDownloadBinary !== false && artifact) {
       return downloadAndInstallHeadlessBinary(artifact, configDir, {
-        fetchImpl: this.fetchImpl,
+        fetchImpl: this.fetchImpl, signal: operation.signal, beforeInstall: () => assertOperationCurrent(operation),
       });
     }
 
@@ -417,108 +649,218 @@ export class DaemonManager {
     );
   }
 
-  async ensureDaemonRunning(artifactHint?: LoopDaemonArtifact): Promise<EnsureDaemonResult> {
-    const config = this.configStore.read();
-    const existing = await this.inspectRunningDaemon(config);
-    if (existing) {
-      return {
-        receipt: existing.receipt,
-        status: existing.status,
-        reused: true,
-      };
+  async ensureDaemonRunning(artifactHint?: LoopDaemonArtifact, operation: DaemonOperationOptions = {}): Promise<EnsureDaemonResult> {
+    // An update owned by this manager controls the restart. Recovery joins it
+    // instead of competing for the native daemon's single-instance lock.
+    if (this.upgrading) await this.upgrading.catch(() => {});
+    assertOperationCurrent(operation);
+    if (!this.starting) {
+      this.starting = this.startDaemon(artifactHint, operation).finally(() => { this.starting = null; });
     }
+    return this.starting;
+  }
 
-    const binaryPath = await this.ensureBinary(config, artifactHint);
-    const configDir = this.resolveConfigDir(config);
-    mkdirSync(configDir, { recursive: true, mode: 0o700 });
-    const childEnv = sanitizeDaemonEnv(this.env, configDir);
-
-    const child = spawn(binaryPath, ["daemon"], {
-      env: childEnv,
-      stdio: "ignore",
-      detached: true,
-      windowsHide: true,
-    });
-    child.unref();
-    this.spawnedProcess = child;
-
-    const deadline = Date.now() + this.startupTimeoutMs;
-    while (Date.now() < deadline) {
-      const ready = await this.inspectRunningDaemon(config);
-      if (ready) {
+  private async startDaemon(artifactHint?: LoopDaemonArtifact, options: DaemonOperationOptions = {}): Promise<EnsureDaemonResult> {
+    const config = this.configStore.read();
+    const operation = this.guardOperation(config, options);
+    try {
+      operation.assertCurrent();
+      const existing = await this.waitForAvailableDaemon(config, operation);
+      operation.assertCurrent();
+      if (existing) {
         return {
-          receipt: ready.receipt,
-          status: ready.status,
-          reused: false,
-          binaryPath,
-          spawnedPid: child.pid,
+          receipt: existing.receipt,
+          status: existing.status,
+          reused: true,
         };
       }
-      await new Promise((resolveTimer) => setTimeout(resolveTimer, 150));
-    }
 
-    throw new Error(
-      `Timed out after ${this.startupTimeoutMs}ms waiting for loop daemon receipt at ${resolveReceiptPath(configDir)}`,
-    );
+      const binaryPath = await this.ensureBinary(config, artifactHint, operation);
+      operation.assertCurrent();
+      const configDir = this.resolveConfigDir(config);
+      mkdirSync(configDir, { recursive: true, mode: 0o700 });
+      const childEnv = sanitizeDaemonEnv(this.env, configDir);
+
+      const child = spawn(binaryPath, ["daemon"], {
+        env: childEnv,
+        stdio: "ignore",
+        detached: true,
+        windowsHide: true,
+      });
+      let spawnError: Error | undefined;
+      child.once("error", (error) => { spawnError = error; });
+      child.unref();
+      this.spawnedProcess = child;
+
+      try {
+        const deadline = Date.now() + this.startupTimeoutMs;
+        while (Date.now() < deadline) {
+          let ready;
+          try { ready = await this.inspectRunningDaemon(config); }
+          catch (error) { if (!(error instanceof DaemonDrainingError)) throw error; }
+          operation.assertCurrent();
+          if (ready) {
+            return {
+              receipt: ready.receipt,
+              status: ready.status,
+              reused: ready.receipt.pid !== child.pid,
+              binaryPath,
+              spawnedPid: ready.receipt.pid === child.pid ? child.pid : undefined,
+            };
+          }
+          if (spawnError) {
+            throw new Error(`Failed to start loop daemon: ${spawnError.message}`);
+          }
+          if (child.exitCode !== null || child.signalCode !== null) {
+            throw new Error(`loop daemon exited before becoming ready (code ${child.exitCode}, signal ${child.signalCode})`);
+          }
+          await new Promise((resolveTimer) => setTimeout(resolveTimer, 150));
+        }
+        throw new Error(`Timed out after ${this.startupTimeoutMs}ms waiting for loop daemon receipt at ${resolveReceiptPath(configDir)}`);
+      } catch (error) {
+        await this.stopOwnedDaemon();
+        throw error;
+      }
+    } finally { operation.dispose(); }
+  }
+
+  private async waitForAvailableDaemon(config: LoopDshConfig, operation: DaemonOperationOptions) {
+    const deadline = Date.now() + this.startupTimeoutMs;
+    let draining: DaemonReceipt | undefined;
+    for (;;) {
+      assertOperationCurrent(operation);
+      try {
+        const existing = await this.inspectRunningDaemon(config);
+        assertOperationCurrent(operation);
+        if (existing) return existing;
+        // Once drain was observed, an unavailable listener alone is not proof
+        // that its single-instance owner has exited. Never start its competitor.
+        const alive = draining ? isReceiptProcessAlive(draining) : false;
+        if (!alive) {
+          // A daemon seen alive in this host can be restarting under its native
+          // service/updater. Give that owner a short reattachment window before
+          // taking over crash recovery. Fresh installations have no such delay.
+          const previous = this.observedDaemon;
+          if (!previous || previous.configDir !== this.resolveConfigDir(config)) return null;
+          previous.unavailableSince ??= performance.now();
+          if (performance.now() - previous.unavailableSince >= this.reconnectGraceMs) return null;
+        }
+      } catch (error) {
+        if (!(error instanceof DaemonDrainingError)) throw error;
+        draining = error.receipt;
+      }
+      if (Date.now() >= deadline) throw new Error("Loop Daemon is still shutting down or unavailable. Its existing process was preserved; reconnect when it becomes ready.");
+      await new Promise(resolve => setTimeout(resolve, 150));
+    }
   }
 
   async connectMachine(
     params: { serverUrl: string; connectToken: string },
     artifactHint?: LoopDaemonArtifact,
+    options: DaemonOperationOptions = {},
   ): Promise<EnsureDaemonResult> {
-    const daemonState = await this.ensureDaemonRunning(artifactHint);
+    if (typeof params.connectToken !== "string" || !params.connectToken.trim()) {
+      throw new Error("Machine bootstrap returned an empty connect token");
+    }
     const config = this.configStore.read();
-    const binaryPath = daemonState.binaryPath ?? (await this.ensureBinary(config, artifactHint));
     const configDir = this.resolveConfigDir(config);
-    const childEnv = sanitizeDaemonEnv(this.env, configDir);
-
-    await execFileAsync(
-      binaryPath,
-      ["connect", "--server-url", params.serverUrl, "--token", params.connectToken],
-      {
-        env: childEnv,
-        timeout: 30_000,
-        windowsHide: true,
-      },
-    );
-    return daemonState;
+    const operation = this.guardOperation(config, options);
+    try {
+      operation.assertCurrent();
+      const daemonState = await this.ensureDaemonRunning(artifactHint, operation);
+      operation.assertCurrent();
+      const binaryPath = daemonState.binaryPath ?? (await this.ensureBinary(config, artifactHint, operation));
+      operation.assertCurrent();
+      const childEnv = sanitizeDaemonEnv(this.env, configDir);
+      await execFileAsync(
+        binaryPath,
+        ["connect", "--no-start", "--server-url", params.serverUrl, "--token", params.connectToken],
+        { env: childEnv, timeout: 120_000, windowsHide: true, signal: operation.signal },
+      );
+      operation.assertCurrent();
+      // Native connect retains one exchanged credential across a graceful
+      // shutdown. If it safely saved the profile after that owner exited,
+      // restore the same shared daemon through our existing discovery path.
+      return await this.ensureDaemonRunning(artifactHint, operation);
+    } catch (error) {
+      // execFile's default message includes the entire command, including the one-time token.
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(message.replaceAll(params.connectToken, "[redacted connect token]"));
+    } finally { operation.dispose(); }
   }
 
   async upgradeDaemon(): Promise<{ ok: true; stdout: string; stderr: string }> {
+    if (!this.upgrading) this.upgrading = this.runUpgrade().finally(() => { this.upgrading = null; });
+    return this.upgrading;
+  }
+
+  private async runUpgrade(): Promise<{ ok: true; stdout: string; stderr: string }> {
+    if (this.starting) await this.starting;
     const config = this.configStore.read();
-    const binaryPath = await this.ensureBinary(config);
     const configDir = this.resolveConfigDir(config);
     const childEnv = sanitizeDaemonEnv(this.env, configDir);
-    const { stdout, stderr } = await execFileAsync(binaryPath, ["upgrade"], {
-      env: childEnv,
-      timeout: 120_000,
-      windowsHide: true,
-    });
-    return { ok: true, stdout, stderr };
+    const receipt = readDaemonReceipt(configDir);
+    let helperDir: string | undefined;
+    try {
+      let binaryPath: string | undefined;
+      let args = ["upgrade"];
+      if (receipt) {
+        const runDir = join(configDir, "run");
+        mkdirSync(runDir, { recursive: true, mode: 0o700 });
+        helperDir = mkdtempSync(join(runDir, "upgrade-helper-"));
+        // Do not install over the live binary. The native helper owns backup,
+        // instance/owner validation, atomic swap, restart, health and rollback.
+        binaryPath = installBundledHeadlessBinary(this.bundledDaemonDir, helperDir) ?? undefined;
+        if (binaryPath) {
+          const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(join(this.bundledDaemonDir, "manifest.json"), "utf8")));
+          const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch)!;
+          args = ["upgrade", "--archive-file", join(this.bundledDaemonDir, artifact.archive),
+            "--sha256", artifact.sha256, "--target-version", artifact.version,
+            "--expected-instance-id", receipt.instanceId];
+        }
+      }
+      if (!binaryPath) {
+        const managed = join(configDir, "bin", loopBinaryFilename());
+        binaryPath = config.loopBinaryPath || (isExecutableFile(managed) ? managed : await this.ensureBinary(config));
+      }
+      const { stdout, stderr } = await execFileAsync(binaryPath, args, {
+        env: childEnv, timeout: this.upgradeTimeoutMs, windowsHide: true,
+      });
+      // Older native updaters return after launching a background helper. A
+      // successful subprocess is not sufficient evidence of an upgraded daemon.
+      const deadline = Date.now() + this.upgradeTimeoutMs;
+      do {
+        try {
+          if (await this.inspectRunningDaemon(config)) return { ok: true, stdout, stderr };
+        } catch { /* The old receipt can remain during a native upgrade. */ }
+        await new Promise(resolveTimer => setTimeout(resolveTimer, 150));
+      } while (Date.now() < deadline);
+      throw new Error("Loop's native updater returned, but a compatible running Daemon has not become ready. Check loop upgrade/status and reconnect; the plugin has not reported a successful connection.");
+    } finally {
+      if (helperDir) rmSync(helperDir, { recursive: true, force: true });
+    }
   }
 
   async stopOwnedDaemon(timeoutMs = 5_000): Promise<void> {
     const child = this.spawnedProcess;
     this.spawnedProcess = null;
-    if (!child || !child.pid) {
+    if (!child || !child.pid || child.exitCode !== null || child.signalCode !== null) {
       return;
     }
     try {
-      process.kill(child.pid, "SIGTERM");
+      child.kill("SIGTERM");
     } catch {
       return;
     }
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      try {
-        process.kill(child.pid, 0);
-      } catch {
+      if (child.exitCode !== null || child.signalCode !== null) {
         return;
       }
       await new Promise((resolveTimer) => setTimeout(resolveTimer, 100));
     }
     try {
-      process.kill(child.pid, "SIGKILL");
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     } catch {
       // Process already exited.
     }

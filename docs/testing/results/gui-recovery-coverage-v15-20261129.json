@@ -1,0 +1,237 @@
+{
+  "schemaVersion": 1,
+  "generatedAt": "2026-11-29T10:47:57.049314+00:00",
+  "inventory": "docs/testing/daemon-runtime-cases.json",
+  "scope": "6 GUI legacy steps + 10 recovery legacy coverage items + 2 manual items; other 8 suites not adjudicated",
+  "installedCandidate": "v15-admission-reuse / native v9.7",
+  "notFinalAllPassed": true,
+  "rules": [
+    "Do not promote component, HTTP, earlier-build GUI or model52 evidence to a different layer.",
+    "Keep original catalogue status unchanged; this is a versioned run mapping.",
+    "Bootstrap revocation and business Agent revocation have different native semantics."
+  ],
+  "rows": [
+    {
+      "id": "gui.1",
+      "legacyCheck": "use isolated profile; token sign-in",
+      "status": "real-migrated-pass",
+      "evidenceLevel": "real-desktop-oauth",
+      "verified": "v14 r2 通用包全新独立 Desktop：无 CLI/Daemon/override、禁下载，真实 OAuth、随包安装、attach、Daemon 重启恢复；v15 原生升级身份不变。",
+      "remaining": "v15 同包全新 OAuth 尚未重复；不能把旧 token/iframe 流程写成恢复。",
+      "evidence": [
+        "final/strict-fresh/evidence/strict-oauth-bundle.json",
+        "final/evidence/desktop-final-admission-reuse-install.json"
+      ]
+    },
+    {
+      "id": "gui.2",
+      "legacyCheck": "authorize personal pages",
+      "status": "partial-migrated",
+      "evidenceLevel": "real-web-and-protocol",
+      "verified": "原生外部 Loop 浏览器会话正确打开 owner 工作区；bootstrap token 对业务 HTTP 返回401。",
+      "remaining": "原 personal-page token 不再作为业务凭据；App 授权 GUI 尚缺，不能因旧协议退役自动算全过。",
+      "evidence": [
+        "evidence/native-workspace-acceptance.json",
+        "evidence/daemon-protocol-20261129-v11/report.json"
+      ]
+    },
+    {
+      "id": "gui.3",
+      "legacyCheck": "open Tasks, Projects, Knowledge, Drive, Data Spaces, Experts & Skills, Contacts, Workflows",
+      "status": "historical-real-pass",
+      "evidenceLevel": "real-web",
+      "verified": "8 个业务页均通过 Settings 链接打开，工作区正确、无 JS/HTTP 错误。",
+      "remaining": "证据是旧33329/v11；最终33429/v15需再导航核对。",
+      "evidence": [
+        "evidence/native-workspace-acceptance.json"
+      ]
+    },
+    {
+      "id": "gui.4",
+      "legacyCheck": "restart and reopen Tasks",
+      "status": "historical-real-pass",
+      "evidenceLevel": "real-desktop-and-web",
+      "verified": "真实 Desktop 重启后重新打开 Tasks。",
+      "remaining": "最终33429/v15同项未重跑。",
+      "evidence": [
+        "evidence/desktop-v11.json",
+        "evidence/native-workspace-after-restart.json"
+      ]
+    },
+    {
+      "id": "gui.5",
+      "legacyCheck": "exercise ordinary request, decline, approve, reuse, revoke, app authorization",
+      "status": "partial-real",
+      "evidenceLevel": "real-desktop-and-model",
+      "verified": "v11.1 Desktop OAuth取消/错误地址/断开/重登复用/外部bootstrap grant撤销后重登6项过；v14 GUI明确关联确认、解绑重绑、权限失败可见。",
+      "remaining": "最终包连接全套和原生 App 授权GUI缺；旧逐次Human代理授权不用于Agent业务。",
+      "evidence": [
+        "evidence/desktop-v11.1-lifecycle.json",
+        "final/evidence/association-1795946734172-73e6cc/report.private.json"
+      ]
+    },
+    {
+      "id": "gui.6",
+      "legacyCheck": "revoke login token and confirm iframe exits",
+      "status": "partial-migrated",
+      "evidenceLevel": "real-desktop-and-server",
+      "verified": "真实外部 bootstrap grant 撤销使 bootstrap HTTP401；Machine业务身份独立。真实错误Machine握手时UI显示revoked而非Connected。",
+      "remaining": "不能要求OAuth撤销等于全业务撤权；真实Agent archive/owner撤权后工具失效与UI提示尚无完整最终验收。旧iframe不再存在。",
+      "evidence": [
+        "evidence/desktop-v11.1-lifecycle.json",
+        "evidence/server-state-v12-r3.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.1",
+      "legacyCheck": "silent OPEN transport timeout and acknowledged cursor replay",
+      "status": "component-only",
+      "evidenceLevel": "component",
+      "verified": "协议fixture验证断开/迟到连接及同client ID输入重放。",
+      "remaining": "真实OPEN黑洞→超时→cursor恢复未测；Daemon普通restart不能替代。",
+      "evidence": [
+        "final/evidence/plugin-v15-admission-reuse-tests-with-host.log"
+      ]
+    },
+    {
+      "id": "connection-recovery.2",
+      "legacyCheck": "idle control heartbeat and slow application consumer",
+      "status": "not-run",
+      "evidenceLevel": "none",
+      "verified": "当前没有匹配的专门真实证据。",
+      "remaining": "需独立连接空闲heartbeat和慢consumer；普通流成功不等于此项。",
+      "evidence": []
+    },
+    {
+      "id": "connection-recovery.3",
+      "legacyCheck": "sleep-sized forward clock jump and backwards clock adjustment",
+      "status": "not-run",
+      "evidenceLevel": "none",
+      "verified": "未改系统时钟。",
+      "remaining": "隔离fakeclock只能作为组件证据；不得影响本机日常服务。",
+      "evidence": []
+    },
+    {
+      "id": "connection-recovery.4",
+      "legacyCheck": "stream cancellation and no duplicate Host wake after replay",
+      "status": "partial-real",
+      "evidenceLevel": "real-model-and-protocol",
+      "verified": "v12真实模型busy turn经原生interrupt取消，durable terminal，无假成功；v11真实daemon同clientMessageId规范消息恰好1条。 v15独立Daemon真实commit后丢响应→restart+reconnect→同clientID回原messageID，Human恰好1条；预取消无journal/Server effect。",
+      "remaining": "仍无真实Host wake重放计数；此新增证据是local-turns持久输入，不是任意MCP新调用跨进程去重。",
+      "evidence": [
+        "evidence/native-cancel-v12.json",
+        "evidence/daemon-protocol-20261129-v11/report.json",
+        "final/evidence/local-turns-durable-recovery-v15.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.5",
+      "legacyCheck": "unknown refresh restored only after explicit Human confirmation",
+      "status": "not-run-migrated",
+      "evidenceLevel": "real-oauth-partial",
+      "verified": "真实新OAuth人工确认已测。",
+      "remaining": "unknown/lost refresh响应后的新确认未测；不能以初次登录代替。",
+      "evidence": [
+        "final/strict-fresh/evidence/strict-oauth-bundle.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.6",
+      "legacyCheck": "same grant, device, principal and generation preserved",
+      "status": "partial-real",
+      "evidenceLevel": "real-desktop",
+      "verified": "Web/Desktop重登保留Machine/Agent；v15升级同principal/binding。",
+      "remaining": "未证明同OAuth grant/refresh generation轮转；新授权可以合法创建新grant。",
+      "evidence": [
+        "evidence/gui-acceptance.json",
+        "evidence/desktop-v11.1-lifecycle.json",
+        "final/evidence/desktop-final-admission-reuse-install.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.7",
+      "legacyCheck": "two independent providers and separate processes serialize recovery",
+      "status": "component-only",
+      "evidenceLevel": "component-with-real-child-process",
+      "verified": "跨tab controller互斥、跨process config fence和真实fake-CLI取消已测。",
+      "remaining": "两个真实provider/process同时refresh同grant未测。",
+      "evidence": [
+        "evidence/independent-review/connect-profile-race-after-fix.json",
+        "final/evidence/plugin-v15-admission-reuse-tests-with-host.log"
+      ]
+    },
+    {
+      "id": "connection-recovery.8",
+      "legacyCheck": "cancel, lost exchange response, replacement login and logout fencing",
+      "status": "partial-real",
+      "evidenceLevel": "real-oauth-and-component",
+      "verified": "Desktop取消/重登/logout与配置代际fence已测；真实OAuth callback撞Daemon drain自动恢复同Machine/Agent，无第二次登录。",
+      "remaining": "真实token exchange响应丢失与replacement callback交错仍缺；drain不是lost exchange。",
+      "evidence": [
+        "evidence/desktop-v11.1-lifecycle.json",
+        "evidence/oauth-drain-race.json",
+        "evidence/independent-review/connect-profile-race-after-fix.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.9",
+      "legacyCheck": "reverse-proxy URL prefix",
+      "status": "component-only",
+      "evidenceLevel": "component",
+      "verified": "URL normalize/identity保留prefix有组件断言。",
+      "remaining": "无实际prefix反向代理下OAuth→Machine→WSS→工作区链接完整链。",
+      "evidence": [
+        "final/evidence/plugin-v15-admission-reuse-tests-with-host.log"
+      ]
+    },
+    {
+      "id": "connection-recovery.10",
+      "legacyCheck": "revoked device or unsupported recovery fails closed with explicit reconnect guidance",
+      "status": "partial-real",
+      "evidenceLevel": "real-native-daemon-and-desktop",
+      "verified": "旧不兼容CLI/service daemon拒绝假Connected且原生包升级成功；Machine握手revoked可见并经OAuth恢复同身份。",
+      "remaining": "错误Machine握手不证明现有Agent bearer业务撤权；需明确Agent archive/owner revoke最终真实工具负例。",
+      "evidence": [
+        "evidence/native-cli-upgrade-3c9d4c6e-65f.json",
+        "evidence/native-service-upgrade-43c6d0da-407.json",
+        "evidence/server-state-v12-r3.json"
+      ]
+    },
+    {
+      "id": "connection-recovery.manual.1",
+      "legacyCheck": "actual macOS sleep/wake and Wi-Fi change",
+      "status": "not-run",
+      "evidenceLevel": "none",
+      "verified": "未执行全机sleep/Wi-Fi变更。",
+      "remaining": "会影响日常服务；不能把组件clock或TCP断开算作此项。",
+      "evidence": []
+    },
+    {
+      "id": "connection-recovery.manual.2",
+      "legacyCheck": "native Desktop confirmation window",
+      "status": "partial-migrated",
+      "evidenceLevel": "real-desktop-oauth",
+      "verified": "Desktop正常打开外部浏览器并完成人工OAuth consent。",
+      "remaining": "原生App授权确认窗口仍未测；旧Human委托卡不是新架构授权来源。",
+      "evidence": [
+        "final/strict-fresh/evidence/strict-oauth-bundle.json"
+      ]
+    }
+  ],
+  "counts": {
+    "real-migrated-pass": 1,
+    "partial-migrated": 3,
+    "historical-real-pass": 2,
+    "partial-real": 5,
+    "component-only": 3,
+    "not-run": 3,
+    "not-run-migrated": 1
+  },
+  "nextMinimum": [
+    "P1-5 local-turns durable boundary now passed; arbitrary MCP cross-process intent recovery remains a separate contract, not inferred.",
+    "Final UI: 8 native pages + Tasks after restart; native App authorize/decline/revoke on same object.",
+    "Independent profile recovery: actual prefix proxy; OPEN blackhole+heartbeat+slow consumer; lost token exchange/refresh & parallel providers.",
+    "Explicit Agent/owner business revocation with live tools; do not substitute Machine key rotation.",
+    "Actual macOS sleep/Wi-Fi and clock remain not run; no machine-wide changes while daily services active."
+  ]
+}

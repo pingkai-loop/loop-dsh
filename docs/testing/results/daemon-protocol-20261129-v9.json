@@ -1,0 +1,201 @@
+{
+  "runId": "20261129-v9",
+  "startedAt": "2026-11-29T05:43:45.146Z",
+  "verificationLevel": "real-daemon-protocol",
+  "realServer": true,
+  "realDaemon": true,
+  "realDshAttached": true,
+  "realModel": false,
+  "serverURL": "http://127.0.0.1:33329",
+  "daemonBaseURL": "http://127.0.0.1:57610",
+  "daemonInstanceId": "ins_6md1bc_0QqZWpA0DPdrAMDcz",
+  "daemonPid": 73916,
+  "workspaceId": "ws_3n86bj4acwalgh",
+  "agentId": "agt_sbfj3zi4izhwg9",
+  "target": "dm:@gk97ty0s4k5s",
+  "binarySha256": "20901658ac2045e0c250ab8cbb7f4b242bdbc7d97e9c9736dd397974a5aa250b",
+  "cases": [
+    {
+      "name": "control-token-and-origin",
+      "status": "pass",
+      "outcomes": [
+        {
+          "endpoint": "/status",
+          "kind": "missing-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/status",
+          "kind": "wrong-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/status",
+          "kind": "browser-origin",
+          "httpStatus": 403
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "missing-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "wrong-token",
+          "httpStatus": 401
+        },
+        {
+          "endpoint": "/attach",
+          "kind": "browser-origin",
+          "httpStatus": 403
+        }
+      ],
+      "durationMs": 9
+    },
+    {
+      "name": "real-host-remains-attached",
+      "status": "pass",
+      "hostVersion": "2.0.0",
+      "protocolVersion": 1,
+      "activeStreams": 3,
+      "mainBindingPresent": true,
+      "durationMs": 1
+    },
+    {
+      "name": "oauth-bootstrap-token-has-no-workspace-authority",
+      "status": "pass",
+      "bootstrapContextStatus": 200,
+      "workspaceApiStatus": 401,
+      "scope": "loop.machine.bootstrap offline_access",
+      "independentGrant": true,
+      "durationMs": 30
+    },
+    {
+      "name": "independent-local-bindings-and-canonical-authors",
+      "status": "pass",
+      "receipts": [
+        {
+          "httpStatus": 202,
+          "queued": true,
+          "synced": false
+        },
+        {
+          "httpStatus": 202,
+          "queued": true,
+          "synced": false
+        }
+      ],
+      "canonicalMessages": [
+        {
+          "messageId": "23673b02dd8a4ad2bb799c1cd8b4f184",
+          "seq": 12,
+          "authorProfile": {
+            "actorType": "human",
+            "principalId": "usr_kq2ultveaggb5o",
+            "memberId": "gk97ty0s4k5s",
+            "targetId": "gk97ty0s4k5s",
+            "displayName": "DSH Acceptance cf856d",
+            "avatarUrl": "/api/v1/avatar-assets/preset-workplace-08"
+          }
+        },
+        {
+          "messageId": "6e67ce1024dfa66e73978b95c02b4c8d",
+          "seq": 13,
+          "authorProfile": {
+            "actorType": "agent",
+            "principalId": "agt_sbfj3zi4izhwg9",
+            "memberId": "i0g8voemlupv",
+            "targetId": "dsh-acceptance-super-agent",
+            "displayName": "DSH acceptance super agent",
+            "avatarUrl": "/api/v1/avatar-assets/preset-workplace-12",
+            "isSuperAgent": true
+          }
+        }
+      ],
+      "bindings": [
+        {
+          "agentId": "agt_sbfj3zi4izhwg9",
+          "loopScopeKey": "agt_sbfj3zi4izhwg9:host-session:dsh-protocol-20261129-v9-b",
+          "dshSessionId": "dsh-protocol-20261129-v9-b",
+          "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/b",
+          "syncMode": "synced",
+          "target": "dm:@gk97ty0s4k5s",
+          "scopeId": "dm_wd3s3ddt9v8a99"
+        },
+        {
+          "agentId": "agt_sbfj3zi4izhwg9",
+          "loopScopeKey": "agt_sbfj3zi4izhwg9:host-session:dsh-protocol-20261129-v9-a",
+          "dshSessionId": "dsh-protocol-20261129-v9-a",
+          "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/a",
+          "syncMode": "synced",
+          "target": "dm:@gk97ty0s4k5s",
+          "scopeId": "dm_wd3s3ddt9v8a99"
+        }
+      ],
+      "durationMs": 316
+    },
+    {
+      "name": "same-client-message-replay-is-one-canonical-message",
+      "status": "pass",
+      "replay": {
+        "httpStatus": 200,
+        "queued": false,
+        "synced": true,
+        "messageId": "23673b02dd8a4ad2bb799c1cd8b4f184"
+      },
+      "canonicalCount": 1,
+      "canonicalMessageId": "23673b02dd8a4ad2bb799c1cd8b4f184",
+      "durationMs": 1065
+    },
+    {
+      "name": "privacy-survives-late-synced-request",
+      "status": "pass",
+      "binding": {
+        "agentId": "agt_sbfj3zi4izhwg9",
+        "loopScopeKey": "agt_sbfj3zi4izhwg9:host-session:dsh-protocol-20261129-v9-private",
+        "dshSessionId": "dsh-protocol-20261129-v9-private",
+        "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/private",
+        "syncMode": "local_only",
+        "target": "dm:@gk97ty0s4k5s",
+        "scopeId": ""
+      },
+      "canonicalCount": 0,
+      "lateSyncedSuppressed": true,
+      "durationMs": 593
+    },
+    {
+      "name": "cwd-and-existing-main-binding-preserved",
+      "status": "pass",
+      "bindingRejectionStatus": 400,
+      "turnRejectionStatus": 400,
+      "preservedExistingBindings": 5,
+      "mainBindingUnchanged": true,
+      "durationMs": 35
+    }
+  ],
+  "preservedSyntheticSessions": [
+    {
+      "dshSessionId": "dsh-protocol-20261129-v9-a",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/a"
+    },
+    {
+      "dshSessionId": "dsh-protocol-20261129-v9-b",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/b"
+    },
+    {
+      "dshSessionId": "dsh-protocol-20261129-v9-private",
+      "cwd": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/workspaces/protocol-20261129-v9/private"
+    }
+  ],
+  "scopeId": "dm_wd3s3ddt9v8a99",
+  "afterSeq": 11,
+  "status": "pass",
+  "temporaryOAuthGrantRevoked": true,
+  "finishedAt": "2026-11-29T05:43:47.308Z",
+  "counts": {
+    "pass": 7,
+    "fail": 0,
+    "not-run": 0,
+    "running": 0
+  }
+}

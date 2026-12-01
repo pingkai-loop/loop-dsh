@@ -1,0 +1,21 @@
+{
+  "verificationLevel": "fixture-setup-only",
+  "realModel": false,
+  "fixtureId": "biz-20261129-v1",
+  "checks": {
+    "boardPrivate": true,
+    "ownerBoardPrivate": true,
+    "boardAgentMember": true,
+    "ownerBoardAgentAbsent": true,
+    "documentRetained": true,
+    "taskBrowseShape": true,
+    "threadSeedRetained": true
+  },
+  "ids": {
+    "boardId": "chn_q4aqzsko8ebzxi",
+    "ownerBoardId": "chn_zufnuiilzfgu1q",
+    "kbId": "kb_on3ewqwxvc772f",
+    "documentId": "doc_bxndddefuij3fn"
+  },
+  "status": "pass"
+}

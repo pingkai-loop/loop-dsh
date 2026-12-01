@@ -1,0 +1,117 @@
+{
+  "runId": "final-v14-association-wire-r2",
+  "date": "2026-11-29",
+  "packageSha256": "2b393ec7398e3a9c6d01f43f799483d063872c0bc2df3e172b1891854c2c14db",
+  "daemonVersion": "2.0.0-dsh-acceptance-v9.6",
+  "darwinArm64BinarySha256": "f0e5581646dbd36e7c7d6c44b4c86645ec3cbd9be10013c7625541a7167a23ed",
+  "verification": {
+    "pluginChecks": {
+      "check": "passed",
+      "total": 92,
+      "passed": 92,
+      "failed": 0,
+      "skipped": 0,
+      "log": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/evidence/plugin-v14-association-wire-r2-tests.log"
+    },
+    "platforms": {
+      "compiled": [
+        "darwin-arm64",
+        "darwin-amd64",
+        "linux-amd64",
+        "linux-arm64",
+        "windows-amd64",
+        "windows-arm64"
+      ],
+      "executed": [
+        "darwin-arm64"
+      ]
+    },
+    "desktopAssociation": {
+      "status": "passed",
+      "realModel": "deepseek-official/deepseek-v4-pro",
+      "realModelTurns": 8,
+      "cases": [
+        {
+          "name": "visible-task-number-canonical-confirmation-future-only-private-copy",
+          "status": "passed"
+        },
+        {
+          "name": "project-with-zero-writable-channels-clear-disabled-preview",
+          "status": "passed"
+        },
+        {
+          "name": "project-link-named-channel-select-exact-future-destination",
+          "status": "passed"
+        },
+        {
+          "name": "unlink-and-rebind-never-replay-prior-generation",
+          "status": "passed"
+        },
+        {
+          "name": "local-only-real-model-no-public-or-private-upload-and-no-backfill-on-resume",
+          "status": "passed"
+        },
+        {
+          "name": "live-project-unlink-rejects-public-delivery-and-desktop-shows-global-failure",
+          "status": "passed",
+          "failedBefore": 0,
+          "failedAfter": 1
+        }
+      ],
+      "cleanup": {
+        "testSourcesUnlinked": true,
+        "projectChannelRestored": true,
+        "deliveryStatus": {
+          "pending": 0,
+          "failed": 0
+        }
+      },
+      "browserErrors": [],
+      "report": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/evidence/association-1795946734172-73e6cc/report.private.json"
+    },
+    "cleanHomeOAuth": {
+      "status": "passed",
+      "cases": [
+        {
+          "name": "clean-desktop-installs-final-universal-package-without-cli-or-daemon",
+          "status": "passed"
+        },
+        {
+          "name": "new-synthetic-account-mobile-verification-through-real-ui-test-only-code-helper",
+          "status": "passed"
+        },
+        {
+          "name": "real-oauth-browser-consent-attaches-bundled-daemon-with-downloads-disabled",
+          "status": "passed"
+        },
+        {
+          "name": "task-daemon-restart-auto-recovers-and-reuses-the-same-oauth-identity",
+          "status": "passed"
+        }
+      ],
+      "browserErrors": [],
+      "report": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/strict-fresh/evidence/strict-oauth-bundle.json",
+      "cleanup": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/strict-fresh/evidence/cleanup.json"
+    }
+  },
+  "scopeLimitations": [
+    "Only macOS arm64 was run; the other five platforms were compiled and packaged.",
+    "Association GUI model prompts request exact markers; they prove real event synchronization, not autonomous business tool discovery.",
+    "Exact follow_replies multi-worker routing and the historical business suite have separate runners and are not claimed by this report.",
+    "New-account verification used the isolated E2E server code helper; all verification and OAuth interactions were submitted through the real browser UI."
+  ],
+  "priorFailures": [
+    {
+      "report": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/evidence/association-1795945575614-7d017c/report.private.json",
+      "cause": "Native sender included resolved association fields rejected by strict server JSON. Fixed and regression-tested in v9.6."
+    },
+    {
+      "report": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/evidence/association-1795946241287-290f53/report.private.json",
+      "cause": "TS did not accept omitted empty Project linkedChannels. Fixed with strict pure-preview normalization and regression test."
+    },
+    {
+      "report": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/evidence/association-1795946650248-b2b4fc/report.private.json",
+      "cause": "Acceptance runner selected canonical channel slug as visible option label. Corrected to actual displayName; no product change."
+    }
+  ]
+}
