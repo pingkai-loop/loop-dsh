@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apply } from "../src/client.js";
+import { apply, loopReferencePageAddress } from "../src/client.js";
 import { loopPages, loopPanelId, loopPageUrl, loopPageFrameName } from "../src/navigation.js";
 
 test("Loop navigation registers all targets but only Tasks in the sidebar, and disposal preserves unrelated pages", () => {
@@ -15,7 +15,7 @@ test("Loop navigation registers all targets but only Tasks in the sidebar, and d
     layout: { panelInfo: { getSnapshot: () => ({ activePanelId }), subscribe: () => () => {} }, selectPanel(id: string | null) { activePanelId = id; } },
     inputTriggers: { registerSource: () => () => {} }, sidebarRightTabs: { register: () => () => {} },
     uiConversation: { userText: { register(value: unknown) { rule = value; return () => { rule = undefined; }; } } },
-    sidebarRight: { openResource(address: string) { opened = address; }, openTab(kind: string, options: unknown) { opened = { kind, options }; } },
+    sidebarRight: { openResource(address: string, options?: object) { assert.ok(address.startsWith("dsh-resource://"), "DSH only accepts resource addresses"); opened = options ? { address, options } : address; } },
     connection: { rpc: { call: async () => ({ ok: true, value: {} }) } },
   };
   apply(ctx as unknown as Parameters<typeof apply>[0]);
@@ -28,7 +28,12 @@ test("Loop navigation registers all targets but only Tasks in the sidebar, and d
   openReference("/mentions/user/person");
   assert.equal(opened, "dsh-resource://file/session/session-one//mentions/user/person");
   openReference("https://loop.test/w/ws/mentions/kb/one");
-  assert.deepEqual(opened, { kind: "browser", options: { params: { url: "https://loop.test/w/ws/mentions/kb/one" } } });
+  assert.deepEqual(opened, { address: `dsh-resource://loop/reference/${encodeURIComponent("https://loop.test/w/ws/mentions/kb/one")}`, options: { kind: "loop-reference" } });
+  assert.deepEqual(loopReferencePageAddress((opened as { address: string }).address), {
+    url: "https://loop.test/w/ws/mentions/kb/one", serverUrl: "https://loop.test",
+  });
+  assert.equal(loopReferencePageAddress("dsh-resource://loop/reference/%FF"), undefined);
+  assert.equal(loopReferencePageAddress("dsh-resource://loop/reference/javascript%3Aalert(1)"), undefined);
   cleanups.forEach(dispose => dispose());
   assert.equal(rule, undefined);
   assert.equal(activePanelId, "plugins");

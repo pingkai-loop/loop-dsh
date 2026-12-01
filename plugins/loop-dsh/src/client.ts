@@ -1,4 +1,4 @@
-import { loopReferenceUrl, loopReferenceRule } from "./resource-links.js";
+import { loopReferenceUrl, loopReferenceRule, parseLoopReferenceUrl } from "./resource-links.js";
 import type { LoopReferenceNode } from "./resource-links.js";
 export { loopReferenceUrl } from "./resource-links.js";
 import { loopPages, loopPanelId, loopPageUrl, loopPageFrameName } from "./navigation.js";
@@ -100,7 +100,7 @@ interface ClientContext {
     register<P extends object>(options: object, component: (props: P) => ReactNode): unknown;
   };
   sidebarRightTabs: { register(definition: object): () => void };
-  sidebarRight: { openResource(address: string): unknown; openTab(kind: string, options: { params: { url: string } }): unknown };
+  sidebarRight: { openResource(address: string, options?: { kind: string }): unknown; openTab(kind: string, options: { params: { url: string } }): unknown };
   layout: { selectPanel(id: string | null): void; panelInfo: { getSnapshot(): { activePanelId: string | null }; subscribe(listener: () => void): () => void } };
   connection: { rpc: { call(channel: string, endpoint: string, payload: object, signal?: AbortSignal): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> } };
 }
@@ -352,28 +352,12 @@ function LoopIcon({ page, size = 16 }: { page: LoopPage; size?: number }) {
   return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: page.icon }));
 }
 
-function LoopBusinessPage({ t, call, page, layout }: PanelProps & { page: LoopPage; layout: ClientContext["layout"] }) {
-  const [view, setView] = useState<ConnectionView>();
-  const [error, setError] = useState("");
-  const [generation, setGeneration] = useState(0);
+/** One Loop-owned embedded browser session for panels and resource details. */
+export function LoopPageFrame({ url, serverUrl, title, t }: { url: string; serverUrl: string; title: string; t: PanelProps["t"] }): ReactNode {
   const [loaded, setLoaded] = useState(false);
   const [slow, setSlow] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const [nonce] = useState(() => crypto.randomUUID());
-  const title = t("workspace") === zh.workspace ? page.zh : page.en;
-  useEffect(() => {
-    const abort = new AbortController(); let pending = false;
-    const refresh = async () => {
-      if (pending) return; pending = true;
-      try { const next = await call<ConnectionView>("status", {}, abort.signal); if (!abort.signal.aborted) { setView(next); setError(""); } }
-      catch (failure) { if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); }
-      finally { pending = false; }
-    };
-    void refresh(); const timer = setInterval(() => void refresh(), 5000);
-    return () => { abort.abort(); clearInterval(timer); };
-  }, [call]);
-  const binding = view?.status.config.enabled !== false ? view?.status.config.binding : undefined;
-  const url = binding ? loopPageUrl(binding, page) : undefined;
   useEffect(() => {
     setLoaded(false); setSlow(false);
     if (!url) return;
@@ -391,7 +375,33 @@ function LoopBusinessPage({ t, call, page, layout }: PanelProps & { page: LoopPa
     const iframe = frame.current;
     iframe?.addEventListener("load", initialize);
     return () => { clearTimeout(timer); window.removeEventListener("message", receive); iframe?.removeEventListener("load", initialize); };
-  }, [url, generation, nonce, t]);
+  }, [url, nonce, t]);
+  return h("div", { style: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1 } },
+    !loaded ? h("p", { role: "status", className: "loop-page-notice" }, t(slow ? "pageSlow" : "pageLoading")) : null,
+    h("iframe", { ref: frame, title, src: url, name: loopPageFrameName(serverUrl),
+      style: { flex: 1, width: "100%", minHeight: 0, border: 0 },
+      allow: "clipboard-read; clipboard-write; fullscreen; autoplay; picture-in-picture; web-share", allowFullScreen: true,
+      onLoad: () => setLoaded(true), onError: () => { setLoaded(false); setSlow(true); } }));
+}
+
+function LoopBusinessPage({ t, call, page, layout }: PanelProps & { page: LoopPage; layout: ClientContext["layout"] }) {
+  const [view, setView] = useState<ConnectionView>();
+  const [error, setError] = useState("");
+  const [generation, setGeneration] = useState(0);
+  const title = t("workspace") === zh.workspace ? page.zh : page.en;
+  useEffect(() => {
+    const abort = new AbortController(); let pending = false;
+    const refresh = async () => {
+      if (pending) return; pending = true;
+      try { const next = await call<ConnectionView>("status", {}, abort.signal); if (!abort.signal.aborted) { setView(next); setError(""); } }
+      catch (failure) { if (!abort.signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); }
+      finally { pending = false; }
+    };
+    void refresh(); const timer = setInterval(() => void refresh(), 5000);
+    return () => { abort.abort(); clearInterval(timer); };
+  }, [call]);
+  const binding = view?.status.config.enabled !== false ? view?.status.config.binding : undefined;
+  const url = binding ? loopPageUrl(binding, page) : undefined;
   return h("section", { className: "loop-page", "aria-label": `Loop · ${title}` },
     h("style", null, loopUiStyles),
     h("header", null, h("div", { className: "loop-page-title" }, h(LoopIcon, { page }), h("strong", null, title), h("span", { className: "loop-muted" }, "Loop")),
@@ -401,10 +411,8 @@ function LoopBusinessPage({ t, call, page, layout }: PanelProps & { page: LoopPa
         h("button", { type: "button", className: "loop-button", onClick: () => layout.selectPanel(null) }, t("returnChat")))),
     error ? h("p", { role: "alert", className: "loop-page-notice loop-error" }, error) : null,
     !view ? h("p", { role: "status", className: "loop-page-notice" }, t("loading")) : !url ? h("div", { style: { overflow: "auto" } }, h(LoopPanel, { t, call })) : null,
-    url && !loaded ? h("p", { role: "status", className: "loop-page-notice" }, t(slow ? "pageSlow" : "pageLoading")) : null,
-    url ? h("iframe", { key: `${url}:${generation}`, ref: frame, title: `Loop · ${title}`, src: url, name: loopPageFrameName(binding!.serverUrl),
-      allow: "clipboard-read; clipboard-write; fullscreen; autoplay; picture-in-picture; web-share", allowFullScreen: true,
-      onLoad: () => setLoaded(true), onError: () => { setLoaded(false); setSlow(true); } }) : null);
+    url ? h(LoopPageFrame, { key: `${url}:${generation}`, url, serverUrl: binding!.serverUrl, title: `Loop · ${title}`, t }) : null);
+
 }
 
 function LoopMoreItems({ t, layout, onDismiss }: { t: PanelProps["t"]; layout: ClientContext["layout"]; onDismiss(): void }) {
@@ -429,25 +437,38 @@ export function loopReferenceAddress(address: string): { dshSessionId: string; p
 
 
 interface ReferencePanelProps extends PanelProps {
-  useTabInfo(): { tab: { navigation: { address: string }; signal: AbortSignal; actions: {
-    openTab(kind: string, options: { params: { url: string }; replaceTab: boolean }): void;
-  } } };
+  useTabInfo(): { tab: { navigation: { address: string }; signal: AbortSignal } };
+}
+
+export function loopReferencePageAddress(address: string): { url: string; serverUrl: string } | undefined {
+  const prefix = "dsh-resource://loop/reference/";
+  if (!address.startsWith(prefix)) return;
+  try {
+    const url = decodeURIComponent(address.slice(prefix.length));
+    const parsed = parseLoopReferenceUrl(url);
+    if (parsed) return { url, serverUrl: parsed.serverUrl };
+  } catch { /* Malformed resource addresses are not claimed. */ }
 }
 
 function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): ReactNode {
   const { tab } = useTabInfo();
   const [error, setError] = useState("");
+  const [destination, setDestination] = useState<{ url: string; serverUrl: string }>();
   useEffect(() => {
+    setDestination(undefined); setError("");
     const lifetime = new AbortController();
     const signal = AbortSignal.any([tab.signal, lifetime.signal]);
     void (async () => {
+      const direct = loopReferencePageAddress(tab.navigation.address);
+      if (direct) { setDestination(direct); return; }
       const reference = loopReferenceAddress(tab.navigation.address);
       if (!reference) throw new Error(t("resourceUnavailable"));
       const origin = await call<{ serverUrl: string; workspaceId: string }>("session-resource-origin", { dshSessionId: reference.dshSessionId }, signal);
-      if (!signal.aborted) tab.actions.openTab("browser", { params: { url: loopReferenceUrl(origin, reference.path) }, replaceTab: true });
+      if (!signal.aborted) setDestination({ url: loopReferenceUrl(origin, reference.path), serverUrl: origin.serverUrl });
     })().catch(failure => { if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => lifetime.abort();
-  }, [tab.navigation.address, tab.signal, tab.actions, call, t]);
+  }, [tab.navigation.address, tab.signal, call, t]);
+  if (destination) return h(LoopPageFrame, { key: destination.url, ...destination, title: "Loop", t });
   return h("p", { role: error ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, error ? `${t("resourceUnavailable")} ${error}` : t("openingResource"));
 }
 
@@ -503,7 +524,7 @@ export function apply(ctx: ClientContext): void {
     name: "conversation.user.text.node", key: loopReferenceRule.id, priority: 100,
     inject: (sessionId: string) => ({ openReference: (url: string) => {
       if (url.startsWith("/mentions/")) ctx.sidebarRight.openResource(`dsh-resource://file/session/${encodeURIComponent(sessionId)}/${url.split("/").map(encodeURIComponent).join("/")}`);
-      else ctx.sidebarRight.openTab("browser", { params: { url } });
+      else ctx.sidebarRight.openResource(`dsh-resource://loop/reference/${encodeURIComponent(url)}`, { kind: "loop-reference" });
     } }),
   }, LoopReferenceChip));
   const call: Call = async <T>(endpoint: string, payload: object = {}, signal?: AbortSignal) => {
@@ -539,8 +560,8 @@ export function apply(ctx: ClientContext): void {
   }, "loop-dsh: leave disposed panel");
   const referenceType = "@pingkai/loop-dsh/reference";
   ctx.effect(() => ctx.sidebarRightTabs.register({
-    id: referenceType, kind: "loop-reference", patterns: ["dsh-resource://file/session/*//mentions/**"],
-    canOpen: (address: string) => Boolean(loopReferenceAddress(address)), title: () => "Loop",
+    id: referenceType, kind: "loop-reference", patterns: ["dsh-resource://file/session/*//mentions/**", "dsh-resource://loop/reference/**"],
+    canOpen: (address: string) => Boolean(loopReferenceAddress(address) || loopReferencePageAddress(address)), title: () => "Loop",
   }), "loop-dsh: resource references");
   ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
     name: "sidebar.right.pane.tab", key: referenceType, locale: namespace, inject: () => ({ call }),
