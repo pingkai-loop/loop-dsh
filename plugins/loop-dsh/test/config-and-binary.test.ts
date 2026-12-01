@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,11 +9,15 @@ import test from "node:test";
 
 import {
   ConfigStore,
+  compareDaemonVersions,
+  DaemonManager,
   downloadAndInstallHeadlessBinary,
   extractLoopBinaryFromTarGz,
+  installBundledHeadlessBinary,
   loopBinaryFilename,
   normalizeLoopServerUrl,
   sanitizeDaemonEnv,
+  validateBundledDaemonManifest,
 } from "../src/index.js";
 import { buildTarGz } from "./helpers/tar.js";
 
@@ -26,6 +30,181 @@ test("normalizeLoopServerUrl validates https and loopback http URLs", () => {
   assert.throws(() => normalizeLoopServerUrl("http://example.com"), /loopback/);
   assert.throws(() => normalizeLoopServerUrl("https://user:pass@loop.pingcap.cn"), /credentials/);
   assert.throws(() => normalizeLoopServerUrl("https://loop.pingcap.cn?foo=1"), /query/);
+});
+
+test("bundled daemon installs offline, preserves reuse order and fails closed on package corruption", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-bundled-"));
+  try {
+    const bundle = join(root, "package", "daemon");
+    mkdirSync(bundle, { recursive: true });
+    const binName = loopBinaryFilename();
+    const bytes = Buffer.from('#!/bin/sh\necho \'{"version":"2.0.0","daemonCapabilities":["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"]}\'\n');
+    const archive = buildTarGz([{ name: binName, content: bytes, mode: 0o755 }]);
+    const manifest = { schemaVersion: 1, artifacts: [{ platform: process.platform, arch: process.arch,
+      version: "2.0.0", archive: "loop-test.tar.gz", sha256: createHash("sha256").update(archive).digest("hex") }] };
+    writeFileSync(join(bundle, "loop-test.tar.gz"), archive);
+    writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
+    const cfg = new ConfigStore(join(root, "state"));
+    cfg.configure({ loopConfigDir: join(root, "loop-home"), autoDownloadBinary: false });
+    const manager = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle,
+      env: { PATH: "" }, fetchImpl: async () => { throw new Error("network must not be used"); } });
+    const installed = await manager.ensureBinary();
+    assert.equal(installed, join(root, "loop-home", "bin", binName));
+    assert.deepEqual(readFileSync(installed), bytes);
+    if (process.platform !== "win32") assert.equal(statSync(installed).mode & 0o777, 0o755);
+    // Existing installation remains authoritative even if the optional package is broken.
+    writeFileSync(join(bundle, "loop-test.tar.gz"), "corrupt archive");
+    if (process.platform === "win32") {
+      // The fixture is a POSIX script, not a Windows executable; its version
+      // cannot be identified, so preservation must fail closed on that host.
+      await assert.rejects(manager.ensureBinary(), /version is unknown or newer/);
+      assert.deepEqual(readFileSync(installed), bytes);
+    } else assert.equal(await manager.ensureBinary(), installed);
+    rmSync(installed);
+    await assert.rejects(manager.ensureBinary(), /SHA-256 mismatch/);
+    assert.equal(existsSync(installed), false);
+    assert.throws(() => installBundledHeadlessBinary(bundle, join(root, "other"), "linux", "unsupported"), /no bundled Loop Daemon/);
+    assert.throws(() => validateBundledDaemonManifest({ ...manifest, artifacts: [...manifest.artifacts, ...manifest.artifacts] }), /Duplicate/);
+    assert.throws(() => validateBundledDaemonManifest({ ...manifest, artifacts: [{ ...manifest.artifacts[0], archive: "../outside.tar.gz" }] }), /metadata/);
+    assert.equal(installBundledHeadlessBinary(join(root, "no-package"), join(root, "unused")), null);
+    const damagedPackage = join(root, "damaged-package");
+    mkdirSync(damagedPackage);
+    writeFileSync(join(damagedPackage, "package.json"), JSON.stringify({ loopDaemonBundle: 1 }));
+    assert.throws(() => installBundledHeadlessBinary(join(damagedPackage, "daemon"), join(root, "unused")), /manifest is missing/);
+
+    // Desktop may restore an old PATH through its login shell. A release must
+    // use its verified bundle for a fresh home, never that unrelated old binary.
+    const pathDir = join(root, "path");
+    mkdirSync(pathDir);
+    const pathBin = join(pathDir, binName);
+    writeFileSync(pathBin, bytes);
+    chmodSync(pathBin, 0o755);
+    const withPath = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle, env: { PATH: pathDir } });
+    await assert.rejects(withPath.ensureBinary(), /SHA-256 mismatch/);
+    writeFileSync(join(bundle, "loop-test.tar.gz"), archive);
+    assert.equal(await withPath.ensureBinary(), installed);
+    rmSync(installed);
+    const sourceCheckout = new DaemonManager({ configStore: cfg, bundledDaemonDir: join(root, "no-package"), env: { PATH: pathDir } });
+    assert.equal(await sourceCheckout.ensureBinary(), pathBin);
+    if (process.platform !== "win32") {
+      const nativeVersion = (version: string) => `#!/bin/sh\necho '{"version":"${version}"}'\n`;
+      writeFileSync(installed, nativeVersion("1.9.0"), { mode: 0o755 });
+      assert.equal(await withPath.ensureBinary(), installed);
+      assert.deepEqual(readFileSync(installed), bytes, "an older managed CLI is updated from the verified bundle");
+      for (const version of ["2.1.0", "dev"]) {
+        writeFileSync(installed, nativeVersion(version), { mode: 0o755 });
+        await assert.rejects(withPath.ensureBinary(), /version is unknown or newer/);
+        assert.equal(readFileSync(installed, "utf8"), nativeVersion(version), "newer or unknown CLI is never downgraded");
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("native daemon version comparison preserves releases newer than a packaged prerelease", () => {
+  assert.equal(compareDaemonVersions("v1.9.0", "2.0.0"), -1);
+  assert.equal(compareDaemonVersions("2.0.0", "2.0.0-preview.2"), 1);
+  assert.equal(compareDaemonVersions("2.0.0-preview.10", "2.0.0-preview.2"), 1);
+  assert.equal(compareDaemonVersions("2.0.0+abc", "v2.0.0+def"), 0);
+  assert.equal(compareDaemonVersions("dev", "2.0.0"), null);
+});
+
+test("packaged upgrade uses a temporary native helper and waits for capable discovery without replacing the running binary", async () => {
+  if (process.platform === "win32") return;
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-upgrade-contract-"));
+  const bundle = join(root, "package", "daemon"), configDir = join(root, "loop");
+  mkdirSync(bundle, { recursive: true }); mkdirSync(join(configDir, "bin"), { recursive: true }); mkdirSync(join(configDir, "run"));
+  const managed = join(configDir, "bin", "loop"), capture = join(root, "capture.json");
+  writeFileSync(managed, "original running binary", { mode: 0o755 });
+  writeFileSync(join(configDir, "run", "daemon.json"), JSON.stringify({ instanceId: "existing-instance", pid: process.pid,
+    baseURL: "http://127.0.0.1:43210", controlToken: "local-control" }));
+  const helper = Buffer.from(`#!${process.execPath}\nconst fs=require('node:fs');setTimeout(()=>fs.writeFileSync(process.env.UPGRADE_CAPTURE,JSON.stringify({argv:process.argv.slice(2),binary:process.argv[1],scrubbed:!process.env.LOOP_EXEC_SECRET,managed:fs.readFileSync(process.env.LOOP_CONFIG_DIR+'/bin/loop','utf8')})),200);\n`);
+  const archive = buildTarGz([{ name: "loop", content: helper, mode: 0o755 }]);
+  const sha256 = createHash("sha256").update(archive).digest("hex");
+  writeFileSync(join(bundle, "loop.tar.gz"), archive);
+  writeFileSync(join(bundle, "manifest.json"), JSON.stringify({ schemaVersion: 1, artifacts: [{ platform: process.platform, arch: process.arch,
+    version: "2.0.0", archive: "loop.tar.gz", sha256 }] }));
+  const cfg = new ConfigStore(join(root, "state")); cfg.configure({ loopConfigDir: configDir });
+  let probes = 0;
+  let probesBeforeUpdate = 0;
+  const manager = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle, upgradeTimeoutMs: 2_000,
+    env: { ...process.env, UPGRADE_CAPTURE: capture, LOOP_EXEC_SECRET: "must-not-inherit" },
+    fetchImpl: (async () => {
+      if (!existsSync(capture)) probesBeforeUpdate++;
+      assert.ok(existsSync(capture), "native updater must finish before readiness is reported");
+      return Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ++probes > 1 ? ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] : [] });
+    }) as typeof fetch });
+  try {
+    const [upgraded, recovered] = await Promise.all([manager.upgradeDaemon(), manager.ensureDaemonRunning()]);
+    assert.equal(upgraded.ok, true);
+    assert.equal(recovered.reused, true);
+    assert.equal(probesBeforeUpdate, 0, "automatic recovery joins the updater before daemon discovery");
+    const execution = JSON.parse(readFileSync(capture, "utf8"));
+    assert.equal(execution.managed, "original running binary");
+    assert.equal(execution.scrubbed, true);
+    assert.match(execution.binary, /upgrade-helper-/);
+    assert.deepEqual(execution.argv, ["upgrade", "--archive-file", join(bundle, "loop.tar.gz"), "--sha256", sha256,
+      "--target-version", "2.0.0", "--expected-instance-id", "existing-instance"]);
+    assert.equal(readFileSync(managed, "utf8"), "original running binary");
+    assert.equal(readdirSync(join(configDir, "run")).some(name => name.startsWith("upgrade-helper-")), false);
+    assert.ok(probes >= 2, "old readiness is polled until the capability is actually present");
+    const stuck = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle, upgradeTimeoutMs: 2_000,
+      env: { ...process.env, UPGRADE_CAPTURE: capture },
+      fetchImpl: async () => Response.json({ attached: false, activeStreams: 0 }) });
+    await assert.rejects(stuck.upgradeDaemon(), /not become ready/);
+    assert.equal(readdirSync(join(configDir, "run")).some(name => name.startsWith("upgrade-helper-")), false);
+    rmSync(join(bundle, "manifest.json"));
+    await assert.rejects(manager.upgradeDaemon(), /manifest is missing/);
+    assert.equal(readFileSync(managed, "utf8"), "original running binary", "a damaged release never falls back to replacing or launching the old CLI");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("recovery reuses a native restart after an observed daemon temporarily disappears", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-restart-window-"));
+  let publish: NodeJS.Timeout | undefined;
+  try {
+    const cfg = new ConfigStore(join(root, "state"));
+    cfg.configure({ loopConfigDir: join(root, "loop"), autoDownloadBinary: false });
+    const path = join(root, "loop/run/daemon.json");
+    mkdirSync(join(root, "loop/run"), { recursive: true });
+    const receipt = { instanceId: "before", pid: process.pid, baseURL: "http://127.0.0.1:43210", controlToken: "control" };
+    writeFileSync(path, JSON.stringify(receipt));
+    const manager = new DaemonManager({ configStore: cfg, env: { PATH: "" }, bundledDaemonDir: join(root, "absent"), reconnectGraceMs: 1_000,
+      fetchImpl: async () => Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] }) });
+    assert.ok(await manager.inspectRunningDaemon());
+    rmSync(path);
+    publish = setTimeout(() => writeFileSync(path, JSON.stringify({ ...receipt, instanceId: "after" })), 200);
+    const recovered = await manager.ensureDaemonRunning();
+    assert.equal(recovered.receipt.instanceId, "after");
+    assert.equal(recovered.reused, true);
+    assert.equal(recovered.spawnedPid, undefined);
+    assert.equal(existsSync(join(root, "loop/bin/loop")), false, "recovery did not install or spawn a competitor");
+  } finally {
+    if (publish) clearTimeout(publish);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("bundled manifest selects each of the six published Loop platform archives", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-platforms-"));
+  try {
+    const artifacts = [];
+    for (const platform of ["darwin", "linux", "win32"] as const) {
+      for (const arch of ["x64", "arm64"] as const) {
+        const archiveName = `loop-${platform}-${arch}.tar.gz`;
+        const archive = buildTarGz([{ name: loopBinaryFilename(platform), content: Buffer.from(`${platform}/${arch}`), mode: 0o755 }]);
+        writeFileSync(join(root, archiveName), archive);
+        artifacts.push({ platform, arch, version: "platform-fixture", archive: archiveName, sha256: createHash("sha256").update(archive).digest("hex") });
+      }
+    }
+    writeFileSync(join(root, "manifest.json"), JSON.stringify({ schemaVersion: 1, artifacts }));
+    for (const { platform, arch } of artifacts) {
+      const installed = installBundledHeadlessBinary(root, join(root, `installed-${platform}-${arch}`), platform, arch);
+      assert.ok(installed);
+      assert.equal(readFileSync(installed, "utf8"), `${platform}/${arch}`);
+    }
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
 test("ConfigStore persists private configuration and session sync modes", () => {

@@ -1,0 +1,31 @@
+{
+  "schemaVersion": 1,
+  "verifiedAt": "2026-11-29T10:57:29.903182+00:00",
+  "level": "real TiDB + Server HTTP/WSS + headless Daemon; simulated host handshake; no model",
+  "binary": "/Users/flow/Documents/Codex/2026-11-29/dsh-daemon-acceptance/final/bin/loop-headless-v15-admission-reuse",
+  "binarySha256": "63810295af72d353f92def071fbc43227344f78dcc93eb503a26ccc3f4d1143c",
+  "test": "TestAppExtensionCatalogReachesRealDaemonAndRevokes/local-turn-commit-lost-response-restart-and-canceled-request",
+  "source": "cmd/loop-e2e-server/app_extension_daemon_test.go",
+  "sourceSha256": "592074fbcb5eae5aece641a855991de0590acce0445110f74a3f4ec63f39e563",
+  "evidence": "final/evidence/extension-real-daemon-r7-recovery.jsonl",
+  "race": true,
+  "status": "passed",
+  "checks": [
+    "Real native host-sessions/messages handler commits before test transport drops response",
+    "Daemon durable local-turn ACK is queued, not a false server success",
+    "Restart only synthetic isolated Daemon; reconnect existing host.hello identity",
+    "Replay exact local input/clientMessageId returns original committed messageId",
+    "Human HTTP readback contains exactly one matching message with original Human author",
+    "Canceled before HTTP invocation: zero server messages and zero durable journal record"
+  ],
+  "limits": [
+    "No MCP clientMessageId or new recovery API was introduced",
+    "This does not establish automatic replay of an arbitrary new MCP call after process restart",
+    "Cancel-before-invocation matches old canceled-context assertion; cancellation after unknown commit is not claimed"
+  ],
+  "cleanup": "Only test-created Daemon processes stopped; main profile, server and daily services untouched",
+  "failuresRetained": [
+    "extension-real-daemon-r5-recovery.jsonl: fixture omitted host reconnect",
+    "extension-real-daemon-r6-recovery.jsonl: core chain passed; fixture checked wrong journal directory"
+  ]
+}

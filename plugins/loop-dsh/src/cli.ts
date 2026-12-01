@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 
-import type { HostSyncMode } from "./config.js";
+import { publicLoopDshConfig, type HostSyncMode } from "./config.js";
+import { join, resolve } from "node:path";
 import { LoopDshService } from "./service.js";
 
 function printHelp(): void {
@@ -11,7 +12,7 @@ Commands:
   status      Inspect Loop plugin configuration, daemon receipt, and runtime bridge status
   configure   Save loopServerUrl, loopConfigDir, loopBinaryPath, or autoDownloadBinary
   login       Run OAuth 2.1 + PKCE login, bootstrap Machine + Agent, and connect loop daemon
-  connect     Ensure local loop daemon is running and attach the DSH runtime bridge
+  connect     Ensure local loop daemon is running; the DSH host attaches its runtime
   sync-mode   Set session sync mode ("synced" or "local_only") for a DSH session
   upgrade     Self-upgrade the headless loop binary via "loop upgrade"
   disconnect  Revoke OAuth token and clear the active workspace binding
@@ -20,6 +21,7 @@ Options:
   --server-url <url>        Loop Server base URL (e.g. https://loop.pingcap.cn)
   --config-dir <dir>        Override LOOP_CONFIG_DIR (default ~/.loop)
   --state-dir <dir>         Override plugin state directory
+  --dsh-home <dir>          DSH home used by the running host (default DSH_HOME or ~/.dsh)
   --binary-path <path>      Explicit path to headless loop binary
   --auto-download <bool>    Automatically download headless loop binary (true|false)
   --machine-name <name>     Workspace Machine name during bootstrap
@@ -54,6 +56,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       "server-url": { type: "string" },
       "config-dir": { type: "string" },
       "state-dir": { type: "string" },
+      "dsh-home": { type: "string" },
       "binary-path": { type: "string" },
       "auto-download": { type: "string" },
       "machine-name": { type: "string" },
@@ -73,8 +76,10 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
 
   const command = positionals[0];
   const service = new LoopDshService({
-    stateDir: values["state-dir"],
+    stateDir: values["state-dir"] ?? (values["dsh-home"] ? join(resolve(values["dsh-home"]), "loop-dsh") : undefined),
     loopConfigDir: values["config-dir"],
+    loopBinaryPath: values["binary-path"],
+    autoDownloadBinary: parseOptionalBool(values["auto-download"]),
   });
 
   try {
@@ -86,7 +91,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
           loopBinaryPath: values["binary-path"],
           autoDownloadBinary: parseOptionalBool(values["auto-download"]),
         });
-        process.stdout.write(JSON.stringify(updated, null, 2) + "\n");
+        process.stdout.write(JSON.stringify(publicLoopDshConfig(updated), null, 2) + "\n");
         return 0;
       }
 
