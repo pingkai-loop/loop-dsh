@@ -135,7 +135,7 @@ function extractMessageText(data: Record<string, unknown> | undefined): string {
 
 /**
  * Syncs local DeepSeek Harness user/assistant turns and session bindings to
- * `/api/internal/runtimes/deepseek-harness/{bindings,local-turns}` on `loop daemon`.
+ * `/api/local/v1/runtimes/deepseek-harness/{bindings,local-turns}` on `loop daemon`.
  */
 export class LocalTurnSyncClient {
   private readonly getWorkspace?: LocalTurnSyncClientOptions["getWorkspace"];
@@ -176,7 +176,7 @@ export class LocalTurnSyncClient {
   private async requireReceipt(): Promise<DaemonReceipt> {
     const receipt = await this.resolveReceipt();
     if (!receipt) {
-      throw new LocalSyncError("loop daemon is not running; cannot access /api/internal/runtimes/deepseek-harness", true);
+      throw new LocalSyncError("loop daemon is not running; cannot access /api/local/v1/runtimes/deepseek-harness", true);
     }
     return receipt;
   }
@@ -211,7 +211,7 @@ export class LocalTurnSyncClient {
     const identity = this.resetAssociationIdentity();
     const revision = this.bindingRevision;
     const receipt = await this.requireReceipt();
-    const url = new URL(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings`);
+    const url = new URL(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/bindings`);
     if (agentId?.trim()) {
       url.searchParams.set("agentId", agentId.trim());
     }
@@ -257,7 +257,7 @@ export class LocalTurnSyncClient {
     try {
       const receipt = await this.requireReceipt();
       if (identity !== this.identity()) throw new Error("Loop connection changed before linking this session");
-      const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings/association`, {
+      const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/bindings/association`, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
         headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json", Accept: "application/json" },
         body: JSON.stringify({ serverUrl: config.binding.serverUrl, workspaceId: config.binding.workspaceId,
@@ -284,7 +284,7 @@ export class LocalTurnSyncClient {
     const identity = this.identity();
     const receipt = await this.requireReceipt();
     if (identity !== this.identity()) throw new Error("Loop connection changed before resolving the target");
-    const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings/association/resolve`, {
+    const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/bindings/association/resolve`, {
       method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
       headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({ serverUrl: config.binding.serverUrl, workspaceId: config.binding.workspaceId, agentId: config.binding.agentId, dshSessionId, association }),
@@ -336,8 +336,8 @@ export class LocalTurnSyncClient {
       if (identity !== this.identity()) throw new Error("Loop connection changed before updating the session; reconnect and try again");
       if (syncMode && this.getSessionSyncMode(sessionId) !== syncMode) throw new Error("Session privacy changed; this update was superseded by a newer choice");
       if (allowOffline && (!agentId || !receipt)) return null;
-      if (!receipt) throw new LocalSyncError("loop daemon is not running; cannot access /api/internal/runtimes/deepseek-harness", true);
-      const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings`, {
+      if (!receipt) throw new LocalSyncError("loop daemon is not running; cannot access /api/local/v1/runtimes/deepseek-harness", true);
+      const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/bindings`, {
         method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
         headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json", Accept: "application/json" },
         body,
@@ -401,7 +401,7 @@ export class LocalTurnSyncClient {
     }
     const clientMessageId = input.clientMessageId?.trim() || `dsh-local-${randomUUID()}`;
     const response = await this.fetchImpl(
-      `${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/local-turns`,
+      `${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/local-turns`,
       {
         method: "POST",
         redirect: "error",
@@ -453,7 +453,7 @@ export class LocalTurnSyncClient {
     if (!binding.conversationOpeningId || binding.syncMode === "local_only") return true;
     const receipt = await this.requireReceipt();
     if (!current()) return true;
-    const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/title`, {
+    const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/title`, {
       method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
       headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json" },
       body: JSON.stringify({ serverUrl: owner.serverUrl, workspaceId: owner.workspaceId, agentId: owner.agentId,

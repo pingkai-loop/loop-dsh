@@ -12,6 +12,7 @@ import {
   compareDaemonVersions,
   DaemonManager,
   downloadAndInstallHeadlessBinary,
+  extractLoopBinaryFromArchive,
   extractLoopBinaryFromTarGz,
   installBundledHeadlessBinary,
   loopBinaryFilename,
@@ -19,7 +20,7 @@ import {
   sanitizeDaemonEnv,
   validateBundledDaemonManifest,
 } from "../src/index.js";
-import { buildTarGz } from "./helpers/tar.js";
+import { buildTarGz, buildTarZst } from "./helpers/tar.js";
 
 test("normalizeLoopServerUrl validates https and loopback http URLs", () => {
   assert.equal(normalizeLoopServerUrl("https://loop.pingcap.cn/"), "https://loop.pingcap.cn");
@@ -316,5 +317,54 @@ test("downloadAndInstallHeadlessBinary verifies SHA-256 and extracts loop binary
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("bundled daemon supports native node:zlib .tar.zst archives alongside .tar.gz and rejects unknown formats", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-zstd-"));
+  try {
+    const bundle = join(root, "package", "daemon");
+    mkdirSync(bundle, { recursive: true });
+    const binName = loopBinaryFilename();
+    const payload = Buffer.from("#!/bin/sh\necho loop-zstd-ok\n");
+    const zstArchive = buildTarZst([{ name: binName, content: payload, mode: 0o755 }]);
+    assert.deepEqual(extractLoopBinaryFromArchive(zstArchive, binName), payload);
+    assert.deepEqual(extractLoopBinaryFromTarGz(zstArchive, binName), payload);
+
+    const sha256 = createHash("sha256").update(zstArchive).digest("hex");
+    const manifest = {
+      schemaVersion: 1,
+      artifacts: [
+        {
+          platform: process.platform,
+          arch: process.arch,
+          version: "2.1.0",
+          archive: `loop_2.1.0_${process.platform}_${process.arch}.tar.zst`,
+          sha256,
+        },
+      ],
+    };
+    validateBundledDaemonManifest(manifest);
+    writeFileSync(join(bundle, manifest.artifacts[0]!.archive), zstArchive);
+    writeFileSync(join(bundle, "manifest.json"), JSON.stringify(manifest));
+
+    const installed = installBundledHeadlessBinary(bundle, join(root, "loop-home"));
+    assert.equal(installed, join(root, "loop-home", "bin", binName));
+    assert.deepEqual(readFileSync(installed!), payload);
+
+    assert.throws(
+      () => extractLoopBinaryFromArchive(Buffer.from("not-gzip-or-zstd"), binName),
+      /Unsupported daemon archive format/,
+    );
+    assert.throws(
+      () =>
+        validateBundledDaemonManifest({
+          schemaVersion: 1,
+          artifacts: [{ ...manifest.artifacts[0]!, archive: "loop.tar.xz" }],
+        }),
+      /metadata/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

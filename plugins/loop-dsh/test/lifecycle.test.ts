@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { WebSocketServer } from "ws";
+import { createMockHttpAttachmentRouter } from "./helpers/http-attachment-server.js";
 import {
   ConfigStore, DaemonManager, defaultPluginStateDir, DEFAULT_LOOP_SERVER_URL,
   loginAndBootstrap, LoopDshService, normalizeLoopServerUrl, probeDaemonStatus,
@@ -65,17 +65,18 @@ test("CLI control operations preserve real host attachment; host observes discon
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-host-lifecycle-"));
   const controlToken = "private-control-token";
   let connections = 0;
-  const server = createServer((req, res) => {
-    assert.equal(req.headers["x-loop-control-token"], controlToken);
-    assert.equal(req.headers.origin, undefined);
-    res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ attached: connections > 0, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] }));
+  const router = createMockHttpAttachmentRouter({
+    controlToken,
+    daemonInstanceId: () => "instance",
+    onAttachment: () => { connections++; },
   });
-  const wss = new WebSocketServer({ server });
-  wss.on("connection", (socket) => {
-    connections++;
-    socket.on("message", (data) => {
-      if (JSON.parse(data.toString()).type === "host.hello") socket.send(JSON.stringify({ type: "host.welcome", daemonInstanceId: "instance", protocolVersion: 1 }));
+  const server = createServer((req, res) => {
+    void router.handle(req, res).then(handled => {
+      if (handled) return;
+      assert.equal(req.headers["x-loop-control-token"], controlToken);
+      assert.equal(req.headers.origin, undefined);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ attached: connections > 0, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] }));
     });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -105,8 +106,7 @@ test("CLI control operations preserve real host attachment; host observes discon
     assert.equal(cli.runtimeBridge.isConnected, false);
   } finally {
     await host.dispose(); await cli.dispose();
-    for (const socket of wss.clients) socket.terminate();
-    await new Promise<void>((resolve) => wss.close(() => resolve()));
+    router.closeAll();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });
   }
@@ -150,6 +150,7 @@ test("a responding old or malformed daemon is preserved, never replaced or repor
 test("OAuth ignores stale callbacks, preserves PKCE and enables host only after machine connect", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-oauth-lifecycle-"));
   const store = new ConfigStore(join(root, "state"));
+  store.configure({ loopConfigDir: join(root, "loop") });
   const manager = new DaemonManager({ configStore: store });
   const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "instance", pid: process.pid, baseUrl: "http://127.0.0.1:43210", controlToken: "token" };
   const daemon: EnsureDaemonResult = { receipt, status: { attached: false, activeStreams: 0 }, reused: true };
@@ -302,6 +303,7 @@ test("a separate CLI disconnect cancels pending OAuth and fences a late daemon c
   for (const phase of ["before-callback", "during-connect"] as const) {
     const root = mkdtempSync(join(tmpdir(), "loop-dsh-oauth-fence-"));
     const store = new ConfigStore(root);
+    store.configure({ loopConfigDir: join(root, "loop") });
     const manager = new DaemonManager({ configStore: store });
     const daemon = { receipt: { baseUrl: "http://127.0.0.1:1", controlToken: "control", instanceId: "instance" }, reused: true } as EnsureDaemonResult;
     const disconnect = async () => {
@@ -393,7 +395,7 @@ test("sign-out remembers the confirmed Machine and Agent so reauthorization reus
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-sign-in-again-"));
   const service = new LoopDshService({ stateDir: root });
   const binding = { serverUrl: DEFAULT_LOOP_SERVER_URL, workspaceId: "workspace", machineId: "original-machine", machineName: "Original Mac", agentId: "original-agent", agentName: "Original DSH", isSuperAgent: true };
-  service.configStore.update(config => ({ ...config, enabled: true, binding, oauth: { clientId: "old", refreshToken: "old-refresh" } }));
+  service.configStore.update(config => ({ ...config, loopConfigDir: join(root, "loop"), enabled: true, binding, oauth: { clientId: "old", refreshToken: "old-refresh" } }));
   const manager = new DaemonManager({ configStore: service.configStore });
   manager.connectMachine = async () => ({ receipt: { baseUrl: "http://127.0.0.1:1", controlToken: "control", instanceId: "instance" }, reused: true }) as EnsureDaemonResult;
   let reused = false;
@@ -440,7 +442,7 @@ test("remembered identities are not suggested across workspaces or outside the n
   for (const scope of ["other-workspace", "other-owner"] as const) {
     const root = mkdtempSync(join(tmpdir(), "loop-dsh-remembered-scope-"));
     const store = new ConfigStore(root);
-    store.update(config => ({ ...config, enabled: false, lastBinding: {
+    store.update(config => ({ ...config, loopConfigDir: join(root, "loop"), enabled: false, lastBinding: {
       serverUrl: DEFAULT_LOOP_SERVER_URL, workspaceId: "old-workspace", machineId: "old-machine", machineName: "Old Mac", agentId: "old-agent", agentName: "Old DSH", isSuperAgent: true,
     } }));
     const manager = new DaemonManager({ configStore: store });

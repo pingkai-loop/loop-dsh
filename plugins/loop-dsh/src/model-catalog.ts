@@ -70,7 +70,7 @@ export class LoopModelCatalog {
   }
 
   private baseURL(receipt: DaemonReceipt): string {
-    return `${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/models/v1`;
+    return `${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/models/v1`;
   }
 
   selection(agent: DshAgentHandle): LoopModelSelection | undefined {
@@ -96,7 +96,7 @@ export class LoopModelCatalog {
     try {
       const receipt = await this.options.resolveReceipt();
       if (!receipt || receipt.instanceId !== this.options.bridge.currentDaemonInstanceId) throw new Error("Loop daemon changed");
-      const response = await (this.options.fetchImpl ?? fetch)(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/catalog?kind=models`, {
+      const response = await (this.options.fetchImpl ?? fetch)(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/catalog?kind=models`, {
         headers: { "X-Loop-Control-Token": receipt.controlToken }, redirect: "error", signal: AbortSignal.timeout(12_000),
       });
       if (!response.ok) throw new Error("Loop model catalog is unavailable");

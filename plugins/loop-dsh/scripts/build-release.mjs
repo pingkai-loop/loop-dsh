@@ -25,7 +25,7 @@ const pluginRoot = resolve(scriptDir, "..");
 const repoRoot = resolve(pluginRoot, "../..");
 
 execFileSync("npm", ["run", "build"], { cwd: pluginRoot, stdio: "inherit" });
-const { validateBundledDaemonManifest, extractLoopBinaryFromTarGz, loopBinaryFilename } = await import("../dist/daemon-manager.js");
+const { validateBundledDaemonManifest, extractLoopBinaryFromArchive, loopBinaryFilename } = await import("../dist/daemon-manager.js");
 const daemonManifest = validateBundledDaemonManifest(JSON.parse(await readFile(daemonManifestPath, "utf8")));
 if (platformPackage ? daemonManifest.artifacts.length !== 1 : daemonManifest.artifacts.length !== 6) {
   throw new Error(platformPackage
@@ -46,7 +46,7 @@ try {
     const bytes = await readFile(archivePath);
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== artifact.sha256.toLowerCase()) throw new Error(`Daemon archive SHA-256 mismatch: ${artifact.archive}`);
-    extractLoopBinaryFromTarGz(bytes, loopBinaryFilename(artifact.platform));
+    extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform));
     await cp(archivePath, join(stage, "daemon", artifact.archive));
   }
   await writeFile(join(stage, "daemon", "manifest.json"), JSON.stringify(daemonManifest, null, 2) + "\n");

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { WebSocketServer, type WebSocket } from "ws";
 import { RuntimeBridge, type HostSessionAdapter, type SessionTurnRequest, type SessionOpenRequest, type RuntimeBridgeOptions } from "../src/runtime-bridge.js";
+import { createMockHttpAttachmentRouter } from "./helpers/http-attachment-server.js";
 
 const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 async function waitUntil(predicate: () => boolean) {
@@ -14,16 +14,15 @@ async function waitUntil(predicate: () => boolean) {
   throw new Error("Timed out waiting for runtime frames");
 }
 async function transportFixture(hostAdapter: HostSessionAdapter, resolveLocalTurnSync?: RuntimeBridgeOptions["resolveLocalTurnSync"]) {
-  const server = createServer();
-  const wss = new WebSocketServer({ server });
   const frames: any[] = [];
-  let socket: WebSocket;
-  wss.on("connection", ws => {
-    socket = ws;
-    ws.on("message", raw => {
-      const frame = JSON.parse(raw.toString());
-      if (frame.type === "host.hello") ws.send(JSON.stringify({ type: "host.welcome", protocolVersion: 1, daemonInstanceId: "instance" }));
-      else frames.push(frame);
+  const router = createMockHttpAttachmentRouter({
+    controlToken: "test",
+    daemonInstanceId: () => "instance",
+    onFrame: (_att, frame) => { frames.push(frame); },
+  });
+  const server = createServer((req, res) => {
+    void router.handle(req, res).then(handled => {
+      if (!handled) { res.writeHead(404); res.end(); }
     });
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -33,9 +32,10 @@ async function transportFixture(hostAdapter: HostSessionAdapter, resolveLocalTur
     resolveLocalTurnSync,
   });
   await bridge.connectOnce();
-  const rpc = (id: string, method: string, params: Record<string, unknown>, streamId = "stream-1") => socket.send(JSON.stringify({
+  const active = () => router.attachments[router.attachments.length - 1]!;
+  const rpc = (id: string, method: string, params: Record<string, unknown>, streamId = "stream-1") => active().sendFrame({
     type: "session.rpc", streamId, agentId: "agent-1", loopScopeKey: "scope-1", envelope: { jsonrpc: "2.0", id, method, params },
-  }));
+  });
   const reply = (id: string) => frames.find(frame => frame.envelope?.id === id)?.envelope;
   const open = async (streamId = "stream-1") => {
     rpc(`init-${streamId}`, "initialize", { cwd: "/tmp/daemon-work", provider: "host-default", model: "host-default", reasoningEffort: "high" }, streamId);
@@ -45,8 +45,8 @@ async function transportFixture(hostAdapter: HostSessionAdapter, resolveLocalTur
   };
   return {
     bridge, frames, rpc, reply, open,
-    eof: (streamId = "stream-1") => socket.send(JSON.stringify({ type: "session.eof", streamId })),
-    close: async () => { await bridge.stop(); for (const ws of wss.clients) ws.terminate(); wss.close(); await new Promise<void>(resolve => server.close(() => resolve())); },
+    eof: (streamId = "stream-1") => active().sendFrame({ type: "session.eof", streamId }),
+    close: async () => { await bridge.stop(); router.closeAll(); await new Promise<void>(resolve => server.close(() => resolve())); },
   };
 }
 const prompt = (id: string, text = "hello") => ({ sessionId: "session-1", clientInputId: id, contentBlocks: [{ type: "text", text }] });

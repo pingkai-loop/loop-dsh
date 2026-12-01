@@ -203,7 +203,7 @@ export class LocalSessionAdmission {
         entry.receipt = await this.options.resolveReceipt() ?? undefined;
         if (!entry.receipt) throw new Error("Loop daemon is unavailable");
         if (this.identity() !== identity || entry.controller.signal.aborted) return;
-        const response = await this.fetchImpl(`${entry.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/attach`, {
+        const response = await this.fetchImpl(`${entry.receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/attach`, {
           method: "POST", redirect: "error",
           headers: { "X-Loop-Control-Token": entry.receipt.controlToken, "Content-Type": "application/json" },
           body: JSON.stringify(entry.request),
@@ -302,7 +302,7 @@ export class LocalSessionAdmission {
 
   private async release(entry: Attachment): Promise<void> {
     if (!entry.receipt) return;
-    await this.fetchImpl(`${entry.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/release`, {
+    await this.fetchImpl(`${entry.receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/release`, {
       method: "POST", redirect: "error",
       headers: { "X-Loop-Control-Token": entry.receipt.controlToken, "Content-Type": "application/json" },
       body: JSON.stringify(entry.request), signal: AbortSignal.timeout(3_000),

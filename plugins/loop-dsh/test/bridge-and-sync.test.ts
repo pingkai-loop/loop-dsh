@@ -5,7 +5,6 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { WebSocketServer, type WebSocket as WsSocket } from "ws";
 
 import {
   ConfigStore,
@@ -15,6 +14,7 @@ import {
   LOOP_RUNTIME_SOURCE_KIND,
   RuntimeBridge,
 } from "../src/index.js";
+import { createMockHttpAttachmentRouter, type MockHttpAttachment } from "./helpers/http-attachment-server.js";
 
 test("local privacy changes persist offline and fence uploads already discovering the daemon", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-private-race-"));
@@ -153,60 +153,41 @@ test("pending final replies respect turn completion, privacy, identity and nativ
 
 test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequences and idempotency", async () => {
   const controlToken = "control-test-token-bridge";
-  let activeHostSocket: WsSocket | null = null;
+  let activeAttachment: MockHttpAttachment | null = null;
   let receivedHello: Record<string, unknown> | undefined;
   const inboundFrames: Array<Record<string, unknown>> = [];
   let frameWaiters: Array<() => void> = [];
 
-  const httpServer = createServer((req, res) => {
-    if (req.headers.origin) {
-      res.writeHead(403);
-      res.end();
-      return;
-    }
-    if (req.headers["x-loop-control-token"] !== controlToken) {
-      res.writeHead(401);
-      res.end();
-      return;
-    }
-    res.writeHead(404);
-    res.end();
+  const router = createMockHttpAttachmentRouter({
+    controlToken,
+    daemonInstanceId: () => "inst-bridge-1",
+    onAttachment: (att) => {
+      activeAttachment = att;
+      receivedHello = att.hello;
+    },
+    onFrame: (_att, frame) => {
+      inboundFrames.push(frame);
+      for (const notify of frameWaiters.splice(0)) {
+        notify();
+      }
+    },
   });
 
-  const wss = new WebSocketServer({ noServer: true });
-  httpServer.on("upgrade", (req, socket, head) => {
-    if (
-      req.url !== "/api/internal/runtimes/deepseek-harness/attach" ||
-      req.headers.origin ||
-      req.headers["x-loop-control-token"] !== controlToken
-    ) {
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      activeHostSocket = ws;
-      ws.on("message", (raw) => {
-        const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
-        if (parsed.type === "host.hello") {
-          receivedHello = parsed;
-          ws.send(
-            JSON.stringify({
-              type: "host.welcome",
-              protocolVersion: 1,
-              daemonInstanceId: "inst-bridge-1",
-            }),
-          );
-          return;
-        }
-        if (parsed.type === "ping") {
-          ws.send(JSON.stringify({ type: "pong" }));
-          return;
-        }
-        inboundFrames.push(parsed);
-        for (const notify of frameWaiters.splice(0)) {
-          notify();
-        }
-      });
+  const httpServer = createServer((req, res) => {
+    void router.handle(req, res).then((handled) => {
+      if (handled) return;
+      if (req.headers.origin) {
+        res.writeHead(403);
+        res.end();
+        return;
+      }
+      if (req.headers["x-loop-control-token"] !== controlToken) {
+        res.writeHead(401);
+        res.end();
+        return;
+      }
+      res.writeHead(404);
+      res.end();
     });
   });
 
@@ -269,7 +250,7 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     assert.equal(bridge.isConnected, true);
     assert.deepEqual(receivedHello?.localTurnSync, { serverUrl: "https://loop.example", workspaceId: "workspace", agentId: "agent", localOnlySessions: ["private"] });
     assert.ok((receivedHello?.capabilities as string[]).includes("host.conversation.resolve"));
-    activeHostSocket!.send(JSON.stringify({ type: "host.rpc", envelope: { jsonrpc: "2.0", id: "location-1", method: "conversation.resolve", params: { scopeId: "incoming-thread", dshSessionId: "incoming-session" } } }));
+    activeAttachment!.sendFrame({ type: "host.rpc", envelope: { jsonrpc: "2.0", id: "location-1", method: "conversation.resolve", params: { scopeId: "incoming-thread", dshSessionId: "incoming-session" } } });
     await waitForFrames(() => inboundFrames.some(frame => frame.type === "host.rpc"));
     const location = inboundFrames.find(frame => frame.type === "host.rpc")!.envelope as { id: string; result: unknown };
     assert.equal(location.id, "location-1");
@@ -277,15 +258,13 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     assert.equal(promptExecutions, 0, "location preparation must not dispatch a model turn");
 
     const sendRpc = (id: string, method: string, params: Record<string, unknown>, streamId = "stream-1") => {
-      activeHostSocket!.send(
-        JSON.stringify({
-          type: "session.rpc",
-          streamId,
-          agentId: "agt_1",
-          loopScopeKey: "agt_1:conv:scope:dm:dm_1",
-          envelope: { jsonrpc: "2.0", id, method, params },
-        }),
-      );
+      activeAttachment!.sendFrame({
+        type: "session.rpc",
+        streamId,
+        agentId: "agt_1",
+        loopScopeKey: "agt_1:conv:scope:dm:dm_1",
+        envelope: { jsonrpc: "2.0", id, method, params },
+      });
     };
 
     sendRpc("1", "initialize", {
@@ -379,7 +358,7 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     sendRpc("local-init", "initialize", { agentId: "agent", hostSessionOnly: true, loopScopeKey: "agent:host-session:local", serverUrl: "https://loop.example", workspaceId: "workspace" }, "stream-local");
     sendRpc("local-open", "session/open", { sessionId: "local", mode: "resume" }, "stream-local");
     await waitForFrames(() => Boolean(bridge.getSessionContext("local")));
-    activeHostSocket!.send(JSON.stringify({ type: "session.eof", streamId: "stream-local" }));
+    activeAttachment!.sendFrame({ type: "session.eof", streamId: "stream-local" });
     await waitForFrames(() => localClosures.length === 1);
     assert.deepEqual(localClosures, ["local"]);
     assert.equal(bridge.isConnected, true);
@@ -390,7 +369,7 @@ test("RuntimeBridge multiplexes JSON-RPC 2.0 sessions with contiguous event sequ
     assert.deepEqual(localClosures, ["local"], "stopping the shared connection does not readmit local sessions");
   } finally {
     await bridge.stop();
-    wss.close();
+    router.closeAll();
     await new Promise<void>((resolve) => httpServer.close(() => resolve()));
   }
 });
@@ -407,12 +386,12 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       res.end();
       return;
     }
-    if (req.method === "GET" && req.url?.startsWith("/api/internal/runtimes/deepseek-harness/bindings")) {
+    if (req.method === "GET" && req.url?.startsWith("/api/local/v1/runtimes/deepseek-harness/bindings")) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ bindings: [] }));
       return;
     }
-    if (req.method === "POST" && req.url === "/api/internal/runtimes/deepseek-harness/bindings") {
+    if (req.method === "POST" && req.url === "/api/local/v1/runtimes/deepseek-harness/bindings") {
       const body = await readJsonBody(req);
       bindingRequests.push(body);
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -429,7 +408,7 @@ test("LocalTurnSyncClient forwards local turns, suppresses loop-runtime echoes, 
       );
       return;
     }
-    if (req.method === "POST" && req.url === "/api/internal/runtimes/deepseek-harness/local-turns") {
+    if (req.method === "POST" && req.url === "/api/local/v1/runtimes/deepseek-harness/local-turns") {
       const body = await readJsonBody(req);
       localTurnRequests.push(body);
       const mode = (body.syncMode as string) || "synced";

@@ -20,7 +20,7 @@ import { delimiter, dirname, join, posix, resolve } from "node:path";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { gunzipSync } from "node:zlib";
+import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
 import {
   type ConfigStore,
@@ -191,7 +191,7 @@ export async function probeDaemonStatus(
   let response: Response;
   try {
     response = await fetchImpl(
-      `${normalizeDaemonBaseUrl(receipt.baseUrl)}/api/internal/runtimes/deepseek-harness/status`,
+      `${normalizeDaemonBaseUrl(receipt.baseUrl)}/api/local/v1/runtimes/deepseek-harness/status`,
       {
         method: "GET",
         redirect: "error",
@@ -275,15 +275,31 @@ function parseTarOctal(field: Buffer): number {
   return value;
 }
 
+function decompressDaemonArchive(archiveBytes: Buffer): Buffer {
+  if (
+    archiveBytes.length >= 4 &&
+    archiveBytes[0] === 0x28 &&
+    archiveBytes[1] === 0xb5 &&
+    archiveBytes[2] === 0x2f &&
+    archiveBytes[3] === 0xfd
+  ) {
+    return zstdDecompressSync(archiveBytes);
+  }
+  if (archiveBytes.length >= 2 && archiveBytes[0] === 0x1f && archiveBytes[1] === 0x8b) {
+    return gunzipSync(archiveBytes);
+  }
+  throw new Error("Unsupported daemon archive format (expected .tar.zst or .tar.gz)");
+}
+
 /**
- * Extracts `loop` (or `loop.exe`) from a `.tar.gz` archive in pure Node.js without
- * shelling out to system `tar`, preventing path traversal and symlink attacks.
+ * Extracts `loop` (or `loop.exe`) from a `.tar.zst` or `.tar.gz` archive in pure
+ * Node.js without shelling out to system `tar`, preventing path traversal and symlink attacks.
  */
-export function extractLoopBinaryFromTarGz(
+export function extractLoopBinaryFromArchive(
   archiveBytes: Buffer,
   expectedBinaryName: string = loopBinaryFilename(),
 ): Buffer {
-  const tarBytes = gunzipSync(archiveBytes);
+  const tarBytes = decompressDaemonArchive(archiveBytes);
   let offset = 0;
   let pendingLongName: string | null = null;
   let pendingPaxPath: string | null = null;
@@ -354,6 +370,9 @@ export function extractLoopBinaryFromTarGz(
 
   throw new Error(`Archive did not contain expected binary "${expectedBinaryName}"`);
 }
+
+/** Backward-compatible alias accepting both `.tar.zst` and `.tar.gz` archives. */
+export const extractLoopBinaryFromTarGz = extractLoopBinaryFromArchive;
 
 function isExecutableFile(filePath: string): boolean {
   if (!existsSync(filePath)) {
@@ -437,7 +456,7 @@ export function validateBundledDaemonManifest(raw: unknown): BundledDaemonManife
   for (const artifact of manifest.artifacts) {
     if (!artifact || !["darwin", "linux", "win32"].includes(artifact.platform) ||
         !["x64", "arm64"].includes(artifact.arch) || typeof artifact.version !== "string" || !artifact.version.trim() ||
-        typeof artifact.archive !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.gz$/.test(artifact.archive) ||
+        typeof artifact.archive !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.(?:gz|zst)$/.test(artifact.archive) ||
         typeof artifact.sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(artifact.sha256)) {
       throw new Error("Invalid bundled daemon artifact metadata");
     }
@@ -481,7 +500,7 @@ function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDi
   }
 
   const binaryName = loopBinaryFilename(platform);
-  const binaryBytes = extractLoopBinaryFromTarGz(archiveBytes, binaryName);
+  const binaryBytes = extractLoopBinaryFromArchive(archiveBytes, binaryName);
   const binDir = join(resolve(configDir), "bin");
   mkdirSync(binDir, { recursive: true, mode: 0o700 });
   const targetPath = join(binDir, binaryName);
@@ -769,6 +788,36 @@ export class DaemonManager {
       operation.assertCurrent();
       const daemonState = await this.ensureDaemonRunning(artifactHint, operation);
       operation.assertCurrent();
+      if (daemonState.status?.daemonCapabilities?.includes("local-http-api")) {
+        const response = await this.fetchImpl(
+          `${normalizeDaemonBaseUrl(daemonState.receipt.baseUrl)}/api/local/v1/auth/connect`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              "X-Loop-Control-Token": daemonState.receipt.controlToken,
+              "Content-Type": "application/json",
+              Accept: "application/json",
+            },
+            body: JSON.stringify({
+              serverUrl: params.serverUrl,
+              connectToken: params.connectToken,
+            }),
+            signal: AbortSignal.any([
+              operation.signal,
+              AbortSignal.timeout(30_000),
+            ]),
+          },
+        );
+        if (!response.ok) {
+          const errText = await response.text().catch(() => "");
+          throw new Error(
+            `Daemon machine connect failed (HTTP ${response.status})${errText ? `: ${errText}` : ""}`,
+          );
+        }
+        operation.assertCurrent();
+        return await this.ensureDaemonRunning(artifactHint, operation);
+      }
       const binaryPath = daemonState.binaryPath ?? (await this.ensureBinary(config, artifactHint, operation));
       operation.assertCurrent();
       const childEnv = sanitizeDaemonEnv(this.env, configDir);

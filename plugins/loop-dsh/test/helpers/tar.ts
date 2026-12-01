@@ -1,4 +1,4 @@
-import { gzipSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 
 export interface TarEntryInput {
   name: string;
@@ -14,7 +14,7 @@ function writeOctal(buf: Buffer, offset: number, length: number, value: number):
   buf[offset + length - 1] = 0;
 }
 
-export function buildTarGz(entries: TarEntryInput[]): Buffer {
+function buildTarBuffer(entries: TarEntryInput[]): Buffer {
   const blocks: Buffer[] = [];
 
   for (const entry of entries) {
@@ -58,5 +58,13 @@ export function buildTarGz(entries: TarEntryInput[]): Buffer {
 
   // Two zero blocks mark EOF.
   blocks.push(Buffer.alloc(1024, 0));
-  return gzipSync(Buffer.concat(blocks));
+  return Buffer.concat(blocks);
+}
+
+export function buildTarGz(entries: TarEntryInput[]): Buffer {
+  return gzipSync(buildTarBuffer(entries));
+}
+
+export function buildTarZst(entries: TarEntryInput[]): Buffer {
+  return zstdCompressSync(buildTarBuffer(entries));
 }
