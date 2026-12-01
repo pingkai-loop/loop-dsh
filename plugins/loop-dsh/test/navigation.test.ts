@@ -7,19 +7,30 @@ test("Loop navigation registers all targets but only Tasks in the sidebar, and d
   const entries: Array<Record<string, unknown>> = [];
   const cleanups: Array<() => unknown> = [];
   let activePanelId: string | null = "plugins";
+  let rule: unknown, opened: unknown;
   const ctx = {
     effect(setup: () => (() => unknown) | undefined) { const cleanup = setup(); if (cleanup) cleanups.push(cleanup); },
     locale: { register: () => () => {}, bind: () => (key: string) => key },
     slots: { inject: (_name: string, setup: () => unknown) => setup(), register: (options: object) => entries.push(options as Record<string, unknown>) },
     layout: { panelInfo: { getSnapshot: () => ({ activePanelId }), subscribe: () => () => {} }, selectPanel(id: string | null) { activePanelId = id; } },
     inputTriggers: { registerSource: () => () => {} }, sidebarRightTabs: { register: () => () => {} },
+    uiConversation: { userText: { register(value: unknown) { rule = value; return () => { rule = undefined; }; } } },
+    sidebarRight: { openResource(address: string) { opened = address; }, openTab(kind: string, options: unknown) { opened = { kind, options }; } },
     connection: { rpc: { call: async () => ({ ok: true, value: {} }) } },
   };
   apply(ctx as unknown as Parameters<typeof apply>[0]);
   assert.deepEqual(entries.filter(e => e.name === "sidebar.panellist").map(e => e.id), [loopPanelId(loopPages[0])]);
   assert.deepEqual(entries.filter(e => e.name === "main").map(e => e.key), loopPages.map(loopPanelId));
   assert.equal(entries.filter(e => e.name === "sidebar.panellist.actions").length, 1);
+  assert.ok(rule);
+  const reference = entries.find(e => e.key === "loop-resource")!;
+  const { openReference } = (reference.inject as (id: string) => { openReference(url: string): void })("session-one");
+  openReference("/mentions/user/person");
+  assert.equal(opened, "dsh-resource://file/session/session-one//mentions/user/person");
+  openReference("https://loop.test/w/ws/mentions/kb/one");
+  assert.deepEqual(opened, { kind: "browser", options: { params: { url: "https://loop.test/w/ws/mentions/kb/one" } } });
   cleanups.forEach(dispose => dispose());
+  assert.equal(rule, undefined);
   assert.equal(activePanelId, "plugins");
   activePanelId = loopPanelId(loopPages[1]);
   cleanups.forEach(dispose => dispose());

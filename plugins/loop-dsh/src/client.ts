@@ -1,4 +1,5 @@
-import { loopReferenceUrl } from "./resource-links.js";
+import { loopReferenceUrl, loopReferenceRule } from "./resource-links.js";
+import type { LoopReferenceNode } from "./resource-links.js";
 export { loopReferenceUrl } from "./resource-links.js";
 import { loopPages, loopPanelId, loopPageUrl, loopPageFrameName } from "./navigation.js";
 import type { LoopPage } from "./navigation.js";
@@ -90,6 +91,7 @@ type LocaleKey = keyof typeof en;
 type Call = <T>(endpoint: string, payload?: object, signal?: AbortSignal) => Promise<T>;
 interface PanelProps { t: (key: LocaleKey) => string; call: Call }
 interface ClientContext {
+  uiConversation: { userText: { register(rule: typeof loopReferenceRule): () => void } };
   inputTriggers: { registerSource(source: CatalogSource): () => void };
   effect(setup: () => (() => unknown) | undefined, label?: string): unknown;
   locale: { register(namespace: string, values: object): () => void; bind(namespace: string): (key: LocaleKey) => string };
@@ -98,8 +100,24 @@ interface ClientContext {
     register<P extends object>(options: object, component: (props: P) => ReactNode): unknown;
   };
   sidebarRightTabs: { register(definition: object): () => void };
+  sidebarRight: { openResource(address: string): unknown; openTab(kind: string, options: { params: { url: string } }): unknown };
   layout: { selectPanel(id: string | null): void; panelInfo: { getSnapshot(): { activePanelId: string | null }; subscribe(listener: () => void): () => void } };
   connection: { rpc: { call(channel: string, endpoint: string, payload: object, signal?: AbortSignal): Promise<{ ok: true; value: unknown } | { ok: false; error: { message: string } }> } };
+}
+
+export function LoopReferenceChip({ node, interactive, openReference }: { node: LoopReferenceNode; interactive: boolean; openReference(url: string): void }): ReactNode {
+  const { label, url, kind } = node.data;
+  const people = kind === "agent" || kind === "member" || kind === "user";
+  const style: CSSProperties = { display: "inline-flex", alignItems: "baseline", gap: 4, maxWidth: "100%",
+    padding: "1px 6px", borderRadius: 5, font: "inherit", color: "var(--dsw-alias-label-primary,inherit)",
+    background: "var(--dsw-alias-interactive-bg-hover,#8882)", border: 0, cursor: interactive ? "pointer" : undefined, textDecoration: "none", overflowWrap: "anywhere" };
+  const props = { style, title: `Loop · ${label}`, "data-loop-reference": kind };
+  const contents = [h("span", { key: "icon", "aria-hidden": true, style: { opacity: .65 } }, people ? "@" : "↗"), people ? label.replace(/^@/, "") : label];
+  return interactive ? h("button", { ...props, type: "button", onClick: (event: import("react").MouseEvent<HTMLButtonElement>) => {
+    if (event.detail > 1 || (event.detail !== 0 && event.currentTarget.ownerDocument.getSelection()?.isCollapsed === false)) return;
+    openReference(url);
+  } }, ...contents)
+    : h("span", props, ...contents);
 }
 
 const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", padding: 8, margin: "6px 0 12px", font: "inherit", color: "inherit", background: "transparent", border: "1px solid #8886", borderRadius: 6 };
@@ -475,11 +493,19 @@ export function createCatalogSource(kind: "agents" | "knowledge", call: Call): C
   };
 }
 
-export const inject = ["slots", "locale", "connection", "sidebarRightTabs", "inputTriggers", "layout"];
+export const inject = ["slots", "locale", "connection", "sidebarRightTabs", "sidebarRight", "inputTriggers", "layout", "uiConversation"];
 export function apply(ctx: ClientContext): void {
   const namespace = "loopDsh.connection";
   ctx.effect(() => ctx.locale.register(namespace, { en, zh }), "loop-dsh: dictionaries");
   const t = ctx.locale.bind(namespace);
+  ctx.effect(() => ctx.uiConversation.userText.register(loopReferenceRule), "loop-dsh: readable sent references");
+  ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
+    name: "conversation.user.text.node", key: loopReferenceRule.id, priority: 100,
+    inject: (sessionId: string) => ({ openReference: (url: string) => {
+      if (url.startsWith("/mentions/")) ctx.sidebarRight.openResource(`dsh-resource://file/session/${encodeURIComponent(sessionId)}/${url.split("/").map(encodeURIComponent).join("/")}`);
+      else ctx.sidebarRight.openTab("browser", { params: { url } });
+    } }),
+  }, LoopReferenceChip));
   const call: Call = async <T>(endpoint: string, payload: object = {}, signal?: AbortSignal) => {
     const result = await ctx.connection.rpc.call("/loop-dsh", endpoint, payload, signal);
     if (!result.ok) throw new Error(result.error.message);

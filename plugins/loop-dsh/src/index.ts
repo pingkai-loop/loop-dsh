@@ -57,6 +57,10 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
   void service.start();
 
+  ctx.inject?.(["workspaceRegistry"], () => {
+    void service.restoreWorkspaceMemberships().catch(error => console.warn(`[loop-dsh] Workspace placement: ${error}`));
+  });
+
   ctx.inject?.(["piAiProviders"], modelContext => {
     const dispose = service.attachModelCatalog(modelContext);
     modelContext.effect?.(() => dispose, "loop-dsh: Loop model catalog");

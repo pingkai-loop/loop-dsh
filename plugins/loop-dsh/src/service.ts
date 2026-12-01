@@ -1,4 +1,4 @@
-import { localWorkspace, resolveIncomingConversation } from "./workspace-routing.js";
+import { localWorkspace, resolveIncomingConversation, restoreWorkspaceMemberships } from "./workspace-routing.js";
 import { LoopModelCatalog } from "./model-catalog.js";
 import {
   ConfigStore,
@@ -219,7 +219,7 @@ export class LoopDshService {
         void this.modelCatalog?.refresh();
         if (connected) {
           void this.localSessions?.reconcile();
-          void this.localTurnSync?.listBindings(this.configStore.read().binding?.agentId).catch(() => {});
+          void this.restoreWorkspaceMemberships().catch(error => console.warn(`[loop-dsh] Workspace placement: ${error}`));
         }
         else void this.localSessions?.reset();
       },
@@ -263,6 +263,27 @@ export class LoopDshService {
 
   configure(patch: ConfigureLoopDshPatch): LoopDshConfig {
     return this.configStore.configure(patch);
+  }
+
+  /** Both daemon welcome and the host workspace service becoming ready can
+   * finish startup; neither is assumed to precede the other. */
+  async restoreWorkspaceMemberships(): Promise<void> {
+    if (!this.cordisContext?.get?.("workspaceRegistry") || !this.runtimeBridge.isConnected) return;
+    const config = this.configStore.read();
+    const original = config.binding;
+    if (!original || config.enabled === false) return;
+    const assertCurrent = () => {
+      const current = this.configStore.read();
+      if (this.disposed || !this.runtimeBridge.isConnected || current.enabled === false ||
+        current.connectionGeneration !== config.connectionGeneration || JSON.stringify(current.binding) !== JSON.stringify(original)) {
+        throw new Error("Loop connection changed while restoring workspace placement");
+      }
+    };
+    const bindings = await this.localTurnSync.listBindings(original.agentId);
+    assertCurrent();
+    await restoreWorkspaceMemberships(this.cordisContext, bindings.filter(b =>
+      b.agentId === original.agentId && b.syncServerUrl === original.serverUrl && b.syncWorkspaceId === original.workspaceId &&
+      b.syncOwnerMemberId === original.ownerMemberId && b.syncMode !== "local_only" && config.sessionSyncModes[b.dshSessionId] !== "local_only"), assertCurrent);
   }
 
   attachModelCatalog(ctx: CordisLikeContext): () => void {
