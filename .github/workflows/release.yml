@@ -11,7 +11,7 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-node@v6
@@ -34,9 +34,17 @@ jobs:
       - run: npm run bootstrap
       - run: npm run check
       - run: npm test
+      - name: Download pinned Daemon archives from the staged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/loop-daemon"
+          cp "docs/releases/$RELEASE_TAG-daemon.json" "$RUNNER_TEMP/loop-daemon/manifest.json"
+          gh release download "$RELEASE_TAG" --pattern 'loop_*.tar.gz' --dir "$RUNNER_TEMP/loop-daemon"
       - name: Build installation archive
         run: |
-          node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package"
+          node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json"
           mkdir -p dist
           npm pack "$RUNNER_TEMP/loop-release-package" --pack-destination dist --json > "$RUNNER_TEMP/loop-pack.json"
           node --input-type=module <<'JS'
@@ -51,4 +59,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release create "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 --verify-tag --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
+          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 --clobber
+          gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
