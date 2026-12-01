@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -47,7 +47,8 @@ function fixture() {
       LOOP_DSH_MCP_URL: "http://127.0.0.1:12345/mcp", LOOP_DSH_MCP_TOKEN: "session-mcp-secret",
       LOOP_DSH_MODEL_BASE_URL: "http://127.0.0.1:12346/v1", LOOP_DSH_MODEL_API_KEY: "session-model-secret",
       LOOP_DSH_MODEL_WIRE_API: "openai", LOOP_DSH_MODEL_ID: "loop/deepseek-v4-pro",
-      LOOP_EXEC_BASE_URL: "http://127.0.0.1:12347", LOOP_EXEC_TOKEN_FILE: "/private/session-a-token",
+      LOOP_EXEC_BASE_URL: "http://127.0.0.1:12347/api/internal/exec/servers/srv_1/agents/agt_1",
+      LOOP_EXEC_TOKEN_FILE: "/private/session-a-token",
     },
   };
   return { agent, request, prompts, providers, tools, listeners, agents, services, plugins };
@@ -132,15 +133,11 @@ test("anthropic binding uses x-api-key and cleanup preserves a later user model 
 });
 
 test("partial session setup rolls back prompts and MCP without accepting missing tools", async () => {
-  for (const failure of ["missing-mcp", "remote-mcp", "invalid-args", "unsupported-model"] as const) {
+  for (const failure of ["missing-mcp", "remote-mcp", "missing-mcp-token", "unsupported-model"] as const) {
     const f = fixture();
     if (failure === "missing-mcp") delete f.request.loopEnv.LOOP_DSH_MCP_URL;
     if (failure === "remote-mcp") f.request.loopEnv.LOOP_DSH_MCP_URL = "https://not-local.example/mcp";
-    if (failure === "invalid-args") {
-      delete f.request.loopEnv.LOOP_DSH_MCP_URL;
-      f.request.loopEnv.LOOP_DSH_MCP_COMMAND = "loop";
-      f.request.loopEnv.LOOP_DSH_MCP_ARGS = '{"not":"an array"}';
-    }
+    if (failure === "missing-mcp-token") delete f.request.loopEnv.LOOP_DSH_MCP_TOKEN;
     if (failure === "unsupported-model") f.request.loopEnv.LOOP_DSH_MODEL_WIRE_API = "unsupported";
     await assert.rejects(configureHostSessionServices(f.agent, f.request, { loadMcpPlugin }));
     assert.equal(f.prompts.size + f.providers.size + f.tools.size + f.listeners.size, 0, failure);
@@ -148,107 +145,131 @@ test("partial session setup rolls back prompts and MCP without accepting missing
   }
 });
 
-test("stdio MCP accepts the daemon's null empty args and receives only session exec credentials", async () => {
+test("loop_exec calls daemon HTTP directly for help, schemas, structured actions, and replay headers", async () => {
   const f = fixture();
-  delete f.request.loopEnv.LOOP_DSH_MCP_URL;
-  f.request.loopEnv.LOOP_DSH_MCP_COMMAND = "loop-mcp";
-  f.request.loopEnv.LOOP_DSH_MCP_ARGS = "null";
-  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
-  try {
-    const config = f.plugins[0].config;
-    assert.equal(config.transport, "stdio");
-    assert.deepEqual(config.args, []);
-    assert.equal(config.env.LOOP_EXEC_TOKEN_FILE, "/private/session-a-token");
-    assert.equal(config.env.LOOP_DSH_MODEL_API_KEY, undefined);
-    assert.equal(config.env.LOOP_DSH_MCP_TOKEN, undefined);
-  } finally { await release(); }
-});
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-exec-http-"));
+  const tokenFile = join(root, "exec.token");
+  writeFileSync(tokenFile, "session-exec-token-v1\n");
+  f.request.loopEnv.LOOP_EXEC_TOKEN_FILE = tokenFile;
 
-test("loop_exec runs literal argv with isolated credentials and keeps nonzero exit status", async () => {
-  const f = fixture();
-  const root = mkdtempSync(join(tmpdir(), "loop-dsh-exec-contract-"));
-  const prior = process.env.OPENAI_API_KEY;
-  const priorLoop = process.env.LOOP_EXEC_PARENT_SECRET;
-  process.env.OPENAI_API_KEY = "ambient-provider-secret";
-  process.env.LOOP_EXEC_PARENT_SECRET = "ambient-loop-secret";
-  f.request.workDir = root;
-  f.request.loopBinaryPath = process.execPath;
-  writeFileSync(join(root, "exec"), 'console.log(JSON.stringify({ argv: process.argv.slice(2), env: process.env, cwd: process.cwd() })); if (process.argv[2] === "fail") { console.error("expected failure"); process.exitCode = 7; }');
-  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
+  const calls: Array<{ method: string; url: string; headers: Record<string, string>; body?: string }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = Object.fromEntries(new Headers(init?.headers).entries());
+    const body = typeof init?.body === "string" ? init.body : undefined;
+    calls.push({ method: init?.method ?? "GET", url, headers, body });
+
+    if (url.includes("/help")) {
+      const parsed = new URL(url);
+      if (parsed.searchParams.get("mode") === "input-schema") {
+        return new Response(JSON.stringify({ type: "object", properties: { title: { type: "string" } } }), { status: 200 });
+      }
+      return new Response(`help:${parsed.searchParams.get("domain") ?? "root"}:${parsed.searchParams.get("action") ?? ""}`, { status: 200 });
+    }
+    if (url.endsWith("/fail/now")) {
+      return new Response(JSON.stringify({ error: { code: "upstream_failure", problem: "expected failure" } }), { status: 502 });
+    }
+    return new Response(JSON.stringify({ ok: true, url, body: body ? JSON.parse(body) : null }), { status: 200 });
+  };
+
+  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin, fetchImpl });
   try {
     const tool = f.tools.get("loop_exec");
-    const argv = ["workspace", "list", '{"kind":"agents"}', "$(not-a-command)", "two words", "; touch nope"];
     // Later mutation of the caller's request must not change this session's capability.
     f.request.loopEnv.LOOP_EXEC_TOKEN_FILE = "/wrong/session-token";
-    const result = await tool.execute({ argv }, { signal: new AbortController().signal });
-    assert.equal(result.exitCode, 0);
-    const observed = JSON.parse(result.stdout);
-    assert.deepEqual(observed.argv, argv);
-    assert.equal(observed.cwd, realpathSync(root));
-    assert.equal(observed.env.LOOP_EXEC_TOKEN_FILE, "/private/session-a-token");
-    assert.equal(observed.env.OPENAI_API_KEY, undefined);
-    assert.equal(observed.env.LOOP_EXEC_PARENT_SECRET, undefined);
-    assert.equal(observed.env.LOOP_DSH_MODEL_API_KEY, undefined);
-    assert.equal(observed.env.LOOP_DSH_MCP_TOKEN, undefined);
-    assert.equal(existsSync(join(root, "nope")), false);
-    const input = { kind: "humans", query: '中文 "quoted" $(not-a-command)', nested: { members: [{ userId: "user-1" }] } };
+
+    const rootHelp = await tool.execute({ argv: ["--help"] }, { signal: new AbortController().signal });
+    assert.equal(rootHelp.exitCode, 0);
+    assert.equal(rootHelp.stdout, "help:root:");
+    assert.equal(calls[0].headers.authorization, "Bearer session-exec-token-v1");
+
+    const schemaRes = await tool.execute({ argv: ["task", "create", "--input-schema"] }, { signal: new AbortController().signal });
+    assert.equal(schemaRes.exitCode, 0);
+    assert.equal(JSON.parse(schemaRes.stdout).type, "object");
+
+    // Token rotation on disk is picked up without restarting the session.
+    writeFileSync(tokenFile, "session-exec-token-v2");
+    const input = { kind: "humans", requestId: "req-123", query: '中文 "quoted" $(not-a-command)' };
     const structured = await tool.execute({ argv: ["workspace", "list"], input }, { signal: new AbortController().signal });
     assert.equal(structured.exitCode, 0);
-    assert.deepEqual(JSON.parse(structured.stdout).argv, ["workspace", "list", JSON.stringify(input)]);
-    assert.deepEqual(argv, observed.argv, "request serialization must not mutate argv");
+    const lastCall = calls[calls.length - 1];
+    assert.equal(lastCall.method, "POST");
+    assert.equal(lastCall.url, `${f.request.loopEnv.LOOP_EXEC_BASE_URL}/workspace/list`);
+    assert.equal(lastCall.headers.authorization, "Bearer session-exec-token-v2");
+    assert.equal(lastCall.headers["idempotency-key"], "req-123");
+    assert.equal(lastCall.headers["x-request-id"], "req-123");
+    assert.deepEqual(JSON.parse(lastCall.body!), input);
+
     await assert.rejects(tool.execute({ argv: ["workspace", "list", "{}"], input }, { signal: new AbortController().signal }), /only the command group/);
     await assert.rejects(tool.execute({ argv: ["workspace", "list"], input: [] }, { signal: new AbortController().signal }), /JSON request object/);
-    const failed = await tool.execute({ argv: ["fail"] }, { signal: new AbortController().signal });
+
+    const failed = await tool.execute({ argv: ["fail", "now"] }, { signal: new AbortController().signal });
     assert.equal(failed.exitCode, 7);
     assert.match(failed.stderr, /expected failure/);
+
     const future = await tool.execute({ argv: ["future-capability", "execute"], input }, { signal: new AbortController().signal });
     assert.equal(future.exitCode, 0, "a prior rejection must not disable unrelated native actions");
-    assert.deepEqual(JSON.parse(future.stdout).argv, ["future-capability", "execute", JSON.stringify(input)], "the plugin must forward an unknown action and opaque request without a business allowlist");
+    assert.equal(JSON.parse(future.stdout).url.endsWith("/future-capability/execute"), true);
+
     await assert.rejects(tool.execute({ argv: ["nul\0arg"] }, { signal: new AbortController().signal }), /literal string/);
     await release();
     await assert.rejects(tool.execute({ argv: [] }, { signal: new AbortController().signal }), /detached/);
   } finally {
     await release();
-    if (prior === undefined) delete process.env.OPENAI_API_KEY; else process.env.OPENAI_API_KEY = prior;
-    if (priorLoop === undefined) delete process.env.LOOP_EXEC_PARENT_SECRET; else process.env.LOOP_EXEC_PARENT_SECRET = priorLoop;
     rmSync(root, { recursive: true, force: true });
   }
 });
 
-test("detaching session services cancels an in-flight loop_exec process", async () => {
+test("detaching session services aborts an in-flight loop_exec HTTP request", async () => {
   const f = fixture();
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-exec-cancel-"));
-  f.request.workDir = root;
-  f.request.loopBinaryPath = process.execPath;
-  writeFileSync(join(root, "exec"), 'require("node:fs").writeFileSync("started", String(process.pid)); setInterval(() => {}, 1000);');
-  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
+  const tokenFile = join(root, "exec.token");
+  writeFileSync(tokenFile, "session-exec-token");
+  f.request.loopEnv.LOOP_EXEC_TOKEN_FILE = tokenFile;
+
+  let started!: () => void;
+  const startedPromise = new Promise<void>(resolve => { started = resolve; });
+  const fetchImpl: typeof fetch = (_input, init) => new Promise((_resolve, reject) => {
+    started();
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason ?? new Error("aborted")));
+  });
+
+  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin, fetchImpl });
   try {
-    const pending = f.tools.get("loop_exec").execute({ argv: [] }, { signal: new AbortController().signal });
+    const pending = f.tools.get("loop_exec").execute({ argv: ["workspace", "info"] }, { signal: new AbortController().signal });
     const rejected = assert.rejects(pending, /detached/);
-    const deadline = Date.now() + 3_000;
-    while (!existsSync(join(root, "started"))) {
-      assert.ok(Date.now() < deadline, "child process did not start");
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
+    await startedPromise;
     await release();
     await rejected;
-  } finally { await release(); rmSync(root, { recursive: true, force: true }); }
+  } finally {
+    await release();
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
-test("loop_exec carries only its current turn epoch and never reuses a stale or ambient identity", async () => {
+test("loop_exec sends X-Loop-Execution-ID for only its current turn epoch", async () => {
   const f = fixture();
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-exec-epoch-"));
-  f.request.workDir = root; f.request.loopBinaryPath = process.execPath;
+  const tokenFile = join(root, "exec.token");
+  writeFileSync(tokenFile, "session-exec-token");
+  f.request.loopEnv.LOOP_EXEC_TOKEN_FILE = tokenFile;
   f.request.loopEnv.LOOP_EXEC_EXECUTION_ID = "stale-launch-epoch";
-  writeFileSync(join(root, "exec"), 'console.log(JSON.stringify({ epoch: process.env.LOOP_EXEC_EXECUTION_ID ?? null }));');
-  let available = true; const changes: Array<{ phase: string; turnId: string; executionId?: string }> = [];
+
+  const fetchImpl: typeof fetch = async (_input, init) => {
+    const headers = new Headers(init?.headers);
+    return new Response(JSON.stringify({ epoch: headers.get("x-loop-execution-id") }), { status: 200 });
+  };
+
+  let available = true;
+  const changes: Array<{ phase: string; turnId: string; executionId?: string }> = [];
   f.request.updateExecutionTurn = async change => {
     changes.push(change);
     if (!available) throw new Error("daemon offline");
     return change.phase === "start" ? { executionId: `own-${change.turnId}` } : {};
   };
-  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
-  const execute = async () => JSON.parse((await f.tools.get("loop_exec").execute({ argv: [] }, { signal: new AbortController().signal })).stdout).epoch;
+
+  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin, fetchImpl });
+  const execute = async () => JSON.parse((await f.tools.get("loop_exec").execute({ argv: ["workspace", "info"] }, { signal: new AbortController().signal })).stdout).epoch;
   const event = (type: string, turn: number) => f.listeners.get("session/event")!(f.agent.session, { type, data: { turn } });
   try {
     assert.equal(await execute(), null);

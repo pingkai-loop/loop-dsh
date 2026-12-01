@@ -152,7 +152,7 @@ export class LoopDshService {
           if (!matches) return false;
           const running = await this.daemonManager.inspectRunningDaemon();
           if (!running || running.receipt.instanceId !== this.runtimeBridge.currentDaemonInstanceId || current !== identity()) return false;
-          const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings/replies/validate`, {
+          const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/bindings/replies/validate`, {
             method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
             headers: { "X-Loop-Control-Token": running.receipt.controlToken, "Content-Type": "application/json" },
             body: JSON.stringify({ serverUrl: request.serverUrl, workspaceId: request.workspaceId, agentId: request.agentId,
@@ -168,7 +168,7 @@ export class LoopDshService {
           if (!request.serverUrl || !request.workspaceId) throw new Error("Loop Daemon does not provide execution identity metadata; upgrade the daemon");
           const running = await this.daemonManager.inspectRunningDaemon();
           if (!running || running.receipt.instanceId !== this.runtimeBridge.currentDaemonInstanceId) throw new Error("Loop Daemon attachment changed");
-          const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/sessions/turn`, {
+          const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/turn`, {
             method: "POST", redirect: "error",
             headers: { "X-Loop-Control-Token": running.receipt.controlToken, "Content-Type": "application/json" },
             body: JSON.stringify({ serverUrl: request.serverUrl, workspaceId: request.workspaceId, agentId: request.agentId, ...change }),
@@ -406,7 +406,7 @@ export class LoopDshService {
     const generation = this.configStore.read().connectionGeneration;
     const running = await this.daemonManager.inspectRunningDaemon();
     if (!running || running.receipt.instanceId !== this.runtimeBridge.currentDaemonInstanceId) throw new Error("Loop daemon connection changed; reconnect Loop");
-    const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/internal/runtimes/deepseek-harness/catalog?${new URLSearchParams({ kind, query, cursor })}`, {
+    const response = await this.fetchImpl(`${running.receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/catalog?${new URLSearchParams({ kind, query, cursor })}`, {
       redirect: "error", headers: { "X-Loop-Control-Token": running.receipt.controlToken },
       signal: AbortSignal.any([AbortSignal.timeout(12_000), ...(signal ? [signal] : [])]),
     });

@@ -1,8 +1,7 @@
 import { loopGuides } from "./capability-guide.js";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 
 import type { DshAgentHandle, SessionOpenRequest } from "./runtime-bridge.js";
 import { createLocalExecutionEpoch } from "./local-execution-epochs.js";
@@ -19,9 +18,10 @@ interface HostServices {
 export async function configureHostSessionServices(
   agent: DshAgentHandle,
   request: SessionOpenRequest,
-  options: { loadMcpPlugin?: () => Promise<unknown> } = {},
+  options: { loadMcpPlugin?: () => Promise<unknown>; fetchImpl?: typeof fetch } = {},
 ): Promise<Dispose> {
   const ctx = agent.ctx as unknown as HostServices;
+  const fetchImpl = options.fetchImpl ?? fetch;
   const disposers: Dispose[] = [];
   const lifetime = new AbortController();
   const executions = new Set<Promise<unknown>>();
@@ -50,32 +50,20 @@ export async function configureHostSessionServices(
     }
 
     const env = { ...request.loopEnv };
-    if (env.LOOP_DSH_MCP_URL || env.LOOP_DSH_MCP_COMMAND) {
-      // Resolve the host's public peer package only when opening a real session.
+    if (env.LOOP_DSH_MCP_URL) {
+      assertLoopbackURL(env.LOOP_DSH_MCP_URL, "Loop MCP");
+      if (!env.LOOP_DSH_MCP_TOKEN) throw new Error("Loop MCP credential is missing");
       const moduleName = "@deepseek-ai/dsh-mcp-client";
       const mcp = await (options.loadMcpPlugin?.() ?? import(moduleName));
-      const args: unknown = env.LOOP_DSH_MCP_URL ? [] : JSON.parse(env.LOOP_DSH_MCP_ARGS || "[]") ?? [];
-      if (!Array.isArray(args) || args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("Loop MCP arguments must be literal strings");
-      const config = env.LOOP_DSH_MCP_URL
-        ? {
-          transport: "streamable-http", serverName: "loop", url: env.LOOP_DSH_MCP_URL,
-          headers: { Authorization: `Bearer ${env.LOOP_DSH_MCP_TOKEN}`, "X-Loop-Host-Session-ID": request.sessionId },
-          failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
-        }
-        : {
-          transport: "stdio", serverName: "loop", command: env.LOOP_DSH_MCP_COMMAND,
-          args,
-          env: execEnvironment(env), cwd: request.workDir || agent.session.header?.cwd || process.cwd(),
-          failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
-        };
-      if (env.LOOP_DSH_MCP_URL) {
-        assertLoopbackURL(env.LOOP_DSH_MCP_URL, "Loop MCP");
-        if (!env.LOOP_DSH_MCP_TOKEN) throw new Error("Loop MCP credential is missing");
-      }
+      const config = {
+        transport: "streamable-http", serverName: "loop", url: env.LOOP_DSH_MCP_URL,
+        headers: { Authorization: `Bearer ${env.LOOP_DSH_MCP_TOKEN}`, "X-Loop-Host-Session-ID": request.sessionId },
+        failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
+      };
       const fiber = await ctx.plugin(mcp, config);
       disposers.push(() => fiber.dispose());
     } else {
-      throw new Error("Loop MCP configuration is missing; refusing an attached session without Loop tools");
+      throw new Error("Loop MCP HTTP configuration is missing; refusing an attached session without Loop tools");
     }
 
     const baseURL = env.LOOP_DSH_MODEL_BASE_URL;
@@ -115,10 +103,12 @@ export async function configureHostSessionServices(
       });
     }
 
-    if (env.LOOP_EXEC_BASE_URL && env.LOOP_EXEC_TOKEN_FILE) {
-      assertLoopbackURL(env.LOOP_EXEC_BASE_URL, "Loop Exec");
+    if (env.LOOP_EXEC_BASE_URL && (env.LOOP_EXEC_TOKEN_FILE || env.LOOP_EXEC_BEARER_TOKEN)) {
+      const execBaseURL = env.LOOP_EXEC_BASE_URL.replace(/\/+$/, "");
+      assertLoopbackURL(execBaseURL, "Loop Exec");
+      const tokenFile = env.LOOP_EXEC_TOKEN_FILE;
+      const inlineToken = env.LOOP_EXEC_BEARER_TOKEN;
       const tools = ctx.get("tools");
-      const binary = request.loopBinaryPath || join(homedir(), ".loop", "bin", process.platform === "win32" ? "loop.exe" : "loop");
       disposers.push(prompt.section({ name: "loop-tool-interface", order: 620, interpolate: false, text:
         "Loop manages remote workspace projects, tasks, schedules, knowledge, Agents, people and conversations through loop_exec and on-demand MCP tools. Local files, schedules, goals and subagents belong to DSH; their lookup results do not establish Loop resource state or absence. Discover resources through their owning domain: project, kb, workspace and others expose help/schema as needed. DSH list_agents describes local subagents, not Loop Agents. loop_guide offers optional capability guidance. Choose your workflow; unrelated local tasks need no Loop discovery."
       }));
@@ -152,31 +142,103 @@ export async function configureHostSessionServices(
           const argv = (value as { argv?: unknown } | null)?.argv;
           if (!Array.isArray(argv) || argv.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("argv must contain literal string arguments");
           const input = (value as { input?: unknown } | null)?.input;
-          const args = [...argv];
           if (input !== undefined) {
             if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("input must be a JSON request object");
             if (argv.length !== 2 || argv.some(arg => !/^[a-z][a-z0-9-]*$/.test(arg))) throw new Error("With input, argv must contain only the command group and action; do not supply a second JSON request or schema flags");
-            args.push(JSON.stringify(input));
           }
-          const executionId = await executionEpoch?.current(signal);
-          signal.throwIfAborted();
-          const childEnv = execEnvironment(env);
-          // The host never accepts a model-supplied execution identity or keeps
-          // one in process.env. This tool captures only its own live DSH turn.
-          delete childEnv.LOOP_EXEC_EXECUTION_ID;
-          if (executionId) childEnv.LOOP_EXEC_EXECUTION_ID = executionId;
-          const task = new Promise((resolve, reject) => {
-            execFile(binary, ["exec", ...args], {
-              cwd: request.workDir || agent.session.header?.cwd,
-              env: childEnv, signal, maxBuffer: 4 * 1024 * 1024,
-            }, (error, stdout, stderr) => {
-              if (signal.aborted) return reject(signal.reason);
-              if (error && typeof error.code !== "number") return reject(new Error("Could not execute the configured Loop CLI", { cause: error }));
-              resolve({ exitCode: error?.code ?? 0, stdout, stderr });
+
+          const task = (async () => {
+            const token = inlineToken?.trim() || await readExecToken(tokenFile);
+            if (!token) throw new Error("Loop Exec credential is unavailable");
+            signal.throwIfAborted();
+
+            const helpRequest = parseExecHelpArgs(argv, input);
+            if (helpRequest) {
+              const url = new URL(`${execBaseURL}/help`);
+              if (helpRequest.domain) url.searchParams.set("domain", helpRequest.domain);
+              if (helpRequest.action) url.searchParams.set("action", helpRequest.action);
+              if (helpRequest.mode) url.searchParams.set("mode", helpRequest.mode);
+              const response = await fetchImpl(url.toString(), {
+                method: "GET",
+                redirect: "error",
+                headers: { Authorization: `Bearer ${token}` },
+                signal,
+              });
+              const body = await response.text();
+              if (!response.ok) {
+                return { exitCode: classifyExecHttpErrorExitCode(response.status, body), stdout: "", stderr: body };
+              }
+              return { exitCode: 0, stdout: body, stderr: "" };
+            }
+
+            if (argv.length < 2 || argv.length > 3) {
+              return formatValidationExecError("usage: loop exec <domain> <action> [<json>]");
+            }
+            const [domain, action] = argv;
+            if (argv.length === 3 && argv[2].trim().startsWith("--")) {
+              return formatValidationExecError("unknown option");
+            }
+
+            let rawBody = "{}";
+            let parsedPayload: Record<string, unknown> | undefined;
+            if (input !== undefined) {
+              rawBody = JSON.stringify(input);
+              parsedPayload = input as Record<string, unknown>;
+            } else if (argv.length === 3) {
+              rawBody = argv[2].trim();
+              if (!rawBody) {
+                return formatValidationExecError("input-json must be one JSON value");
+              }
+              try {
+                const decoded = JSON.parse(rawBody);
+                if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+                  parsedPayload = decoded as Record<string, unknown>;
+                }
+              } catch {
+                return formatValidationExecError("input-json must be valid JSON");
+              }
+            }
+
+            const executionId = await executionEpoch?.current(signal);
+            signal.throwIfAborted();
+
+            const headers: Record<string, string> = {
+              Authorization: `Bearer ${token}`,
+              "Content-Type": "application/json",
+            };
+            if (executionId) {
+              headers["X-Loop-Execution-ID"] = executionId;
+            }
+            const replayKey = extractReplayKey(parsedPayload);
+            if (replayKey) {
+              headers["Idempotency-Key"] = replayKey;
+              headers["X-Request-ID"] = replayKey;
+            }
+
+            const endpoint = `${execBaseURL}/${encodeURIComponent(domain)}/${encodeURIComponent(action)}`;
+            const response = await fetchImpl(endpoint, {
+              method: "POST",
+              redirect: "error",
+              headers,
+              body: rawBody,
+              signal,
             });
-          });
+            const body = await response.text();
+            if (!response.ok) {
+              return { exitCode: classifyExecHttpErrorExitCode(response.status, body), stdout: "", stderr: body };
+            }
+            return { exitCode: 0, stdout: body, stderr: "" };
+          })();
+
           executions.add(task);
-          try { return await task; } finally { executions.delete(task); }
+          try {
+            return await task;
+          } catch (error) {
+            if (signal.aborted) throw signal.reason;
+            throw error;
+          } finally {
+            executions.delete(task);
+          }
         },
       }));
     }
@@ -187,15 +249,77 @@ export async function configureHostSessionServices(
   }
 }
 
-function execEnvironment(loopEnv: Record<string, string>): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {};
-  for (const [key, value] of Object.entries(process.env)) {
-    if (["PATH", "HOME", "USERPROFILE", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR", "LANG", "SHELL"].includes(key) || key.startsWith("LC_")) env[key] = value;
+async function readExecToken(tokenFile: string | undefined): Promise<string> {
+  if (!tokenFile || !isAbsolute(tokenFile)) return "";
+  const raw = await readFile(tokenFile, "utf8");
+  return raw.trim();
+}
+
+function parseExecHelpArgs(
+  argv: string[],
+  input: unknown,
+): { domain?: string; action?: string; mode?: string } | null {
+  if (input !== undefined) return null;
+  if (argv.length === 0 || (argv.length === 1 && argv[0] === "--help")) {
+    return { mode: "help" };
   }
-  for (const [key, value] of Object.entries(loopEnv)) {
-    if (key.startsWith("LOOP_EXEC_") || key === "PATH" || key === "LOOP_CONFIG_DIR") env[key] = value;
+  if (argv.length === 1 && argv[0] === "--error-schema") {
+    return { mode: "error-schema" };
   }
-  return env;
+  if (argv.length === 2 && argv[1] === "--help") {
+    return { domain: argv[0], mode: "help" };
+  }
+  if (argv.length === 3 && argv[2] === "--help") {
+    return { domain: argv[0], action: argv[1], mode: "help" };
+  }
+  if (argv.length === 3 && argv[2] === "--input-schema") {
+    return { domain: argv[0], action: argv[1], mode: "input-schema" };
+  }
+  if (argv.length === 3 && argv[2] === "--output-schema") {
+    return { domain: argv[0], action: argv[1], mode: "output-schema" };
+  }
+  return null;
+}
+
+function extractReplayKey(payload: Record<string, unknown> | undefined): string {
+  if (!payload) return "";
+  for (const field of ["idempotencyKey", "requestId"]) {
+    const value = payload[field];
+    if (typeof value === "string" && value.trim()) {
+      return value.trim();
+    }
+  }
+  return "";
+}
+
+function formatValidationExecError(problem: string): { exitCode: number; stdout: string; stderr: string } {
+  return {
+    exitCode: 2,
+    stdout: "",
+    stderr: JSON.stringify({ error: { code: "validation", problem } }),
+  };
+}
+
+function classifyExecHttpErrorExitCode(status: number, body: string): number {
+  try {
+    const parsed = JSON.parse(body) as { error?: { code?: string } };
+    switch (parsed?.error?.code) {
+      case "validation": return 2;
+      case "permission_denied": return 3;
+      case "not_found": return 4;
+      case "conflict": return 5;
+      case "rate_limited": return 6;
+      case "upstream_failure": return 7;
+    }
+  } catch {
+    // Fall back to HTTP status mapping.
+  }
+  if (status === 400 || status === 422) return 2;
+  if (status === 401 || status === 403) return 3;
+  if (status === 404) return 4;
+  if (status === 409) return 5;
+  if (status === 429) return 6;
+  return 1;
 }
 
 function assertLoopbackURL(value: string, label: string): void {

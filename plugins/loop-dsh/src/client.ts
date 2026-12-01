@@ -13,6 +13,7 @@ export const en = {
   title: "Loop", description: "Connect this DeepSeek Harness to your Loop workspace.",
   server: "Loop server", login: "Sign in to Loop", disconnect: "Disconnect",
   reconnect: "Reconnect", cancel: "Cancel sign-in", continue: "Continue authorization in browser",
+  copyLink: "Copy sign-in link", copied: "Copied",
   popup: "If the browser did not open, use the authorization link below.", loading: "Loading…",
   starting: "Preparing sign-in…", authorizing: "Waiting for browser authorization…", connecting: "Connecting to Loop…",
   connected: "Connected", disconnected: "Not connected", daemonReady: "Waiting for the DSH runtime",
@@ -52,6 +53,7 @@ export const zh: Record<keyof typeof en, string> = {
   title: "Loop", description: "将此 DeepSeek Harness 连接到你的 Loop 工作区。",
   server: "Loop 服务地址", login: "登录 Loop", disconnect: "断开连接",
   reconnect: "重新连接", cancel: "取消登录", continue: "在浏览器继续授权",
+  copyLink: "复制登录链接", copied: "已复制",
   popup: "如果浏览器没有打开，请点击下方授权链接。", loading: "正在加载…",
   starting: "正在准备登录…", authorizing: "等待浏览器授权…", connecting: "正在连接 Loop…",
   connected: "已连接", disconnected: "未连接", daemonReady: "正在恢复本机连接",
@@ -157,8 +159,13 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
     return () => abort.abort();
   }, [call]);
   return h("div", { className: "loop-privacy" },
-    sessions.length === 0 ? h("p", { className: "loop-muted" }, t("noSessions")) : h("div", null,
-      h("label", { htmlFor: "loop-dsh-local-session" }, t("selectSession")),
+    h("div", { className: "loop-row", style: { marginBottom: 8 } },
+      sessions.length > 0 ? h("label", { htmlFor: "loop-dsh-local-session" }, t("selectSession")) : h("span", { className: "loop-muted" }, t("noSessions")),
+      h("button", { type: "button", className: "loop-button", disabled: busy, onClick: () => {
+        setBusy(true); setError("");
+        void refresh().catch(failure => setError(failure instanceof Error ? failure.message : String(failure))).finally(() => setBusy(false));
+      } }, t("refreshSessions"))),
+    sessions.length === 0 ? null : h("div", null,
       h("select", { id: "loop-dsh-local-session", value: sessionId, disabled: busy, style: fieldStyle,
         onChange: (event: { target: { value: string } }) => { setSessionId(event.target.value); setError(""); } },
         ...sessions.map(session => h("option", { key: session.dshSessionId, value: session.dshSessionId }, session.title || session.dshSessionId))),
@@ -229,6 +236,7 @@ export function LoopPanel({ t, call }: PanelProps) {
   const [editingServer, setEditingServer] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   useEffect(() => {
     const abort = new AbortController();
     let pending = false;
@@ -309,8 +317,14 @@ export function LoopPanel({ t, call }: PanelProps) {
       showServerForm ? h("div", { className: "loop-server-form" },
         editingServer ? h("p", { className: "loop-muted" }, t("changeServerHelp")) : null,
         h("label", { htmlFor: "loop-dsh-server" }, t("server")),
-        h("input", { id: "loop-dsh-server", value: serverUrl, type: "url", disabled: busy || pendingLogin,
-          onChange: (event: { target: { value: string } }) => setServerUrl(event.target.value), style: fieldStyle }),
+        h("input", { id: "loop-dsh-server", value: serverUrl, type: "url", placeholder: "https://loop.pingcap.cn", disabled: busy || pendingLogin,
+          onChange: (event: { target: { value: string } }) => setServerUrl(event.target.value),
+          onKeyDown: (event: { key: string; preventDefault(): void }) => {
+            if (event.key === "Enter" && view && !busy && !pendingLogin && serverUrl.trim()) {
+              event.preventDefault();
+              login();
+            }
+          }, style: fieldStyle }),
         h("div", { className: "loop-actions" },
           h("button", { type: "button", className: "loop-button primary", disabled: !view || busy || pendingLogin || !serverUrl.trim(), onClick: login }, t(editingServer ? "serverChanged" : "login")),
           editingServer ? h("button", { type: "button", className: "loop-button", disabled: busy || pendingLogin, onClick: () => { setEditingServer(false); setServerUrl(status?.config.loopServerUrl || ""); } }, t("back")) : null)) : null,
@@ -318,11 +332,17 @@ export function LoopPanel({ t, call }: PanelProps) {
         connected && workspaceUrl ? h("a", { href: workspaceUrl, target: "_blank", rel: "noopener noreferrer", className: "loop-button" }, t("openWorkspace")) : null,
         !connected && !status?.daemonUpgradeRequired ? h("button", { type: "button", className: "loop-button primary", disabled: busy,
           onClick: () => void run(async () => { setView(await call<ConnectionView>("connect")); }) }, t("reconnect")) : null) : null,
+      notice && (notice !== t("popup") || pendingLogin) ? h("p", { role: "status", className: "loop-muted" }, notice) : null,
       pendingLogin ? h("div", { className: "loop-actions" },
         authorizeUrl ? h("a", { href: authorizeUrl, target: "_blank", rel: "noopener noreferrer", className: "loop-button primary" }, t("continue")) : null,
+        authorizeUrl && typeof navigator !== "undefined" && navigator.clipboard?.writeText ? h("button", { type: "button", className: "loop-button", onClick: () => {
+          void navigator.clipboard.writeText(authorizeUrl).then(() => {
+            setCopiedLink(true);
+            setTimeout(() => setCopiedLink(false), 2_000);
+          }).catch(() => {});
+        } }, t(copiedLink ? "copied" : "copyLink")) : null,
         h("button", { type: "button", className: "loop-button", disabled: cancelling, onClick: () => void cancelLogin() }, t("cancel"))) : null,
       visibleError ? h("p", { role: "alert", className: "loop-error" }, visibleError) : null,
-      notice && (notice !== t("popup") || pendingLogin) ? h("p", { role: "status", className: "loop-muted" }, notice) : null,
       status?.daemonUpgradeRequired ? h("div", { className: "loop-warning" }, h("p", null, t("upgradeHelp")),
         h("button", { type: "button", className: "loop-button primary", disabled: busy || pendingLogin,
           onClick: () => void run(async () => { setView(await call<ConnectionView>("upgrade-daemon")); }) }, t("upgrade"))) : null),

@@ -1,5 +1,3 @@
-import WebSocket from "ws";
-
 import type { DaemonReceipt } from "./daemon-manager.js";
 import { configureHostSessionServices } from "./host-runtime-services.js";
 import type { ExecutionTurnChange, UpdateExecutionTurn } from "./local-execution-epochs.js";
@@ -176,24 +174,43 @@ export interface RuntimeBridgeOptions {
   resolveConversation?: (request: IncomingConversation, assertCurrent: () => void) => Promise<IncomingConversationLocation>;
   resolveReceipt: () => Promise<DaemonReceipt | null> | DaemonReceipt | null;
   hostAdapter: HostSessionAdapter;
+  runtimeName?: string;
   hostVersion?: string;
   dshHome?: string;
+  fetchImpl?: typeof fetch;
   resolveLocalTurnSync?: () => { serverUrl: string; workspaceId: string; agentId: string; ownerMemberId?: string; localOnlySessions: string[] } | undefined;
   reconnectBaseDelayMs?: number;
   reconnectMaxDelayMs?: number;
   heartbeatIntervalMs?: number;
   heartbeatTimeoutMs?: number;
+  frameBatchMs?: number;
   onStateChange?: (state: { connected: boolean; daemonInstanceId?: string }) => void;
   onLocalSessionClosed?: (sessionId: string) => void;
 }
 
+interface HttpAttachmentState {
+  generation: number;
+  attachmentId: string;
+  baseUrl: string;
+  controlToken: string;
+  runtimeName: string;
+  controller: AbortController;
+  closed: boolean;
+  ready: boolean;
+  pendingFrames: Array<Record<string, unknown>>;
+  flushTimer: NodeJS.Timeout | null;
+  flushChain: Promise<void>;
+}
+
 /**
- * Multiplexed WebSocket client for `/api/internal/runtimes/deepseek-harness/attach`.
- * Bridges Loop Daemon JSON-RPC 2.0 session streams directly into live DSH sessions.
+ * Pure-HTTP (SSE + batched POST) runtime bridge client for
+ * `/api/local/v1/runtimes/:runtime/attachments/*`.
+ * Bridges Loop Daemon session streams directly into live DSH sessions without WebSockets.
  */
 export class RuntimeBridge {
   private readonly options: RuntimeBridgeOptions;
-  private ws: WebSocket | null = null;
+  private readonly fetchImpl: typeof fetch;
+  private attachment: HttpAttachmentState | null = null;
   private stopped = true;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private reconnectAttempt = 0;
@@ -207,10 +224,11 @@ export class RuntimeBridge {
 
   constructor(options: RuntimeBridgeOptions) {
     this.options = options;
+    this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
   get isConnected(): boolean {
-    return this.ws !== null && this.ws.readyState === WebSocket.OPEN && Boolean(this.daemonInstanceId);
+    return this.attachment !== null && !this.attachment.closed && this.attachment.ready && Boolean(this.daemonInstanceId);
   }
 
   get currentDaemonInstanceId(): string | undefined {
@@ -235,6 +253,10 @@ export class RuntimeBridge {
     return (this.activeLoopTurnCounts.get(sessionId) ?? 0) > 0;
   }
 
+  private attachmentPath(att: Pick<HttpAttachmentState, "baseUrl" | "runtimeName" | "attachmentId">, suffix: string): string {
+    return `${att.baseUrl}/api/local/v1/runtimes/${encodeURIComponent(att.runtimeName)}/attachments/${encodeURIComponent(att.attachmentId)}${suffix}`;
+  }
+
   async connectOnce(): Promise<{ daemonInstanceId: string }> {
     const generation = ++this.connectionGeneration;
     const receipt = await this.options.resolveReceipt();
@@ -248,159 +270,300 @@ export class RuntimeBridge {
     if (generation !== this.connectionGeneration) {
       throw new Error("Runtime attachment was stopped while closing old sessions");
     }
-    this.closeCurrentSocket();
+    this.closeCurrentAttachment();
 
-    const wsUrl = receipt.baseUrl.replace(/^http:/i, "ws:") +
-      "/api/internal/runtimes/deepseek-harness/attach";
+    const baseUrl = receipt.baseUrl.replace(/\/+$/, "");
+    const runtimeName = (this.options.runtimeName?.trim() || "deepseek-harness");
+    const controller = new AbortController();
+
+    const hello = {
+      type: "host.hello",
+      protocolVersion: 1,
+      hostVersion: this.options.hostVersion ?? "2.0.0",
+      dshHome: this.options.dshHome,
+      capabilities: [...DSH_REQUIRED_CAPABILITIES, ...(this.options.resolveConversation ? ["host.conversation.resolve"] : [])],
+      localTurnSync: this.options.resolveLocalTurnSync?.(),
+    };
+
+    const createRes = await this.fetchImpl(
+      `${baseUrl}/api/local/v1/runtimes/${encodeURIComponent(runtimeName)}/attachments`,
+      {
+        method: "POST",
+        redirect: "error",
+        headers: {
+          "X-Loop-Control-Token": receipt.controlToken,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(hello),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+      },
+    );
+    if (!createRes.ok) {
+      const errBody = await createRes.json().catch(() => ({})) as { error?: string };
+      throw new Error(errBody.error || `Daemon rejected runtime attachment (HTTP ${createRes.status})`);
+    }
+    const created = (await createRes.json()) as {
+      attachmentId?: string;
+      protocolVersion?: number;
+      daemonInstanceId?: string;
+    };
+    if (generation !== this.connectionGeneration) {
+      if (created.attachmentId) {
+        void this.fetchImpl(
+          `${baseUrl}/api/local/v1/runtimes/${encodeURIComponent(runtimeName)}/attachments/${encodeURIComponent(created.attachmentId)}`,
+          { method: "DELETE", headers: { "X-Loop-Control-Token": receipt.controlToken }, signal: AbortSignal.timeout(2_000) },
+        ).catch(() => {});
+      }
+      throw new Error("Runtime attachment was stopped while completing handshake");
+    }
+    if (created.protocolVersion !== 1 || !created.attachmentId || !created.daemonInstanceId) {
+      throw new Error("Invalid runtime attachment welcome");
+    }
+
+    const att: HttpAttachmentState = {
+      generation,
+      attachmentId: created.attachmentId,
+      baseUrl,
+      controlToken: receipt.controlToken,
+      runtimeName,
+      controller,
+      closed: false,
+      ready: false,
+      pendingFrames: [],
+      flushTimer: null,
+      flushChain: Promise.resolve(),
+    };
+    this.attachment = att;
+
+    const sseUrl = this.attachmentPath(att, "/events");
+    let sseRes: Response;
+    try {
+      sseRes = await this.fetchImpl(sseUrl, {
+        method: "GET",
+        redirect: "error",
+        headers: {
+          "X-Loop-Control-Token": receipt.controlToken,
+          Accept: "text/event-stream",
+        },
+        signal: controller.signal,
+      });
+    } catch (err) {
+      this.closeAttachment(att, true);
+      throw err;
+    }
+    if (!sseRes.ok || !sseRes.body) {
+      this.closeAttachment(att, true);
+      throw new Error(`Runtime event stream failed (HTTP ${sseRes.status})`);
+    }
+
+    const reader = sseRes.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    const heartbeatInterval = Math.max(10, this.options.heartbeatIntervalMs ?? 10_000);
+    const heartbeatTimeout = Math.max(heartbeatInterval, this.options.heartbeatTimeoutMs ?? 30_000);
+    let heartbeatTimer: NodeJS.Timeout | undefined;
+    let probe: { startedAt: number; inFlight: boolean } | undefined;
+
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) clearTimeout(heartbeatTimer);
+      heartbeatTimer = undefined;
+      if (this.stopHeartbeat === stopHeartbeat) this.stopHeartbeat = undefined;
+    };
+
+    const failAttachment = () => {
+      stopHeartbeat();
+      this.closeAttachment(att, true);
+    };
+
+    const heartbeat = () => {
+      if (generation !== this.connectionGeneration || this.attachment !== att || att.closed) {
+        stopHeartbeat();
+        return;
+      }
+      const now = performance.now();
+      if (probe && now - probe.startedAt >= heartbeatTimeout) {
+        failAttachment();
+        return;
+      }
+      probe ??= { startedAt: now, inFlight: false };
+      if (!probe.inFlight) {
+        probe.inFlight = true;
+        const currentProbe = probe;
+        void this.fetchImpl(this.attachmentPath(att, "/heartbeat"), {
+          method: "POST",
+          redirect: "error",
+          headers: { "X-Loop-Control-Token": att.controlToken },
+          signal: AbortSignal.any([att.controller.signal, AbortSignal.timeout(heartbeatTimeout)]),
+        }).then((res) => {
+          if (generation !== this.connectionGeneration || this.attachment !== att || att.closed) return;
+          if (res.ok) {
+            if (probe === currentProbe) probe = undefined;
+            return;
+          }
+          if (res.status === 404 || res.status === 409) {
+            failAttachment();
+          }
+        }).catch(() => {
+          // Timeout budget will trigger failAttachment on the next tick.
+        });
+      }
+      heartbeatTimer = setTimeout(heartbeat, heartbeatInterval);
+      heartbeatTimer.unref?.();
+    };
+
+    const processBlock = (block: string, onReady: () => void) => {
+      let eventName = "message";
+      const dataLines: string[] = [];
+      for (const rawLine of block.split(/\r?\n/)) {
+        if (!rawLine || rawLine.startsWith(":")) continue;
+        if (rawLine.startsWith("event:")) {
+          eventName = rawLine.slice(6).trim();
+        } else if (rawLine.startsWith("data:")) {
+          dataLines.push(rawLine.slice(5).trimStart());
+        }
+      }
+      if (dataLines.length === 0) return;
+      const payloadText = dataLines.join("\n");
+      let parsed: WireFrame;
+      try {
+        parsed = JSON.parse(payloadText) as WireFrame;
+      } catch {
+        return;
+      }
+      if (eventName === "ready") {
+        onReady();
+        return;
+      }
+      if (eventName === "frame" || parsed.type) {
+        this.handleInboundWireFrame(att, generation, parsed);
+      }
+    };
 
     return await new Promise<{ daemonInstanceId: string }>((resolve, reject) => {
       let welcomed = false;
       const welcomeTimeout = setTimeout(() => {
         if (!welcomed) {
-          reject(new Error("Timed out waiting for runtime host.welcome"));
-          socket.terminate();
+          failAttachment();
+          reject(new Error("Timed out waiting for runtime ready event"));
         }
       }, 10_000);
-      const socket = new WebSocket(wsUrl, {
-        headers: {
-          "X-Loop-Control-Token": receipt.controlToken,
-        },
-        handshakeTimeout: 10_000,
-      });
-      this.ws = socket;
-      const heartbeatInterval = Math.max(10, this.options.heartbeatIntervalMs ?? 10_000);
-      const heartbeatTimeout = Math.max(heartbeatInterval, this.options.heartbeatTimeoutMs ?? 30_000);
-      let heartbeatTimer: NodeJS.Timeout | undefined;
-      let probe: { startedAt: number; sent: boolean } | undefined;
-      const stopHeartbeat = () => {
-        if (heartbeatTimer) clearTimeout(heartbeatTimer);
-        heartbeatTimer = undefined;
-        if (this.stopHeartbeat === stopHeartbeat) this.stopHeartbeat = undefined;
-      };
-      const heartbeat = () => {
-        if (generation !== this.connectionGeneration || this.ws !== socket || socket.readyState !== WebSocket.OPEN) { stopHeartbeat(); return; }
-        // A single outstanding round trip detects one-way blackholes too.
-        // Business RPC traffic must not indefinitely renew a missing pong.
-        const now = performance.now();
-        if (probe && now - probe.startedAt >= heartbeatTimeout) { stopHeartbeat(); socket.terminate(); return; }
-        probe ??= { startedAt: now, sent: false };
-        // Backpressure cannot accumulate heartbeat frames. A persistently
-        // blocked writer uses the same bounded probe budget as a lost pong.
-        if (!probe.sent && socket.bufferedAmount <= 1024 * 1024) {
-          probe.sent = true;
-          socket.send(JSON.stringify({ type: "ping" }));
-        }
-        heartbeatTimer = setTimeout(heartbeat, heartbeatInterval);
-        heartbeatTimer.unref?.();
+      welcomeTimeout.unref?.();
+
+      const markReady = () => {
+        if (welcomed) return;
+        welcomed = true;
+        clearTimeout(welcomeTimeout);
+        att.ready = true;
+        this.reconnectAttempt = 0;
+        this.stopHeartbeat = stopHeartbeat;
+        heartbeat();
+        this.daemonInstanceId = created.daemonInstanceId ?? "";
+        this.options.onStateChange?.({
+          connected: true,
+          daemonInstanceId: this.daemonInstanceId,
+        });
+        resolve({ daemonInstanceId: this.daemonInstanceId });
       };
 
-      socket.once("open", () => {
-        const hello = {
-          type: "host.hello",
-          protocolVersion: 1,
-          hostVersion: this.options.hostVersion ?? "2.0.0",
-          dshHome: this.options.dshHome,
-          capabilities: [...DSH_REQUIRED_CAPABILITIES, ...(this.options.resolveConversation ? ["host.conversation.resolve"] : [])],
-          localTurnSync: this.options.resolveLocalTurnSync?.(),
-        };
-        socket.send(JSON.stringify(hello));
-      });
-
-      socket.on("message", (rawData) => {
-        if (generation !== this.connectionGeneration || this.ws !== socket) return;
-        const text = typeof rawData === "string" ? rawData : rawData.toString("utf8");
-        let frame: WireFrame;
+      void (async () => {
         try {
-          frame = JSON.parse(text) as WireFrame;
+          while (!att.closed && generation === this.connectionGeneration) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            if (generation !== this.connectionGeneration || this.attachment !== att || att.closed) break;
+            buffer += decoder.decode(value, { stream: true });
+            while (true) {
+              const splitIdx = buffer.search(/\r?\n\r?\n/);
+              if (splitIdx < 0) break;
+              const sepLen = buffer.startsWith("\r\n\r\n", splitIdx) ? 4 : 2;
+              const block = buffer.slice(0, splitIdx);
+              buffer = buffer.slice(splitIdx + sepLen);
+              processBlock(block, markReady);
+            }
+          }
         } catch {
-          return;
-        }
-
-        if (frame.type === "pong") {
-          if (welcomed && probe?.sent) probe = undefined;
-          return;
-        }
-
-        if (frame.type === "host.welcome") {
-          if (welcomed) return;
-          if (frame.protocolVersion !== 1 || !frame.daemonInstanceId) {
-            reject(new Error("Invalid runtime host.welcome"));
-            socket.terminate();
-            return;
-          }
-          welcomed = true;
+          // Treated as stream disconnect below.
+        } finally {
           clearTimeout(welcomeTimeout);
-          this.reconnectAttempt = 0;
-          this.stopHeartbeat = stopHeartbeat;
-          heartbeat();
-          this.daemonInstanceId = frame.daemonInstanceId ?? "";
-          this.options.onStateChange?.({
-            connected: true,
-            daemonInstanceId: this.daemonInstanceId,
-          });
-          resolve({ daemonInstanceId: this.daemonInstanceId });
-          return;
-        }
-
-        if (frame.type === "host.error") {
-          const err = new Error(frame.error || "Daemon rejected runtime attachment");
+          stopHeartbeat();
+          try { await reader.cancel(); } catch { /* ignore */ }
+          if (this.attachment === att) {
+            this.attachment = null;
+            this.daemonInstanceId = undefined;
+            att.closed = true;
+            if (att.flushTimer) {
+              clearTimeout(att.flushTimer);
+              att.flushTimer = null;
+            }
+            void this.abortAllStreams();
+            if (welcomed) {
+              this.options.onStateChange?.({ connected: false });
+            }
+            if (!this.stopped && generation === this.connectionGeneration) {
+              this.scheduleReconnect();
+            }
+          }
           if (!welcomed) {
-            reject(err);
-          }
-          socket.close();
-          return;
-        }
-
-        if (frame.type === "session.eof" && frame.streamId) {
-          this.teardownStream(frame.streamId);
-          return;
-        }
-
-        if (frame.type === "session.rpc" && frame.streamId && frame.envelope) {
-          void this.handleRpcFrame(frame.streamId, frame);
-        }
-        if (welcomed && frame.type === "host.rpc" && frame.envelope) {
-          const envelope = frame.envelope;
-          const assertCurrent = () => {
-            if (generation !== this.connectionGeneration || this.ws !== socket || socket.readyState !== WebSocket.OPEN) throw new Error("DSH connection changed; retry conversation resolution");
-          };
-          void (async () => {
-            let response: Record<string, unknown>;
-            try {
-              if (envelope.method !== "conversation.resolve" || !this.options.resolveConversation) throw new Error("Unsupported host operation");
-              const result = await this.options.resolveConversation(envelope.params as unknown as IncomingConversation, assertCurrent);
-              response = { jsonrpc: "2.0", id: envelope.id, result };
-            } catch (error) { response = { jsonrpc: "2.0", id: envelope.id, error: { code: -32000, message: error instanceof Error ? error.message : "DSH conversation is unavailable" } }; }
-            if (generation === this.connectionGeneration && this.ws === socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "host.rpc", envelope: response }));
-          })();
-        }
-      });
-
-      socket.once("error", (err) => {
-        clearTimeout(welcomeTimeout);
-        stopHeartbeat();
-        if (!welcomed) {
-          reject(err);
-        }
-      });
-
-      socket.once("close", () => {
-        clearTimeout(welcomeTimeout);
-        stopHeartbeat();
-        if (this.ws === socket) {
-          this.ws = null;
-          this.daemonInstanceId = undefined;
-          void this.abortAllStreams();
-          this.options.onStateChange?.({ connected: false });
-          if (!this.stopped) {
-            this.scheduleReconnect();
+            reject(new Error("Runtime attachment event stream closed before ready"));
           }
         }
-        if (!welcomed) {
-          reject(new Error("Runtime attachment WebSocket closed before host.welcome"));
-        }
-      });
+      })();
     });
+  }
+
+  private handleInboundWireFrame(att: HttpAttachmentState, generation: number, frame: WireFrame): void {
+    if (generation !== this.connectionGeneration || this.attachment !== att || att.closed) return;
+
+    if (frame.type === "host.error") {
+      this.closeAttachment(att, true);
+      return;
+    }
+
+    if (frame.type === "session.eof" && frame.streamId) {
+      this.teardownStream(frame.streamId);
+      return;
+    }
+
+    if (frame.type === "session.rpc" && frame.streamId && frame.envelope) {
+      void this.handleRpcFrame(frame.streamId, frame);
+      return;
+    }
+
+    if (att.ready && frame.type === "host.rpc" && frame.envelope) {
+      const envelope = frame.envelope;
+      const assertCurrent = () => {
+        if (generation !== this.connectionGeneration || this.attachment !== att || att.closed) {
+          throw new Error("DSH connection changed; retry conversation resolution");
+        }
+      };
+      void (async () => {
+        let response: Record<string, unknown>;
+        try {
+          if (envelope.method !== "conversation.resolve" || !this.options.resolveConversation) {
+            throw new Error("Unsupported host operation");
+          }
+          const result = await this.options.resolveConversation(
+            envelope.params as unknown as IncomingConversation,
+            assertCurrent,
+          );
+          response = { jsonrpc: "2.0", id: envelope.id, result };
+        } catch (error) {
+          response = {
+            jsonrpc: "2.0",
+            id: envelope.id,
+            error: {
+              code: -32000,
+              message: error instanceof Error ? error.message : "DSH conversation is unavailable",
+            },
+          };
+        }
+        if (generation === this.connectionGeneration && this.attachment === att && !att.closed) {
+          this.enqueueOutboundFrame(att, { type: "host.rpc", envelope: response }, true);
+        }
+      })();
+    }
   }
 
   async start(): Promise<void> {
@@ -425,7 +588,7 @@ export class RuntimeBridge {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
-    this.closeCurrentSocket();
+    this.closeCurrentAttachment();
     await this.abortAllStreams();
   }
 
@@ -445,18 +608,83 @@ export class RuntimeBridge {
     this.reconnectTimer.unref?.();
   }
 
-  private closeCurrentSocket(): void {
+  private closeCurrentAttachment(): void {
     this.stopHeartbeat?.();
-    const socket = this.ws;
-    this.ws = null;
+    const att = this.attachment;
+    this.attachment = null;
     this.daemonInstanceId = undefined;
-    if (socket) {
-      try {
-        socket.close();
-      } catch {
-        // Ignore socket close error.
-      }
+    if (att) {
+      this.closeAttachment(att, true);
     }
+  }
+
+  private closeAttachment(att: HttpAttachmentState, sendDelete: boolean): void {
+    if (att.closed) return;
+    att.closed = true;
+    if (att.flushTimer) {
+      clearTimeout(att.flushTimer);
+      att.flushTimer = null;
+    }
+    att.pendingFrames.length = 0;
+    att.controller.abort(new Error("runtime attachment closed"));
+    if (sendDelete) {
+      void this.fetchImpl(this.attachmentPath(att, ""), {
+        method: "DELETE",
+        redirect: "error",
+        headers: { "X-Loop-Control-Token": att.controlToken },
+        signal: AbortSignal.timeout(2_000),
+      }).catch(() => {});
+    }
+  }
+
+  private enqueueOutboundFrame(att: HttpAttachmentState, frame: Record<string, unknown>, immediate: boolean): Promise<void> {
+    if (att.closed || this.attachment !== att) return Promise.resolve();
+    att.pendingFrames.push(frame);
+    if (immediate) {
+      if (att.flushTimer) {
+        clearTimeout(att.flushTimer);
+        att.flushTimer = null;
+      }
+      return this.flushOutboundFrames(att);
+    }
+    if (!att.flushTimer) {
+      const delay = Math.max(0, this.options.frameBatchMs ?? 25);
+      att.flushTimer = setTimeout(() => {
+        att.flushTimer = null;
+        void this.flushOutboundFrames(att);
+      }, delay);
+      att.flushTimer.unref?.();
+    }
+    return att.flushChain;
+  }
+
+  private flushOutboundFrames(att: HttpAttachmentState): Promise<void> {
+    const task = att.flushChain.then(async () => {
+      while (!att.closed && this.attachment === att && att.pendingFrames.length > 0) {
+        const frames = att.pendingFrames.splice(0, att.pendingFrames.length);
+        const body = frames.length === 1 ? JSON.stringify(frames[0]) : JSON.stringify({ frames });
+        try {
+          const res = await this.fetchImpl(this.attachmentPath(att, "/frames"), {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              "X-Loop-Control-Token": att.controlToken,
+              "Content-Type": "application/json",
+            },
+            body,
+            signal: AbortSignal.any([att.controller.signal, AbortSignal.timeout(10_000)]),
+          });
+          if (!res.ok && (res.status === 404 || res.status === 409)) {
+            this.closeAttachment(att, false);
+            return;
+          }
+        } catch {
+          return;
+        }
+      }
+    });
+    att.flushChain = task.catch(() => {});
+    return task;
   }
 
   private async abortAllStreams(): Promise<void> {
@@ -525,16 +753,19 @@ export class RuntimeBridge {
     return stream;
   }
 
-  private sendEnvelope(streamId: string, envelope: Record<string, unknown>): void {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+  private sendEnvelope(streamId: string, envelope: Record<string, unknown>, immediate = true): void {
+    const att = this.attachment;
+    if (!att || att.closed) {
       return;
     }
-    this.ws.send(
-      JSON.stringify({
+    void this.enqueueOutboundFrame(
+      att,
+      {
         type: "session.rpc",
         streamId,
         envelope,
-      }),
+      },
+      immediate,
     );
   }
 
@@ -581,15 +812,24 @@ export class RuntimeBridge {
   ): number {
     if (stream.closed) return -1;
     const seq = stream.nextEventSeq++;
-    this.sendNotification(stream.streamId, "session.event", {
-      sessionId,
-      event: {
-        seq,
-        time: Date.now(),
-        type,
-        data,
+    const immediate = type !== "assistant/chunk";
+    this.sendEnvelope(
+      stream.streamId,
+      {
+        jsonrpc: "2.0",
+        method: "session.event",
+        params: {
+          sessionId,
+          event: {
+            seq,
+            time: Date.now(),
+            type,
+            data,
+          },
+        },
       },
-    });
+      immediate,
+    );
     return seq;
   }
 
@@ -1052,14 +1292,14 @@ export class RuntimeBridge {
         }
 
         case "shutdown": {
-          const socket = this.ws;
+          const att = this.attachment;
           this.teardownStream(streamId);
           await stream.closeTask;
-          if (this.ws !== socket || socket?.readyState !== WebSocket.OPEN) return;
+          if (!att || this.attachment !== att || att.closed) return;
           this.sendResult(streamId, req.id, {});
           // The daemon's native driver joins this stream's EOF after shutdown.
           // An RPC acknowledgement alone leaves it waiting for its timeout.
-          socket.send(JSON.stringify({ type: "session.close", streamId, reason: "shutdown" }));
+          await this.enqueueOutboundFrame(att, { type: "session.close", streamId, reason: "shutdown" }, true);
           return;
         }
 

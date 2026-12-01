@@ -246,7 +246,7 @@ test(
       assert.equal(snapshot.bridgeStatus?.protocolVersion, 1);
       assert.equal(snapshot.bridgeStatus?.hostVersion, "2.0.0");
 
-      // 4. Exercise /api/internal/runtimes/deepseek-harness/{bindings,local-turns} on real Go daemon!
+      // 4. Exercise /api/local/v1/runtimes/deepseek-harness/{bindings,local-turns} on real Go daemon!
       const savedBinding = await service.setSessionSyncMode("dsh-sess-e2e-1", "local_only", {
         title: "Local E2E Scratchpad",
       });
@@ -266,6 +266,45 @@ test(
       assert.equal(bindings.length, 1);
       assert.equal(bindings[0]!.dshSessionId, "dsh-sess-e2e-1");
       assert.equal(bindings[0]!.syncMode, "local_only");
+
+      // 5. Exercise /api/local/v1/{status,exec/openapi.json,agents/:id/exec/help} directly on real Go daemon!
+      const receipt = bootResult.daemon.receipt;
+      const ctrlHeaders = { "X-Loop-Control-Token": receipt.controlToken };
+
+      const localStatusRes = await fetch(`${receipt.baseUrl}/api/local/v1/status`, { headers: ctrlHeaders });
+      assert.equal(localStatusRes.status, 200);
+      const localStatus = (await localStatusRes.json()) as {
+        daemonCapabilities: string[];
+        servers: Array<{ workspaceId: string; machineId: string }>;
+      };
+      assert.ok(localStatus.daemonCapabilities.includes("local-http-api"));
+      assert.equal(localStatus.servers.length, 1);
+      assert.equal(localStatus.servers[0]!.machineId, "mac_e2e_1");
+
+      const openApiRes = await fetch(`${receipt.baseUrl}/api/local/v1/exec/openapi.json`, { headers: ctrlHeaders });
+      assert.equal(openApiRes.status, 200);
+      const openApiDoc = (await openApiRes.json()) as { openapi: string; paths: Record<string, unknown> };
+      assert.equal(openApiDoc.openapi, "3.1.0");
+      assert.ok(Object.keys(openApiDoc.paths).length > 5);
+
+      const helpRes = await fetch(`${receipt.baseUrl}/api/local/v1/agents/agt_e2e_1/exec/help`, { headers: ctrlHeaders });
+      assert.equal(helpRes.status, 200);
+      assert.match(await helpRes.text(), /workspace/i);
+
+      // 6. Re-sign-in while the real Go daemon is running -> drives daemon's POST /api/local/v1/auth/login!
+      const reLogin = await service.loginAndBootstrap({
+        machineName: "DSH E2E Machine",
+        agentName: "DSH Assistant",
+        isSuperAgent: true,
+        openBrowser: false,
+        onAuthorizeUrl: async (authorizeUrl) => {
+          const authRes = await fetch(authorizeUrl, { redirect: "follow" });
+          assert.equal(authRes.status, 200);
+        },
+      });
+      assert.equal(reLogin.binding.machineId, "mac_e2e_1");
+      assert.equal(reLogin.binding.agentId, "agt_e2e_1");
+      assert.equal(service.runtimeBridge.isConnected, true);
 
       await service.disconnect();
     } finally {
