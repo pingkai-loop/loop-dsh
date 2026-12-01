@@ -33,7 +33,6 @@ jobs:
           JS
       - run: npm run bootstrap
       - run: npm run check
-      - run: npm test
       - name: Download pinned Daemon archives from the staged release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -42,6 +41,24 @@ jobs:
           mkdir -p "$RUNNER_TEMP/loop-daemon"
           cp "docs/releases/$RELEASE_TAG-daemon.json" "$RUNNER_TEMP/loop-daemon/manifest.json"
           gh release download "$RELEASE_TAG" --pattern 'loop_*.tar.gz' --dir "$RUNNER_TEMP/loop-daemon"
+      - name: Test with the bundled Linux Daemon
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync, writeFileSync, chmodSync} from 'node:fs';
+          import assert from 'node:assert/strict';
+          import {createHash} from 'node:crypto';
+          import {validateBundledDaemonManifest, extractLoopBinaryFromTarGz} from './plugins/loop-dsh/dist/daemon-manager.js';
+          const root = process.env.RUNNER_TEMP + '/loop-daemon';
+          const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(root + '/manifest.json', 'utf8')));
+          const artifact = manifest.artifacts.find(item => item.platform === 'linux' && item.arch === 'x64');
+          assert.ok(artifact, 'Universal release requires a Linux x64 Daemon');
+          const archive = readFileSync(root + '/' + artifact.archive);
+          assert.equal(createHash('sha256').update(archive).digest('hex'), artifact.sha256);
+          const executable = process.env.RUNNER_TEMP + '/loop-headless';
+          writeFileSync(executable, extractLoopBinaryFromTarGz(archive, 'loop'));
+          chmodSync(executable, 0o755);
+          JS
+          LOOP_HEADLESS_BIN="$RUNNER_TEMP/loop-headless" npm test
       - name: Build installation archive
         run: |
           node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json"
