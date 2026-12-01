@@ -218,6 +218,7 @@ export class LoopDshService {
       onStateChange: ({ connected }) => {
         void this.modelCatalog?.refresh();
         if (connected) {
+          this.localTurnSync?.reconcileSessionTitles();
           void this.localSessions?.reconcile();
           void this.restoreWorkspaceMemberships().catch(error => console.warn(`[loop-dsh] Workspace placement: ${error}`));
         }
