@@ -150,6 +150,7 @@ export class LocalTurnSyncClient {
   private readonly associationGenerations = new Map<string, number>();
   private readonly associationMutations = new Set<string>();
   private bindingRevision = 0;
+  private readonly bindingUpdates = new Map<string, Promise<HostSessionBinding | null>>();
 
   constructor(options: LocalTurnSyncClientOptions) {
     this.retryDelaysMs = options.retryDelaysMs?.length ? options.retryDelaysMs : [500, 1_000, 2_000, 4_000, 8_000, 30_000];
@@ -299,40 +300,7 @@ export class LocalTurnSyncClient {
   }
 
   async upsertBinding(input: UpsertBindingInput): Promise<HostSessionBinding> {
-    const syncMode = input.syncMode ? normalizeSyncMode(input.syncMode) : undefined;
-    if (syncMode) {
-      this.configStore.update((current) => ({
-        ...current,
-        sessionSyncModes: {
-          ...current.sessionSyncModes,
-          [input.dshSessionId]: syncMode,
-        },
-      }));
-    }
-    const receipt = await this.requireReceipt();
-    const response = await this.fetchImpl(
-      `${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings`,
-      {
-        method: "POST",
-        redirect: "error",
-        signal: AbortSignal.timeout(10_000),
-        headers: {
-          "X-Loop-Control-Token": receipt.controlToken,
-          "Content-Type": "application/json",
-          Accept: "application/json",
-        },
-        body: JSON.stringify({
-          ...input,
-          syncMode,
-        }),
-      },
-    );
-    if (!response.ok) {
-      const errText = await response.text();
-      throw new Error(`Failed to upsert DSH session binding (${response.status}): ${errText}`);
-    }
-    const body = (await response.json()) as { binding: HostSessionBinding };
-    return body.binding;
+    return (await this.updateBinding(input, false))!;
   }
 
   async setSessionSyncMode(
@@ -340,26 +308,47 @@ export class LocalTurnSyncClient {
     mode: HostSyncMode,
     options: { agentId?: string; target?: string; title?: string } = {},
   ): Promise<HostSessionBinding | null> {
-    const normalized = normalizeSyncMode(mode);
-    const config = this.configStore.update((current) => ({
-      ...current,
-      sessionSyncModes: {
-        ...current.sessionSyncModes,
-        [dshSessionId]: normalized,
-      },
-    }));
-    const agentId = options.agentId ?? config.binding?.agentId;
-    const receipt = await this.resolveReceipt();
-    if (!agentId || !receipt) {
-      return null;
+    return this.updateBinding({ dshSessionId, target: options.target, title: options.title, syncMode: normalizeSyncMode(mode),
+      agentId: options.agentId ?? this.configStore.read().binding?.agentId ?? "" }, true);
+  }
+
+  private async updateBinding(input: UpsertBindingInput, allowOffline: boolean): Promise<HostSessionBinding | null> {
+    const syncMode = input.syncMode ? normalizeSyncMode(input.syncMode) : undefined;
+    // Persist privacy before waiting for either discovery or an earlier update.
+    // Both public entry points use this one write; a delayed request never
+    // persists its older choice again after another caller has changed it.
+    if (syncMode) {
+      this.configStore.update(current => ({ ...current,
+        sessionSyncModes: { ...current.sessionSyncModes, [input.dshSessionId]: syncMode },
+      }));
     }
-    return await this.upsertBinding({
-      agentId,
-      dshSessionId,
-      target: options.target,
-      title: options.title,
-      syncMode: normalized,
-    });
+    const identity = this.identity();
+    const sessionId = input.dshSessionId;
+    const agentId = input.agentId;
+    const body = JSON.stringify({ ...input, syncMode });
+    const previous = this.bindingUpdates.get(sessionId);
+    const update = (async () => {
+      // This is only an in-flight control request chain, not a delivery queue.
+      // A failed request must not prevent the next explicit privacy change.
+      if (previous) await previous.catch(() => {});
+      const receipt = await this.resolveReceipt();
+      if (identity !== this.identity()) throw new Error("Loop connection changed before updating the session; reconnect and try again");
+      if (syncMode && this.getSessionSyncMode(sessionId) !== syncMode) throw new Error("Session privacy changed; this update was superseded by a newer choice");
+      if (allowOffline && (!agentId || !receipt)) return null;
+      if (!receipt) throw new LocalSyncError("loop daemon is not running; cannot access /api/internal/runtimes/deepseek-harness", true);
+      const response = await this.fetchImpl(`${receipt.baseUrl}/api/internal/runtimes/deepseek-harness/bindings`, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(10_000),
+        headers: { "X-Loop-Control-Token": receipt.controlToken, "Content-Type": "application/json", Accept: "application/json" },
+        body,
+      });
+      if (!response.ok) throw new Error(`Failed to upsert DSH session binding (${response.status}): ${await response.text()}`);
+      return ((await response.json()) as { binding: HostSessionBinding }).binding;
+    })();
+    this.bindingUpdates.set(sessionId, update);
+    try { return await update; }
+    finally {
+      if (this.bindingUpdates.get(sessionId) === update) this.bindingUpdates.delete(sessionId);
+    }
   }
 
   async syncLocalTurn(input: LocalTurnSyncInput, isCurrent: () => boolean = () => true): Promise<LocalTurnSyncResponse> {

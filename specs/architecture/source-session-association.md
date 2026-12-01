@@ -1,6 +1,6 @@
 # Local source session association and replies
 
-> Status: implemented contract; requires `source-session-routing`. Real Desktop/model acceptance is recorded separately. The v12.1 bundle predating this contract remains a candidate.
+> Status: implemented contract; requires `source-session-routing`.
 
 This extends the existing Machine / Agent / attached DSH Runtime model. The
 daemon remains the sole owner of local bindings, association generations,
@@ -10,12 +10,19 @@ authority for each business operation.
 
 ## Explicit future-message association
 
-DSH Settings → Loop lists open local root sessions using public DSH services,
-including their existing public session titles. The owner pastes a normal Task
-link or visible number (`#T123`), or a Project page link. A Project preview lists
-the linked channels the owner can currently post to; the owner chooses one by
-name. Internal IDs remain compatible but are not the main user flow. The owner
-confirms the canonical target and that only future messages will be shared. The host
+DSH Settings → Loop explains automatic channel/workspace and topic/session
+mapping, offers per-session privacy, and displays existing extra associations
+with a Stop sharing action. Creating a Task/Project association is not a Settings
+workflow. Automatic conversation mapping does not depend on these extra
+associations; its contract lives in [daemon-runtime-protocol](./daemon-runtime-protocol.md).
+
+The owner-authenticated association RPC and daemon endpoints remain compatible
+for integrations. A caller can resolve a normal Task link or visible number
+(`#T123`), or a Project page link. A Project preview returns linked channels
+that Loop currently authorizes; it is not yet a sharing destination. Before
+creating an association, the owner confirms the canonical target and that only
+future messages will be shared. This host privacy confirmation does not replace
+Loop's business authorization. The host
 reads the public `session.seq` next-event offset and supplies the last accepted
 sequence as `confirmedSourceSequence`; a browser-supplied watermark is ignored.
 Sequence numbers start at zero; an empty session therefore confirms `-1`.
@@ -64,7 +71,7 @@ server-side. A successful resolution does not grant access or freeze permission.
 A Project-only preview omits `channelId` and returns canonical Project identity,
 `title`, and `linkedChannels:[{id,title,target}]`, with empty target/scopeId.
 This is not an association; choosing a channel must resolve an exact target
-before the confirmation button becomes available. Persisted mutations and public
+before an integration can confirm sharing. Persisted mutations and public
 message writes use canonical complete identities, never unresolved links.
 
 Every eligible DSH event captures its original `sourceSequence` and current
@@ -74,7 +81,8 @@ does not authorize public projection. Queues and retries must never substitute a
 later generation or target.
 
 The existing local-turn upload and native host-session message requests carry
-these two fields. Each local event still writes to its original owner DM.
+these two fields. Each local event retains its primary destination: its mapped
+Loop conversation or the original owner DM for explicit DM synchronization.
 Only `sourceSequence > confirmedSourceSequence`, a matching live generation,
 and current native authority allow a second projection into the associated
 target. That second request includes the typed association; the server resolves
