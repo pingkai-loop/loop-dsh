@@ -33,7 +33,7 @@ export class ConnectionUiController {
   private mutation?: string;
   private closed = false;
 
-  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode" | "readCatalog" | "catalogReference">) {}
+  constructor(private readonly service: Pick<LoopDshService, "getStatus" | "configure" | "loginAndBootstrap" | "disconnect" | "ensureConnected" | "upgradeDaemon" | "listLocalSessions" | "sessionResourceOrigin" | "setSessionAssociation" | "resolveSessionAssociation" | "setSessionSyncMode" | "readCatalog" | "catalogReference" | "pageSession">) {}
 
   private async snapshot(): Promise<ConnectionView> {
     return { status: await this.service.getStatus(), login: { ...this.login } };
@@ -56,7 +56,7 @@ export class ConnectionUiController {
     this.attempt = attempt;
     this.login = { phase: "starting" };
     attempt.done = this.service.loginAndBootstrap({
-      loopServerUrl: serverUrl, openBrowser: false, signal: attempt.abort.signal,
+      loopServerUrl: serverUrl, requestPageSession: true, openBrowser: false, signal: attempt.abort.signal,
       onAuthorizeUrl: (url) => {
         if (this.closed || attempt.abort.signal.aborted) throw new Error("Loop authorization cancelled");
         this.login = { phase: "authorizing", authorizeUrl: url };
@@ -101,6 +101,7 @@ export class ConnectionUiController {
           return { ok: true, value: await this.service.readCatalog(input.kind, input.query as string | undefined, input.cursor as string | undefined, signal) };
         }
         case "catalog-reference": return { ok: true, value: this.service.catalogReference(input.reference) };
+        case "page-session": return { ok: true, value: this.service.pageSession(input.serverUrl, input.grantId) };
         case "status": return { ok: true, value: await this.snapshot() };
         case "sessions": return { ok: true, value: await this.service.listLocalSessions() };
         case "session-resource-origin": {

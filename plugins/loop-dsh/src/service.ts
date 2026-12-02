@@ -367,6 +367,15 @@ export class LoopDshService {
     return result;
   }
 
+  pageSession(serverUrl: unknown, grantId: unknown) {
+    const config = this.configStore.read();
+    const { oauth, binding } = config;
+    if (config.enabled !== true || !binding || !oauth?.pageUserId || !oauth.grantId ||
+        serverUrl !== binding.serverUrl || grantId !== oauth.grantId) throw new Error("Loop page authorization changed");
+    return { userId: oauth.pageUserId, workspaceId: binding.workspaceId, grantId: oauth.grantId,
+      ticket: (oauth.pageTicketExpiresAt ?? 0) > Date.now() ? oauth.pageSessionTicket : undefined };
+  }
+
   async ensureConnected(): Promise<EnsureDaemonResult> {
     this.configStore.update((config) => ({ ...config, enabled: true }));
     const daemon = await this.daemonManager.ensureDaemonRunning();

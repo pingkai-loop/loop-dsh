@@ -10,9 +10,9 @@ import {
   type CatalogPage,
   type CatalogReference,
 } from "./catalog.js";
-import { loopPages, loopPanelId, loopPageUrl } from "./navigation.js";
+import { loopPages, loopPanelId, loopPageUrl, loopPageFrameName } from "./navigation.js";
 import type { LoopPage } from "./navigation.js";
-import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createElement as h, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import type { ConnectionView } from "./connection-ui.js";
 import type { LocalSessionView } from "./service.js";
@@ -51,7 +51,7 @@ export const en = {
   managePrivacy: "Choose which sessions sync", privacyHelp: "Local only stops automatic chat sync. Explicit requests to Loop can still send the content needed for that action.",
   connectionOptions: "Manage connection", changeServer: "Change server", changeServerHelp: "Changing servers requires signing in again. Your existing conversations are kept.",
   disconnectHelp: "Disconnect Loop from this DSH. Local conversations are kept; automatic synchronization pauses.",
-  confirmDisconnect: "Disconnect Loop?", keepConnection: "Keep connected", back: "Back", returnChat: "Back to chat", openBrowser: "Open in browser",
+  confirmDisconnect: "Disconnect Loop?", keepConnection: "Keep connected", back: "Back", returnChat: "Back to chat", reload: "Reload", pageUnsupported: "This Loop server did not grant embedded page sign-in. Once the server is updated, authorize this app again.", pageAuthorization: "Sign in through your browser to view this page in DSH.", pageLoading: "Loading Loop…", pageSlow: "Loading is taking longer than expected. Reload to try again.",
   syncTitle: "Conversation sync", healthySync: "No messages waiting to sync.", connectionDetails: "Connection", moreLoop: "Loop", serverChanged: "Sign in to the new server",
 
 };
@@ -88,7 +88,7 @@ export const zh: Record<keyof typeof en, string> = {
   managePrivacy: "管理会话同步", privacyHelp: "“仅本地”关闭聊天的自动同步；主动让 Agent 操作 Loop 时，仍会发送该操作所需的内容。",
   connectionOptions: "连接管理", changeServer: "更换服务", changeServerHelp: "更换服务后需要重新登录。已有会话会保留。",
   disconnectHelp: "断开此 DSH 与 Loop 的连接，暂停自动同步。本地会话不会删除。",
-  confirmDisconnect: "断开 Loop 连接？", keepConnection: "保持连接", back: "返回", returnChat: "返回聊天", openBrowser: "在浏览器打开",
+  confirmDisconnect: "断开 Loop 连接？", keepConnection: "保持连接", back: "返回", returnChat: "返回聊天", reload: "重新加载", pageUnsupported: "当前 Loop 服务端没有提供面板登录授权。服务端更新后，可点下方按钮重新授权。", pageAuthorization: "请在系统浏览器中授权，完成后即可在这里查看此页面。", pageLoading: "正在加载 Loop…", pageSlow: "加载时间较长，可以重新加载。",
   syncTitle: "会话同步", healthySync: "没有等待同步的消息。", connectionDetails: "当前连接", moreLoop: "Loop", serverChanged: "登录新服务",
 
 };
@@ -253,7 +253,7 @@ async function openBrowserAfter(resolveUrl: () => Promise<string | undefined>) {
   }
 }
 
-export function LoopPanel({ t, call }: PanelProps) {
+export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEntry?: boolean }) {
   const [view, setView] = useState<ConnectionView>();
   const [serverUrl, setServerUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -327,10 +327,11 @@ export function LoopPanel({ t, call }: PanelProps) {
   const binding = status?.config.binding;
   const needsLogin = !binding || status?.config.enabled === false || label === "serverRevoked";
   const statusTone = connected ? "good" : visibleError || label === "serverRevoked" ? "bad" : binding || pendingLogin ? "waiting" : "neutral";
-  const showServerForm = !pendingLogin && (needsLogin || editingServer);
+  const showServerForm = !pendingLogin && (needsLogin || editingServer || (pageEntry && !connected));
   const workspaceUrl = binding ? `${binding.serverUrl.replace(/\/+$/, "")}/w/${encodeURIComponent(binding.workspaceId)}` : undefined;
   return h("section", { "aria-label": t("title"), className: "loop-settings" },
     h("style", null, loopUiStyles),
+    connected && binding && status?.config.oauth?.pageUserId ? h(LoopAuthenticatedPage, { key: status.config.oauth.grantId, serverUrl: binding.serverUrl, grantId: status.config.oauth.grantId, title: "Loop", t, call }) : null,
     h("header", { className: "loop-heading" }, h("h2", null, "Loop"), h("p", { className: "loop-muted" }, t("description"))),
     h("section", { className: "loop-card", "aria-label": t("connectionDetails") },
       h("div", { className: "loop-row" }, h("strong", null, t("connectionDetails")),
@@ -396,10 +397,92 @@ function LoopIcon({ page, size = 16 }: { page: LoopPage; size?: number }) {
   return h("svg", { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true }, h("path", { d: page.icon }));
 }
 
-function activeBinding(view?: ConnectionView) {
-  if (!view || ["starting", "authorizing", "connecting"].includes(view.login.phase) ||
-      view.status.config.enabled === false || connectionPresentation(view).label === "serverRevoked") return;
-  return view.status.config.binding;
+type PageAccessProps = PanelProps & { serverUrl: string; grantId?: string; supported?: boolean; url?: string; title: string };
+
+function LoopAuthenticatedPage({ serverUrl, grantId, supported, url, title, t, call }: PageAccessProps): ReactNode {
+  const [state, setState] = useState<"checking" | "ready" | "signin">("checking");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const requireSignIn = useCallback(() => setState("signin"), []);
+  const [bridgeReady, setBridgeReady] = useState(false);
+  const bridge = useRef<HTMLIFrameElement>(null);
+  useEffect(() => {
+    if (!grantId) return;
+    const abort = new AbortController();
+    const origin = new URL(serverUrl).origin;
+    let nonce: string | undefined;
+    const timer = setTimeout(() => setState("signin"), 15000);
+    const receive = async (event: MessageEvent) => {
+      const message = event.data;
+      if (event.source !== bridge.current?.contentWindow || event.origin !== origin ||
+          message?.channel !== "loop.external-page-session.v1") return;
+      if (message.type === "ready" && typeof message.nonce === "string" && !nonce) {
+        nonce = message.nonce;
+        try {
+          const session = await call<object>("page-session", { serverUrl, grantId }, abort.signal);
+          if (!abort.signal.aborted) bridge.current?.contentWindow?.postMessage({
+            ...session, channel: message.channel, nonce, type: "establish",
+          }, origin);
+        } catch { if (!abort.signal.aborted) setState("signin"); }
+      } else if (nonce && message.type === "result" && message.nonce === nonce) {
+        clearTimeout(timer);
+        setState(message.ok === true ? "ready" : "signin");
+      }
+    };
+    window.addEventListener("message", receive);
+    // Mount the document only after its ready listener is installed.
+    setBridgeReady(true);
+    return () => { abort.abort(); clearTimeout(timer); window.removeEventListener("message", receive); };
+  }, [serverUrl, grantId, call]);
+
+  if (state === "ready") return url ? h(LoopPageFrame, { url, serverUrl, title, t, onSignInRequired: requireSignIn }) : null;
+  if (!grantId || state === "signin") return h("div", { className: "loop-page-notice" },
+    h("p", null, t(supported === false ? "pageUnsupported" : "pageAuthorization")),
+    h("button", { className: "loop-button", type: "button", disabled: busy, onClick: async () => {
+      setBusy(true); setError("");
+      try { await openBrowserAfter(async () => (await call<{ authorizeUrl: string }>("login", { serverUrl })).authorizeUrl); }
+      catch (failure) { setError(String(failure)); }
+      finally { setBusy(false); }
+    } }, t("login")), error ? h("p", { role: "alert" }, error) : null);
+  return h("div", null, url ? h("p", { role: "status" }, t("pageLoading")) : null,
+    bridgeReady ? h("iframe", { ref: bridge, hidden: true, title: "Loop session", referrerPolicy: "no-referrer",
+      src: serverUrl.replace(/\/+$/, "") + "/external-page-session.html" }) : null);
+}
+
+export function LoopPageFrame({ url, serverUrl, title, t, onSignInRequired }: { onSignInRequired?(): void; url: string; serverUrl: string; title: string; t: PanelProps["t"] }): ReactNode {
+  const [loaded, setLoaded] = useState(false);
+  const [slow, setSlow] = useState(false);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [nonce] = useState(() => crypto.randomUUID());
+  useEffect(() => {
+    setLoaded(false); setSlow(false);
+    if (!url) return;
+    const timer = setTimeout(() => setSlow(true), 15000);
+    const origin = new URL(url).origin;
+    const path = new URL(url).pathname;
+    const initialize = () => frame.current?.contentWindow?.postMessage({ channel: "loop.global-page.v2", type: "init", nonce, revision: "dsh-panels-v1", path, locale: t("workspace") === zh.workspace ? "zh-CN" : "en" }, origin);
+    const receive = (event: MessageEvent) => {
+      if (event.source !== frame.current?.contentWindow || event.origin !== origin) return;
+      if (event.data?.channel === "loop.external-page-session.v1" && event.data.type === "ready") {
+        onSignInRequired?.();
+        return;
+      }
+      if (event.data?.channel !== "loop.global-page.v2") return;
+      if (event.data.type === "ready") initialize();
+    };
+    window.addEventListener("message", receive);
+    // The iframe may finish its initial load before its React bridge is mounted;
+    // both the native ready message and load event use the same presentation handshake.
+    const iframe = frame.current;
+    iframe?.addEventListener("load", initialize);
+    return () => { clearTimeout(timer); window.removeEventListener("message", receive); iframe?.removeEventListener("load", initialize); };
+  }, [url, nonce, t, onSignInRequired]);
+  return h("div", { style: { display: "flex", flexDirection: "column", height: "100%", minHeight: 0, flex: 1 } },
+    !loaded ? h("p", { role: "status", className: "loop-page-notice" }, t(slow ? "pageSlow" : "pageLoading")) : null,
+    h("iframe", { ref: frame, title, src: url, name: loopPageFrameName(serverUrl),
+      style: { flex: 1, width: "100%", minHeight: 0, border: 0 },
+      allow: "clipboard-read; clipboard-write; fullscreen; autoplay; picture-in-picture; web-share",
+      onLoad: () => setLoaded(true), onError: () => { setLoaded(false); setSlow(true); } }));
 }
 
 function usePanelConnection(call: Call) {
@@ -416,20 +499,24 @@ function usePanelConnection(call: Call) {
     void refresh(); const timer = setInterval(() => void refresh(), 5000);
     return () => { abort.abort(); clearInterval(timer); };
   }, [call]);
-  return { view, error, binding: activeBinding(view) };
+  return { view, error, binding: !error && connectionPresentation(view).connected ? view?.status.config.binding : undefined };
 }
 
 function LoopBusinessPage({ t, call, page, layout }: PanelProps & { page: LoopPage; layout: ClientContext["layout"] }) {
+  const [generation, setGeneration] = useState(0);
   const title = t("workspace") === zh.workspace ? page.zh : page.en;
   const { view, error, binding } = usePanelConnection(call);
+  const url = binding ? loopPageUrl(binding, page) : undefined;
   return h("section", { className: "loop-page", "aria-label": `Loop · ${title}` },
     h("style", null, loopUiStyles),
-    h("header", null, h("strong", null, title),
-      h("button", { type: "button", className: "loop-button", onClick: () => layout.selectPanel(null) }, t("returnChat"))),
-    error ? h("p", { role: "alert", className: "loop-error" }, error) : null,
-    binding ? h("div", { className: "loop-page-notice" }, h("a", {
-      href: loopPageUrl(binding, page), target: "_blank", rel: "noopener noreferrer", className: "loop-button primary",
-    }, t("openBrowser"), " · ", title)) : view ? h(LoopPanel, { t, call }) : h("p", { role: "status" }, t("loading")));
+    h("header", null, h("div", { className: "loop-page-title" }, h(LoopIcon, { page }), h("strong", null, title), h("span", { className: "loop-muted" }, "Loop")),
+      h("div", { className: "loop-actions" },
+        url ? h("button", { type: "button", className: "loop-button", onClick: () => setGeneration(value => value + 1) }, t("reload")) : null,
+        h("button", { type: "button", className: "loop-button", onClick: () => layout.selectPanel(null) }, t("returnChat")))),
+    error ? h("p", { role: "alert", className: "loop-page-notice loop-error" }, error) : null,
+    !view ? h("p", { role: "status", className: "loop-page-notice" }, t("loading")) : !url ? h("div", { style: { overflow: "auto" } }, h(LoopPanel, { t, call, pageEntry: true })) : null,
+    url ? h(LoopAuthenticatedPage, { key: `${url}:${view?.status.config.connectionGeneration}:${generation}`, call, supported: view?.status.config.oauth?.pageSessionSupported, grantId: view?.status.config.oauth?.pageUserId ? view.status.config.oauth.grantId : undefined, url, serverUrl: binding!.serverUrl, title: `Loop · ${title}`, t }) : null);
+
 }
 
 function LoopMoreItems({ t, layout, onDismiss }: { t: PanelProps["t"]; layout: ClientContext["layout"]; onDismiss(): void }) {
@@ -437,7 +524,7 @@ function LoopMoreItems({ t, layout, onDismiss }: { t: PanelProps["t"]; layout: C
   return h("div", { role: "group", "aria-label": "Loop" }, h("style", null, loopUiStyles),
     ...loopPages.slice(1).map(page => h("button", { key: page.id, type: "button", role: "menuitem", className: "loop-more-item",
       "aria-current": activePanelId === loopPanelId(page) ? "page" : undefined,
-      onClick: () => { onDismiss(); if (activePanelId === loopPanelId(page)) layout.selectPanel(null); layout.selectPanel(loopPanelId(page)); } }, h(LoopIcon, { page }), t("workspace") === zh.workspace ? page.zh : page.en)));
+      onClick: () => { onDismiss(); layout.selectPanel(loopPanelId(page)); } }, h(LoopIcon, { page }), t("workspace") === zh.workspace ? page.zh : page.en)));
 }
 
 /** DSH's public file-resource grammar preserves a rooted Markdown link after the session ID. */
@@ -469,11 +556,13 @@ export function loopReferencePageAddress(address: string): { url: string; server
 
 function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): ReactNode {
   const { tab } = useTabInfo();
-
+  const connection = usePanelConnection(call);
   const [error, setError] = useState("");
+  const [generation, setGeneration] = useState(0);
   const [destination, setDestination] = useState<{ url: string; serverUrl: string }>();
   useEffect(() => {
-    setDestination(undefined); setError("");
+    setDestination(undefined); setError(""); setGeneration(0);
+    if (!connection.binding) return;
     const lifetime = new AbortController();
     const signal = AbortSignal.any([tab.signal, lifetime.signal]);
     void (async () => {
@@ -485,9 +574,19 @@ function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): React
       if (!signal.aborted) setDestination({ url: loopReferenceUrl(origin, reference.path), serverUrl: origin.serverUrl });
     })().catch(failure => { if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => lifetime.abort();
-  }, [tab.navigation.address, tab.signal, call, t]);
-  if (destination) return h("a", { href: destination.url, target: "_blank", rel: "noopener noreferrer" }, t("openBrowser"));
-  return h("p", { role: error ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, error ? `${t("resourceUnavailable")} ${error}` : t("openingResource"));
+  }, [tab.navigation.address, tab.signal, call, t, connection.binding?.serverUrl, connection.binding?.ownerMemberId, connection.binding?.workspaceId]);
+  if (connection.view && !connection.binding) return h(LoopPanel, { t, call, pageEntry: true });
+  if (destination && connection.binding) {
+    return h("section", { className: "loop-page", "aria-label": "Loop" },
+      h("style", null, loopUiStyles),
+      h("header", null,
+        h("div", { className: "loop-page-title" }, h("strong", null, "Loop")),
+        h("div", { className: "loop-actions" },
+          h("button", { type: "button", className: "loop-button", onClick: () => setGeneration(value => value + 1) }, t("reload")))),
+      h(LoopAuthenticatedPage, { key: `${destination.url}:${connection.view?.status.config.connectionGeneration}:${generation}`, ...destination, supported: destination.serverUrl === connection.binding.serverUrl ? connection.view?.status.config.oauth?.pageSessionSupported : undefined, grantId: destination.serverUrl === connection.binding.serverUrl && connection.view?.status.config.oauth?.pageUserId ? connection.view.status.config.oauth.grantId : undefined, call, title: "Loop", t }));
+  }
+  const failure = error || connection.error;
+  return h("p", { role: failure ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, failure ? `${t("resourceUnavailable")} ${failure}` : t("openingResource"));
 }
 
 interface CatalogCandidate { name: string; value: string; description?: string; hint?: string }
@@ -703,14 +802,8 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
     name: "conversation.user.text.node", key: loopReferenceRule.id, priority: 100,
     inject: (sessionId: string) => ({ openReference: (url: string) => {
-      if (!url.startsWith("/mentions/")) {
-        if (parseLoopReferenceUrl(url)) window.open(url, "_blank", "noopener,noreferrer");
-        return;
-      }
-      void openBrowserAfter(async () => {
-        const origin = await call<{ serverUrl: string; workspaceId: string }>("session-resource-origin", { dshSessionId: sessionId });
-        return loopReferenceUrl(origin, url);
-      }).catch(() => ctx.sidebarRight.openResource(`dsh-resource://file/session/${encodeURIComponent(sessionId)}/${url.split("/").map(encodeURIComponent).join("/")}`));
+      if (url.startsWith("/mentions/")) ctx.sidebarRight.openResource(`dsh-resource://file/session/${encodeURIComponent(sessionId)}/${url.split("/").map(encodeURIComponent).join("/")}`);
+      else if (parseLoopReferenceUrl(url)) ctx.sidebarRight.openResource(`dsh-resource://loop/reference/${encodeURIComponent(url)}`, { kind: "loop-reference" });
     } }),
   }, LoopReferenceChip));
   const call: Call = async <T>(endpoint: string, payload: object = {}, signal?: AbortSignal) => {
@@ -718,25 +811,6 @@ export function apply(ctx: ClientContext): void {
     if (!result.ok) throw new Error(result.error.message);
     return result.value as T;
   };
-  ctx.effect(() => {
-    const info = ctx.layout.panelInfo;
-    let previous = info.getSnapshot().activePanelId;
-    let selection = 0;
-    const unsubscribe = info.subscribe(() => {
-      const active = info.getSnapshot().activePanelId;
-      if (active === previous) return;
-      previous = active;
-      const current = ++selection;
-      const page = loopPages.find(item => loopPanelId(item) === active);
-      // Restoring a saved layout must never launch the system browser.
-      if (!page || globalThis.navigator?.userActivation?.isActive === false) return;
-      void openBrowserAfter(async () => {
-        const binding = activeBinding(await call<ConnectionView>("status"));
-        return current === selection && binding ? loopPageUrl(binding, page) : undefined;
-      }).catch(() => { /* The visible panel provides status and a retry link. */ });
-    });
-    return () => { selection++; unsubscribe(); };
-  }, "loop-dsh: open selected Loop page in the browser");
   ctx.effect(() => ctx.on?.("connection/reset", invalidateCatalogCaches), "loop-dsh: reset catalog caches");
   for (const kind of ["agents", "knowledge"] as const) {
     ctx.effect(() => {

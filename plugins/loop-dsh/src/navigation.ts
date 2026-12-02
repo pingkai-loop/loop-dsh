@@ -17,3 +17,9 @@ export const loopPanelId = (page: LoopPage): string => `@pingkai/loop-dsh/${page
 export function loopPageUrl(binding: { serverUrl: string; workspaceId: string }, page: LoopPage): string {
   return `${binding.serverUrl.replace(/\/+$/, "")}/w/${encodeURIComponent(binding.workspaceId)}${page.path}`;
 }
+
+/** Existing Loop browser contract: isolated partitioned Human cookies, never Agent credentials. */
+export function loopPageFrameName(serverUrl: string): string {
+  const entry = new URL(`${serverUrl.replace(/\/+$/, "")}/external-page-session.html`).pathname;
+  return `__loop_external_page__:${JSON.stringify({ mode: "oauth-page", entry })}`;
+}
