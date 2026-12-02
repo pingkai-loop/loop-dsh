@@ -90,3 +90,6 @@ jobs:
         run: |
           gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
+          for archive in "$RUNNER_TEMP"/loop-daemon/loop_*.tar.*; do
+            gh release delete-asset "$RELEASE_TAG" "$(basename "$archive")" --yes
+          done
