@@ -284,6 +284,52 @@ test("loop_exec sends X-Loop-Execution-ID for only its current turn epoch", asyn
   } finally { await release(); rmSync(root, { recursive: true, force: true }); }
 });
 
+function assertStrictJsonSchema(schema: unknown, path = "$"): void {
+  assert.ok(schema && typeof schema === "object" && !Array.isArray(schema), `${path} must be a JSON Schema object`);
+  const record = schema as Record<string, unknown>;
+  if ("required" in record) {
+    assert.ok(
+      Array.isArray(record.required) && record.required.every((entry) => typeof entry === "string"),
+      `${path}.required must be a string array (never a Draft-3 boolean)`,
+    );
+    if (record.properties && typeof record.properties === "object" && !Array.isArray(record.properties)) {
+      for (const key of record.required as string[]) {
+        assert.ok(
+          Object.hasOwn(record.properties, key),
+          `${path}.required entry "${key}" must exist in ${path}.properties`,
+        );
+      }
+    }
+  }
+  if (record.properties && typeof record.properties === "object" && !Array.isArray(record.properties)) {
+    for (const [key, propSchema] of Object.entries(record.properties as Record<string, unknown>)) {
+      assertStrictJsonSchema(propSchema, `${path}.properties.${key}`);
+    }
+  }
+  if (record.items && typeof record.items === "object" && !Array.isArray(record.items)) {
+    assertStrictJsonSchema(record.items, `${path}.items`);
+  }
+}
+
+test("all registered Loop tools expose strict JSON Schema parameters and outputs without property-level required booleans", async () => {
+  const f = fixture();
+  const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
+  try {
+    const loopExec = f.tools.get("loop_exec");
+    const loopGuide = f.tools.get("loop_guide");
+    assert.ok(loopExec, "loop_exec must be registered");
+    assert.ok(loopGuide, "loop_guide must be registered");
+    for (const [name, tool] of f.tools.entries()) {
+      assertStrictJsonSchema(tool.parameters, `${name}.parameters`);
+      assertStrictJsonSchema(tool.output.schema, `${name}.output.schema`);
+    }
+    assert.deepEqual(loopExec.parameters.required, ["argv"]);
+    assert.equal("required" in loopExec.parameters.properties.argv, false);
+    assert.deepEqual(loopGuide.parameters.required, ["topic"]);
+    assert.equal("required" in loopGuide.parameters.properties.topic, false);
+  } finally { await release(); }
+});
+
 test("loop_exec output is accepted by the installed DSH public JSON Schema validator", {
   skip: !process.env.DSH_TOOLS_MODULE && "Set DSH_TOOLS_MODULE to the installed @deepseek-ai/dsh-tools/lib/index.js for host compatibility validation",
 }, async () => {

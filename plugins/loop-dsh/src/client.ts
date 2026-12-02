@@ -25,7 +25,7 @@ export const en = {
   openWorkspace: "Open Loop workspace",
   openingResource: "Opening Loop resource…", resourceUnavailable: "Could not open this Loop resource.",
   upgrade: "Upgrade Loop Daemon", upgradeHelp: "Use Loop’s native updater, then reconnect. Other Loop sessions follow the updater’s normal restart behavior.",
-  cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent",
+  cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent", machine: "Machine", superAgent: "Super Agent", untitledSession: "New session",
   sync: "New sessions sync to Loop. Sessions set to local only: {count}.",
   inactive: "Synchronization is paused while disconnected.",
   deliveryTitle: "Local message delivery (whole Daemon)", deliveryClear: "No queued or failed local messages.",
@@ -65,7 +65,7 @@ export const zh: Record<keyof typeof en, string> = {
   openWorkspace: "打开 Loop 工作区",
   openingResource: "正在打开 Loop 资源…", resourceUnavailable: "无法打开此 Loop 资源。",
   upgrade: "更新连接组件", upgradeHelp: "本机连接组件需要更新，完成后会自动重连。更新期间 Loop 连接会短暂中断。",
-  cancelled: "已取消登录", error: "连接失败", workspace: "工作区", agent: "Agent",
+  cancelled: "已取消登录", error: "连接失败", workspace: "工作区", agent: "Agent", machine: "设备", superAgent: "超级智能体", untitledSession: "新会话",
   sync: "新会话默认同步到 Loop。已设置为仅本地的会话：{count}。",
   inactive: "断开连接期间暂停同步。",
   deliveryTitle: "本地消息投递（整个 Daemon）", deliveryClear: "当前没有排队或失败的本地消息。",
@@ -143,6 +143,13 @@ const loopUiStyles = `
 @media(max-width:600px){.loop-settings{padding:16px}.loop-card{padding:16px}}
 `;
 
+export function formatLocalSessionLabel(session: Pick<LocalSessionView, "dshSessionId" | "title">, t: PanelProps["t"]): string {
+  const title = session.title?.trim();
+  if (title && title !== session.dshSessionId) return title;
+  const compactId = session.dshSessionId.replace(/^session-/i, "").slice(0, 8);
+  return compactId ? `${t("untitledSession")} (${compactId})` : session.dshSessionId;
+}
+
 function LocalSessionsPanel({ t, call }: PanelProps) {
   const [sessions, setSessions] = useState<LocalSessionView[]>([]);
   const [sessionId, setSessionId] = useState("");
@@ -168,7 +175,7 @@ function LocalSessionsPanel({ t, call }: PanelProps) {
     sessions.length === 0 ? null : h("div", null,
       h("select", { id: "loop-dsh-local-session", value: sessionId, disabled: busy, style: fieldStyle,
         onChange: (event: { target: { value: string } }) => { setSessionId(event.target.value); setError(""); } },
-        ...sessions.map(session => h("option", { key: session.dshSessionId, value: session.dshSessionId }, session.title || session.dshSessionId))),
+        ...sessions.map(session => h("option", { key: session.dshSessionId, value: session.dshSessionId }, formatLocalSessionLabel(session, t)))),
       selected ? h("div", null,
         h("label", { htmlFor: "loop-dsh-session-privacy" }, t("sessionPrivacy")),
         h("select", { id: "loop-dsh-session-privacy", value: selected.syncMode, disabled: busy, style: fieldStyle,
@@ -312,7 +319,10 @@ export function LoopPanel({ t, call }: PanelProps) {
         h("span", { role: "status", "aria-live": "polite", className: `loop-status ${statusTone}` }, h("span", { "aria-hidden": true }, "●"), " ", t(label))),
       binding ? h("dl", { className: "loop-identity" },
         h("div", null, h("dt", null, t("workspace")), h("dd", null, binding.workspaceName || binding.workspaceId)),
-        h("div", null, h("dt", null, t("agent")), h("dd", null, binding.displayName || binding.agentName))) : null,
+        h("div", null, h("dt", null, t("agent")), h("dd", null,
+          binding.displayName || binding.agentName,
+          binding.isSuperAgent ? h("span", { className: "loop-status neutral", style: { marginInlineStart: 6, fontWeight: 500 } }, t("superAgent")) : null)),
+        binding.machineName ? h("div", null, h("dt", null, t("machine")), h("dd", null, binding.machineName)) : null) : null,
       !showServerForm && status?.config.loopServerUrl ? h("p", { className: "loop-muted loop-address" }, status.config.loopServerUrl) : null,
       showServerForm ? h("div", { className: "loop-server-form" },
         editingServer ? h("p", { className: "loop-muted" }, t("changeServerHelp")) : null,
@@ -400,7 +410,7 @@ export function LoopPageFrame({ url, serverUrl, title, t }: { url: string; serve
     !loaded ? h("p", { role: "status", className: "loop-page-notice" }, t(slow ? "pageSlow" : "pageLoading")) : null,
     h("iframe", { ref: frame, title, src: url, name: loopPageFrameName(serverUrl),
       style: { flex: 1, width: "100%", minHeight: 0, border: 0 },
-      allow: "clipboard-read; clipboard-write; fullscreen; autoplay; picture-in-picture; web-share", allowFullScreen: true,
+      allow: "clipboard-read; clipboard-write; fullscreen; autoplay; picture-in-picture; web-share",
       onLoad: () => setLoaded(true), onError: () => { setLoaded(false); setSlow(true); } }));
 }
 
@@ -473,9 +483,10 @@ export function loopReferencePageAddress(address: string): { url: string; server
 function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): ReactNode {
   const { tab } = useTabInfo();
   const [error, setError] = useState("");
+  const [generation, setGeneration] = useState(0);
   const [destination, setDestination] = useState<{ url: string; serverUrl: string }>();
   useEffect(() => {
-    setDestination(undefined); setError("");
+    setDestination(undefined); setError(""); setGeneration(0);
     const lifetime = new AbortController();
     const signal = AbortSignal.any([tab.signal, lifetime.signal]);
     void (async () => {
@@ -488,7 +499,16 @@ function LoopReferencePanel({ t, call, useTabInfo }: ReferencePanelProps): React
     })().catch(failure => { if (!signal.aborted) setError(failure instanceof Error ? failure.message : String(failure)); });
     return () => lifetime.abort();
   }, [tab.navigation.address, tab.signal, call, t]);
-  if (destination) return h(LoopPageFrame, { key: destination.url, ...destination, title: "Loop", t });
+  if (destination) {
+    return h("section", { className: "loop-page", "aria-label": "Loop" },
+      h("style", null, loopUiStyles),
+      h("header", null,
+        h("div", { className: "loop-page-title" }, h("strong", null, "Loop")),
+        h("div", { className: "loop-actions" },
+          h("button", { type: "button", className: "loop-button", onClick: () => setGeneration(value => value + 1) }, t("reload")),
+          h("a", { href: destination.url, className: "loop-button", target: "_blank", rel: "noopener noreferrer" }, t("openBrowser")))),
+      h(LoopPageFrame, { key: `${destination.url}:${generation}`, ...destination, title: "Loop", t }));
+  }
   return h("p", { role: error ? "alert" : "status", style: { padding: 16, overflowWrap: "anywhere" } }, error ? `${t("resourceUnavailable")} ${error}` : t("openingResource"));
 }
 

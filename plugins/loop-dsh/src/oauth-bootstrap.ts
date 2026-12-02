@@ -138,7 +138,7 @@ interface CallbackHandle {
   close: () => Promise<void>;
 }
 
-async function startLoopbackCallbackServer(
+export async function startLoopbackCallbackServer(
   expectedState: string,
   timeoutMs: number,
   signal?: AbortSignal,
@@ -178,9 +178,20 @@ async function startLoopbackCallbackServer(
         return;
       }
 
+      const preferZh = /\bzh\b/i.test(String(req.headers["accept-language"] ?? ""));
+      const renderCallbackHtml = (title: string, heading: string, body: string) =>
+        `<!doctype html><html lang="${preferZh ? "zh-CN" : "en"}"><head><meta charset="utf-8"><title>${title}</title></head>` +
+        `<body style="font-family:system-ui,sans-serif;padding:2rem;max-width:520px;margin:0 auto;line-height:1.6">` +
+        `<h2>${heading}</h2><p>${body}</p>` +
+        `<script>try{history.replaceState(null,"","/oauth/callback")}catch{}</script></body></html>`;
+
       if (errorCode) {
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-        res.end("<h1>Loop authorization cancelled</h1><p>You may close this window.</p>");
+        res.end(
+          preferZh
+            ? renderCallbackHtml("Loop 授权已取消", "Loop 授权已取消", "你可以关闭此窗口并返回 DeepSeek Harness。")
+            : renderCallbackHtml("Loop authorization cancelled", "Loop authorization cancelled", "You may close this window."),
+        );
         if (!settled) {
           settled = true;
           rejectCode(
@@ -194,7 +205,11 @@ async function startLoopbackCallbackServer(
 
       if (!code) {
         res.writeHead(400, { "Content-Type": "text/html; charset=utf-8" });
-        res.end("<h1>Missing authorization code</h1><p>You may close this window.</p>");
+        res.end(
+          preferZh
+            ? renderCallbackHtml("缺少授权码", "缺少授权码", "请返回 DeepSeek Harness 重新发起登录。")
+            : renderCallbackHtml("Missing authorization code", "Missing authorization code", "You may close this window."),
+        );
         if (!settled) {
           settled = true;
           rejectCode(new Error("OAuth callback missing code parameter"));
@@ -204,10 +219,17 @@ async function startLoopbackCallbackServer(
 
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(
-        "<!doctype html><html><body style=\"font-family:system-ui,sans-serif;padding:2rem\">" +
-          "<h2>Loop connected to DeepSeek Harness</h2>" +
-          "<p>Finishing local daemon and runtime setup. You can close this window.</p>" +
-          "</body></html>",
+        preferZh
+          ? renderCallbackHtml(
+              "Loop · DeepSeek Harness",
+              "Loop 已连接到 DeepSeek Harness",
+              "正在完成本地守护进程与运行时配置，你可以关闭此窗口并返回 DeepSeek Harness。",
+            )
+          : renderCallbackHtml(
+              "Loop · DeepSeek Harness",
+              "Loop connected to DeepSeek Harness",
+              "Finishing local daemon and runtime setup. You can close this window.",
+            ),
       );
       if (!settled) {
         settled = true;

@@ -1,0 +1,159 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import test from "node:test";
+
+import { ConfigStore } from "../src/config.js";
+import { formatLocalSessionLabel, en, zh } from "../src/client.js";
+import { loopPages } from "../src/navigation.js";
+import { startLoopbackCallbackServer } from "../src/oauth-bootstrap.js";
+
+const execFileAsync = promisify(execFile);
+const cliEntryPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist/cli.js");
+
+test("CLI status reports bridgeConnected=true when daemon confirms an attached live host", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-cli-status-"));
+  const stateDir = join(root, "dsh-home", "loop-dsh");
+  const loopConfigDir = join(root, "loop-config");
+  const store = new ConfigStore(stateDir);
+  store.configure({ loopServerUrl: "https://loop.pingcap.cn", loopConfigDir });
+  mkdirSync(join(loopConfigDir, "run"), { recursive: true });
+
+  const daemonServer = createServer((req, res) => {
+    if (req.url === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ instanceId: "ins_cli_test", draining: false }));
+      return;
+    }
+    if (req.url === "/api/local/v1/runtimes/deepseek-harness/status") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          attached: true,
+          protocolVersion: 1,
+          hostVersion: "2.1.0",
+          activeStreams: 0,
+          daemonCapabilities: [
+            "host-session-admission",
+            "durable-local-turns",
+            "local-execution-epochs",
+            "machine-connect-recovery",
+            "source-session-routing",
+            "host-resource-catalog",
+            "host-conversation-mapping",
+            "host-model-selection",
+            "local-http-api",
+          ],
+          serverConnection: {
+            serverUrl: "https://loop.pingcap.cn",
+            workspaceId: "ws_test",
+            state: "connected",
+          },
+        }),
+      );
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => daemonServer.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = daemonServer.address() as AddressInfo;
+  writeFileSync(
+    join(loopConfigDir, "run", "daemon.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      desktopApiVersion: 2,
+      instanceId: "ins_cli_test",
+      pid: process.pid,
+      baseURL: `http://127.0.0.1:${port}`,
+      controlToken: "secret-control-token",
+    }),
+  );
+
+  try {
+    const { stdout } = await execFileAsync(process.execPath, [
+      cliEntryPath,
+      "status",
+      "--dsh-home",
+      join(root, "dsh-home"),
+      "--config-dir",
+      loopConfigDir,
+    ]);
+    const parsed = JSON.parse(stdout) as {
+      daemonRunning: boolean;
+      bridgeConnected: boolean;
+      bridgeStatus: { attached: boolean };
+    };
+    assert.equal(parsed.daemonRunning, true);
+    assert.equal(parsed.bridgeStatus.attached, true);
+    assert.equal(parsed.bridgeConnected, true);
+    assert.equal(stdout.includes("secret-control-token"), false);
+  } finally {
+    await new Promise<void>((resolve) => daemonServer.close(() => resolve()));
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("OAuth loopback callback page sets a clean title, strips query params, and localizes to Chinese", async () => {
+  const zhCallback = await startLoopbackCallbackServer("state-zh", 5_000);
+  try {
+    const res = await fetch(`${zhCallback.redirectUri}?code=code_zh&state=state-zh`, {
+      headers: { "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8" },
+    });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /<title>Loop · DeepSeek Harness<\/title>/);
+    assert.match(html, /Loop 已连接到 DeepSeek Harness/);
+    assert.match(html, /history\.replaceState\(null,"","\/oauth\/callback"\)/);
+    assert.equal(await zhCallback.waitForCode(), "code_zh");
+  } finally {
+    await zhCallback.close();
+  }
+
+  const enCallback = await startLoopbackCallbackServer("state-en", 5_000);
+  try {
+    const res = await fetch(`${enCallback.redirectUri}?code=code_en&state=state-en`, {
+      headers: { "Accept-Language": "en-US,en;q=0.9" },
+    });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /<title>Loop · DeepSeek Harness<\/title>/);
+    assert.match(html, /Loop connected to DeepSeek Harness/);
+    assert.equal(await enCallback.waitForCode(), "code_en");
+  } finally {
+    await enCallback.close();
+  }
+});
+
+test("Local session labels fall back cleanly from raw UUIDs and navigation labels match Loop Web", () => {
+  const tZh = (key: keyof typeof en) => zh[key];
+  const tEn = (key: keyof typeof en) => en[key];
+
+  assert.equal(
+    formatLocalSessionLabel({ dshSessionId: "session-062c1690-52fe-4686-b066-aa96d594ed3b", title: "" }, tZh),
+    "新会话 (062c1690)",
+  );
+  assert.equal(
+    formatLocalSessionLabel(
+      { dshSessionId: "session-062c1690-52fe-4686-b066-aa96d594ed3b", title: "session-062c1690-52fe-4686-b066-aa96d594ed3b" },
+      tEn,
+    ),
+    "New session (062c1690)",
+  );
+  assert.equal(
+    formatLocalSessionLabel({ dshSessionId: "session-062c1690-52fe-4686-b066-aa96d594ed3b", title: "本地隐私模式测试" }, tZh),
+    "本地隐私模式测试",
+  );
+
+  const drive = loopPages.find((p) => p.id === "drive");
+  const experts = loopPages.find((p) => p.id === "experts");
+  assert.equal(drive?.zh, "云盘");
+  assert.equal(experts?.zh, "专家 · 技能");
+});

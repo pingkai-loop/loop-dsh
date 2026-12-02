@@ -97,7 +97,13 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
 
       case "status": {
         const status = await service.getStatus();
-        process.stdout.write(JSON.stringify(status, null, 2) + "\n");
+        // Standalone CLI inspects the daemon directly rather than holding a live
+        // host SSE stream; report bridgeConnected consistently with host attachment.
+        const cliStatus = {
+          ...status,
+          bridgeConnected: status.bridgeConnected || Boolean(status.bridgeStatus?.attached),
+        };
+        process.stdout.write(JSON.stringify(cliStatus, null, 2) + "\n");
         return 0;
       }
 
