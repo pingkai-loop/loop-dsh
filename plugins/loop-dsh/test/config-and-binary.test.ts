@@ -163,6 +163,36 @@ test("packaged upgrade uses a temporary native helper and waits for capable disc
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
+test("packaged upgrade transcodes bundled .tar.zst archives into a verified .tar.gz for native loop upgrade", async () => {
+  if (process.platform === "win32") return;
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-upgrade-zst-"));
+  const bundle = join(root, "package", "daemon"), configDir = join(root, "loop");
+  mkdirSync(bundle, { recursive: true }); mkdirSync(join(configDir, "bin"), { recursive: true }); mkdirSync(join(configDir, "run"));
+  const capture = join(root, "capture.json");
+  writeFileSync(join(configDir, "bin", "loop"), "original running binary", { mode: 0o755 });
+  writeFileSync(join(configDir, "run", "daemon.json"), JSON.stringify({ instanceId: "zst-instance", pid: process.pid,
+    baseURL: "http://127.0.0.1:43210", controlToken: "local-control" }));
+  const helper = Buffer.from(`#!${process.execPath}\nconst fs=require('node:fs'),zlib=require('node:zlib'),crypto=require('node:crypto');const args=process.argv.slice(2);const file=args[args.indexOf('--archive-file')+1];const sha=args[args.indexOf('--sha256')+1];const bytes=fs.readFileSync(file);const tar=zlib.gunzipSync(bytes);fs.writeFileSync(process.env.UPGRADE_CAPTURE,JSON.stringify({file,shaMatch:crypto.createHash('sha256').update(bytes).digest('hex')===sha,isTar:tar.length>=512,argv:args}));\n`);
+  const zstArchive = buildTarZst([{ name: "loop", content: helper, mode: 0o755 }]);
+  const zstSha256 = createHash("sha256").update(zstArchive).digest("hex");
+  writeFileSync(join(bundle, "loop_2.1.3.tar.zst"), zstArchive);
+  writeFileSync(join(bundle, "manifest.json"), JSON.stringify({ schemaVersion: 1, artifacts: [{ platform: process.platform, arch: process.arch,
+    version: "2.1.3", archive: "loop_2.1.3.tar.zst", sha256: zstSha256 }] }));
+  const cfg = new ConfigStore(join(root, "state")); cfg.configure({ loopConfigDir: configDir });
+  const manager = new DaemonManager({ configStore: cfg, bundledDaemonDir: bundle, upgradeTimeoutMs: 2_000,
+    env: { ...process.env, UPGRADE_CAPTURE: capture },
+    fetchImpl: (async () => Response.json({ attached: false, activeStreams: 0, daemonCapabilities: ["host-session-admission", "durable-local-turns", "local-execution-epochs", "machine-connect-recovery", "source-session-routing", "host-resource-catalog", "host-conversation-mapping", "host-model-selection"] })) as typeof fetch });
+  try {
+    const res = await manager.upgradeDaemon();
+    assert.equal(res.ok, true);
+    const execution = JSON.parse(readFileSync(capture, "utf8"));
+    assert.match(execution.file, /upgrade-helper-.*loop_2\.1\.3\.tar\.gz$/);
+    assert.equal(execution.shaMatch, true);
+    assert.equal(execution.isTar, true);
+    assert.equal(readdirSync(join(configDir, "run")).some(name => name.startsWith("upgrade-helper-")), false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
 test("recovery reuses a native restart after an observed daemon temporarily disappears", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-restart-window-"));
   let publish: NodeJS.Timeout | undefined;
