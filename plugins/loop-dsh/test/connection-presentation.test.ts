@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { connectionPresentation, syncDeliveryPresentation, en, zh } from "../src/client.js";
 import type { ConnectionView } from "../src/connection-ui.js";
+import { LoopDshService } from "../src/service.js";
 
 test("connection UI distinguishes local attachment from the selected server's real native connection", () => {
   const view: ConnectionView = { login: { phase: "idle" }, status: {
@@ -20,8 +24,11 @@ test("connection UI distinguishes local attachment from the selected server's re
   view.status.localSessionsConnecting = true;
   assert.deepEqual(connectionPresentation(view), { connected: false, label: "toolsConnecting" });
   assert.ok(en.toolsConnecting && zh.toolsConnecting);
-  view.status.connectionError = "Admission retries exhausted";
   view.status.localSessionsConnecting = false;
+  view.status.syncError = "DSH session local could not sync to Loop: HTTP 403";
+  assert.deepEqual(connectionPresentation(view), { connected: true, label: "connected" });
+  delete view.status.syncError;
+  view.status.connectionError = "Admission retries exhausted";
   assert.deepEqual(connectionPresentation(view), { connected: false, label: "error" });
   delete view.status.connectionError;
   assert.deepEqual(connectionPresentation(view), { connected: true, label: "connected" });
@@ -46,4 +53,27 @@ test("delivery health reports daemon-wide pending and failed messages without ex
   assert.equal(syncDeliveryPresentation(status).label, "deliveryClear");
   assert.equal(syncDeliveryPresentation().label, "deliveryUnavailable");
   for (const key of ["deliveryTitle", "deliveryFailed", "deliveryPending", "deliveryOffline", "deliveryMissing", "deliveryAccess"] as const) assert.ok(en[key] && zh[key]);
+});
+
+test("LoopDshService exposes per-session message sync failures on syncError without poisoning connectionError", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-status-fault-domains-"));
+  const service = new LoopDshService({
+    stateDir: join(root, "state"),
+    loopConfigDir: join(root, "loop"),
+    autoDownloadBinary: false,
+    fetchImpl: async () => new Response("rejected", { status: 403 }),
+  });
+  service.configStore.update(c => ({
+    ...c,
+    binding: { serverUrl: "https://loop.example", workspaceId: "ws", machineId: "mac", machineName: "Mac", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true },
+  }));
+  Object.defineProperty(service.localTurnSync, "lastSyncError", { configurable: true, get: () => "DSH session local could not sync to Loop: HTTP 403" });
+  try {
+    const status = await service.getStatus();
+    assert.equal(status.connectionError, undefined);
+    assert.equal(status.syncError, "DSH session local could not sync to Loop: HTTP 403");
+  } finally {
+    await service.dispose();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

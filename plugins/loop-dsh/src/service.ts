@@ -63,6 +63,7 @@ export interface LoopDshStatusSnapshot {
   bridgeConnected: boolean;
   daemonInstanceId?: string;
   connectionError?: string;
+  syncError?: string;
   modelCatalogError?: string;
   localSessionsConnecting?: boolean;
   daemonUpgradeRequired?: boolean;
@@ -350,7 +351,8 @@ export class LoopDshService {
       bridgeConnected: this.runtimeBridge.isConnected,
       daemonInstanceId: this.runtimeBridge.currentDaemonInstanceId,
       localSessionsConnecting: this.localSessions?.connecting,
-      connectionError: this.lastConnectionError ?? (this.localSessions?.connecting ? undefined : this.localSessions?.lastError) ?? this.localTurnSync.lastSyncError,
+      connectionError: this.lastConnectionError ?? (this.localSessions?.connecting ? undefined : this.localSessions?.lastError),
+      syncError: this.localTurnSync.lastSyncError,
       modelCatalogError: this.modelCatalog?.lastError,
     };
   }
