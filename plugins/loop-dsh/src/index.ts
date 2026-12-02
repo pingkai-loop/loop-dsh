@@ -61,9 +61,18 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
     void service.restoreWorkspaceMemberships().catch(error => console.warn(`[loop-dsh] Workspace placement: ${error}`));
   });
 
-  ctx.inject?.(["piAiProviders"], modelContext => {
+  let modelCatalogAttached = false;
+  const attachModels = (modelContext: DshPluginContext) => {
+    if (modelCatalogAttached) return;
+    modelCatalogAttached = true;
     const dispose = service.attachModelCatalog(modelContext);
-    modelContext.effect?.(() => dispose, "loop-dsh: Loop model catalog");
+    modelContext.effect?.(() => () => { modelCatalogAttached = false; dispose(); }, "loop-dsh: Loop model catalog");
+  };
+  ctx.inject?.(["piAiProviders"], attachModels);
+  ctx.inject?.(["llm"], (llmContext) => {
+    queueMicrotask(() => {
+      if (!modelCatalogAttached) attachModels(llmContext);
+    });
   });
 
   ctx.inject?.(["connection", "webServer"], (uiContext) => {

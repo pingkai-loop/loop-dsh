@@ -2,7 +2,7 @@
 
 Connect DeepSeek Harness (DSH) to Loop through the native Machine → Loop Daemon → attached Runtime → Agent path.
 
-**Requirements**: DeepSeek Harness **`>=0.2.3-alpha.3`** and Node.js **`^24.22.3 || >=26.13.1`**.
+**Requirements**: DeepSeek Harness **`>=0.2.2-rc.5`** (supports public `0.2.2-rc.5` Desktop/CLI builds as well as `0.2.3-alpha.3+`) and Node.js **`>=24.9.0`**.
 
 - **OAuth 2.1 + PKCE Bootstrap** (`/api/v1/auth/oauth/{register,authorize,token,bootstrap/context,bootstrap}`)
 - **Shared Loop Daemon**: reuse a compatible live Desktop/CLI daemon from `~/.loop/run/daemon.json`. A normal release includes the platform headless executable (`.tar.zst`), verifies its SHA-256 and atomically installs it into `~/.loop/bin`; no separate daemon download, compiler or Node native addon is needed.
