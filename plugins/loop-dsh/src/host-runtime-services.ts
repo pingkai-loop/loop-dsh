@@ -115,7 +115,7 @@ export async function configureHostSessionServices(
       disposers.push(tools.register({
         name: "loop_guide",
         description: "Read optional Loop guidance for one relevant capability: discovery, resources, collaboration, delivery, or errors. Live action contracts remain in loop_exec help and schemas.",
-        parameters: { type: "object", additionalProperties: false, properties: { topic: { type: "string", enum: Object.keys(loopGuides), required: true } } },
+        parameters: { type: "object", additionalProperties: false, required: ["topic"], properties: { topic: { type: "string", enum: Object.keys(loopGuides) } } },
         output: { schema: { type: "object", required: ["text"], properties: { text: { type: "string" } } }, render: (_args: unknown, result: unknown) => [{ type: "text", text: (result as { text: string }).text }] },
         async execute(value: unknown) {
           assertActive();
@@ -127,8 +127,8 @@ export async function configureHostSessionServices(
       disposers.push(tools.register({
         name: "loop_exec",
         description: 'Call native Loop business APIs as this Agent. Domains include project (projects), task (assignments), scheduled-message (Loop reminders), kb (knowledge), and workspace (Agents, people, channels). DSH schedule_* tools address local session jobs, not Loop scheduled-message resources. Discover all domains with argv:["--help"], actions with ["<domain>","--help"], and input with ["<domain>","<action>","--input-schema"]. Call {argv:[domain,action],input:{...}} with an object, not quoted JSON. Check exitCode. For complete inventories, follow hasMore/nextCursor and deliver the requested records, inline or in a linked file. Reading all pages does not make an abbreviated answer complete; label summaries and samples as partial. Loop owns permissions; messaging and memory use Loop MCP tools.',
-        parameters: { type: "object", additionalProperties: false, properties: {
-          argv: { type: "array", required: true, items: { type: "string" }, description: "Literal arguments after loop exec. When input is present, use exactly the command group and action." },
+        parameters: { type: "object", additionalProperties: false, required: ["argv"], properties: {
+          argv: { type: "array", items: { type: "string" }, description: "Literal arguments after loop exec. When input is present, use exactly the command group and action." },
           input: { type: "object", additionalProperties: true, description: "Optional native action request object. Use the live --input-schema. Do not stringify this object or also put JSON in argv." },
         } },
         output: {

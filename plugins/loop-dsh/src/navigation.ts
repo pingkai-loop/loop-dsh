@@ -6,9 +6,9 @@ export const loopPages = [
   { id: "projects", en: "Projects", zh: "项目", path: "/projects", icon: "M3 7V4h7l2 3h9v13H3z" },
   { id: "workflows", en: "Workflows", zh: "工作流", path: "/workflows/schedules", icon: "M8 3h8v5H8zM2 16h7v5H2zM15 16h7v5h-7zM12 8v4M5 16v-4h14v4" },
   { id: "knowledge", en: "Knowledge", zh: "知识库", path: "/kb", icon: "M12 5C8 2 4 3 2 4v16c4-2 7-1 10 1 3-2 6-3 10-1V4c-2-1-6-2-10 1v16" },
-  { id: "drive", en: "Drive", zh: "网盘", path: "/drives", icon: "M5 4h14l3 12v4H2v-4zM2 16h20M6 18h1M10 18h1" },
+  { id: "drive", en: "Drive", zh: "云盘", path: "/drives", icon: "M5 4h14l3 12v4H2v-4zM2 16h20M6 18h1M10 18h1" },
   { id: "dataspaces", en: "DataSpaces", zh: "数据空间", path: "/dataspaces", icon: "M3 6a9 3 0 1 0 18 0 9 3 0 1 0-18 0M3 6v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0" },
-  { id: "experts", en: "Experts & Skills", zh: "专家与技能", path: "/exports/roles", icon: "M12 3l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" },
+  { id: "experts", en: "Experts & Skills", zh: "专家 · 技能", path: "/exports/roles", icon: "M12 3l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" },
   { id: "connectors", en: "Connectors", zh: "连接器", path: "/connectors", icon: "M8 2v5M16 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5" },
 ] as const;
 export type LoopPage = typeof loopPages[number];
