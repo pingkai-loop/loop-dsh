@@ -14,7 +14,7 @@ const catalogSource = (await readFile(new URL("src/catalog.ts", root), "utf8"))
 const navigationSource = await readFile(new URL("src/navigation.ts", root), "utf8");
 const source = linksSource + "\n" + catalogSource + "\n" + navigationSource + "\n" + clientSource
   .replace(/^import \{[\s\S]*?\} from "\.\/catalog\.js";\n/m, "")
-  .replace(/^import \{ loopPages, loopPanelId, loopPageUrl \} from "\.\/navigation\.js";\n/m, "")
+  .replace(/^import \{ loopPages, loopPanelId, loopPageUrl, loopPageFrameName \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import type \{ LoopPage \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import \{ loopReferenceUrl, loopReferenceRule, parseLoopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "")
   .replace(/^export \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");

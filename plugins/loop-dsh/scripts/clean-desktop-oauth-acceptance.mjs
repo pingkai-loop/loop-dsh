@@ -72,7 +72,7 @@ try {
   report.cases.push({name:'real-desktop-login-and-password-consent-callback',status:'passed'});
  }
  if (fromPanel) {
-   await page.getByRole('link', { name: 'Open in browser · Tasks' }).waitFor({ timeout: 45000 });
+   await page.locator('iframe[title="Loop · Tasks"]').waitFor({ timeout: 45000 });
    await openSettings();
    panel = page.getByRole('dialog', { name: 'Settings' }).locator('.loop-settings');
  }
@@ -95,22 +95,25 @@ try {
  await page.screenshot({path:join(root,`evidence/desktop-clean-v11-${restart?'restart':'connected'}.png`)});
  await button('Close').click();
  for (const name of ['Tasks', 'Inbox', 'Contacts', 'Projects', 'Workflows', 'Knowledge', 'Drive', 'DataSpaces', 'Experts & Skills', 'Connectors']) {
-   const link = page.getByRole('link', { name: `Open in browser · ${name}` });
+   const frame = page.locator(`iframe[title="Loop · ${name}"]`);
    if (name === 'Tasks') {
-     if (!await link.isVisible()) await button('Tasks').click();
+     if (!await frame.isVisible()) await button('Tasks').click();
    } else {
      await button('More').click();
      await page.getByRole('menuitem', { name, exact: true }).click();
    }
-   const url = new URL(await link.getAttribute('href'));
+   await frame.waitFor();
+   const url = new URL(await frame.getAttribute('src'));
    assert.equal(url.origin, new URL(after.binding.serverUrl).origin);
    assert.ok(url.pathname.startsWith('/w/' + encodeURIComponent(after.binding.workspaceId) + '/'));
-   assert.equal(await page.locator('.loop-page iframe').count(), 0);
-   const business = await external.newPage();
-   await business.goto(url.href);
-   await business.waitForFunction(() => document.body.innerText.trim().length > 12 && !/^Loading/i.test(document.body.innerText.trim()));
-   assert.equal(await business.locator('input[name="password"]').count(), 0);
-   await business.close();
+   const child = await (await frame.elementHandle()).contentFrame();
+   await child.waitForFunction(() => location.pathname.includes('/w/') && document.body.innerText.trim().length > 20);
+   const human = await child.evaluate(async () => {
+     const res = await fetch('/api/v1/me', { headers: { 'X-Loop-Browser-Session': 'oauth-page' } });
+     return res.ok && (await res.json()).id;
+   });
+   assert.equal(human, after.oauth.pageUserId);
+   assert.equal(await page.evaluate(() => window.loopAcceptanceTargets.length), restart ? 0 : 1);
    report.cases.push({ name: `authenticated-panel-${name}`, status: 'passed' });
  }
  report.status='passed';

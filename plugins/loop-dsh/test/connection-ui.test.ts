@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Context } from "@deepseek-ai/cordis";
-import plugin, { ConfigStore, ConnectionUiController, type LoginAndBootstrapOptions, type LoopDshService } from "../src/index.js";
+import { publicLoopDshConfig } from "../src/config.js";
+import plugin, { ConfigStore, ConnectionUiController, type LoginAndBootstrapOptions, LoopDshService } from "../src/index.js";
 
 test("plugin loads in real Cordis without optional sessionController or profileContext injection", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-cordis-load-"));
@@ -151,4 +152,23 @@ test("a second tab can cancel login while the authorization URL is still being p
     assert.equal((await login).ok, false);
     if (cancel.ok) assert.equal((cancel.value as { login: { phase: string } }).login.phase, "cancelled");
   } finally { await controller.dispose(); }
+});
+
+test("status redacts page tickets and only the active owner binding may request a handoff", () => {
+  const config = {
+    schemaVersion: 3 as const, enabled: true, autoDownloadBinary: false, sessionSyncModes: {},
+    oauth: { clientId: "client", grantId: "grant", pageUserId: "person", pageSessionTicket: "private-ticket", pageTicketExpiresAt: Date.now() + 120_000, refreshToken: "private-refresh" },
+    binding: { serverUrl: "https://loop.example", workspaceId: "work", agentId: "agent", machineId: "machine", machineName: "host", agentName: "assistant", isSuperAgent: false },
+  };
+  const visible = JSON.stringify(publicLoopDshConfig(config));
+  assert.ok(!visible.includes("private-ticket") && !visible.includes("private-refresh"));
+  const service = { configStore: { read: () => config } } as unknown as LoopDshService;
+  const read = (server: string, grant: string) => LoopDshService.prototype.pageSession.call(service, server, grant);
+  assert.throws(() => read("https://other.example", "grant"));
+  assert.throws(() => read(config.binding.serverUrl, "old-grant"));
+  assert.equal(read(config.binding.serverUrl, "grant").ticket, "private-ticket");
+  config.oauth.pageTicketExpiresAt = 0;
+  assert.equal(read(config.binding.serverUrl, "grant").ticket, undefined);
+  config.enabled = false;
+  assert.throws(() => read(config.binding.serverUrl, "grant"));
 });

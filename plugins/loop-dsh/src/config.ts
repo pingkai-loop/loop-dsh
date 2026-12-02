@@ -18,6 +18,11 @@ export interface LoopOAuthState {
   clientId: string;
   grantId?: string;
   refreshToken?: string;
+  pageUserId?: string;
+  pageSessionSupported?: boolean;
+  /** Short-lived, single-use ticket. Only exposed by the owner-only page-session RPC. */
+  pageSessionTicket?: string;
+  pageTicketExpiresAt?: number;
   scope?: string;
   resource?: string;
 }
@@ -129,7 +134,7 @@ export function defaultPluginStateDir(override?: string, env: NodeJS.ProcessEnv 
 
 /** Safe for status output, logs and UI. Tokens remain available only in ConfigStore. */
 export function publicLoopDshConfig(config: LoopDshConfig): LoopDshConfig {
-  return { ...config, oauth: config.oauth ? { ...config.oauth, refreshToken: undefined } : undefined };
+  return { ...config, oauth: config.oauth ? { ...config.oauth, refreshToken: undefined, pageSessionTicket: undefined } : undefined };
 }
 
 function ensurePrivateDir(dirPath: string): void {

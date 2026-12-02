@@ -76,6 +76,7 @@ export interface LoginAndBootstrapOptions {
   workDir?: string;
   callbackTimeoutMs?: number;
   openBrowser?: boolean;
+  requestPageSession?: boolean;
   onAuthorizeUrl?: (authorizeUrl: string) => void | Promise<void>;
   fetchImpl?: typeof fetch;
   signal?: AbortSignal;
@@ -328,7 +329,7 @@ export async function loginAndBootstrap(
   // available so PKCE, token exchange, bootstrap, and live ServerManager
   // reconciliation stay entirely inside loop daemon.
   const runningDaemon = await options.daemonManager.inspectRunningDaemon(savedConfig).catch(() => null);
-  if (runningDaemon?.status.daemonCapabilities?.includes("local-http-api")) {
+  if (!options.requestPageSession && runningDaemon?.status.daemonCapabilities?.includes("local-http-api")) {
     watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
     let loginId: string | undefined;
     const daemonBaseUrl = normalizeDaemonBaseUrl(runningDaemon.receipt.baseUrl);
@@ -526,6 +527,7 @@ export async function loginAndBootstrap(
     authorizeUrl.searchParams.set("resource", resource);
     authorizeUrl.searchParams.set("device_label", hostName);
     authorizeUrl.searchParams.set("host_source", "dsh");
+    if (options.requestPageSession) authorizeUrl.searchParams.set("page_session", "1");
 
     if (options.onAuthorizeUrl) {
       options.onProgress?.("authorizing");
@@ -546,6 +548,7 @@ export async function loginAndBootstrap(
       resource,
       code_verifier: codeVerifier,
     });
+    if (options.requestPageSession) tokenForm.set("page_session", "1");
     const tokenRes = await fetchImpl(`${serverUrl}/api/v1/auth/oauth/token`, {
       method: "POST",
       headers: {
@@ -559,6 +562,7 @@ export async function loginAndBootstrap(
       throw new Error(`OAuth token exchange failed (${tokenRes.status}): ${errText}`);
     }
     const tokenPayload = (await tokenRes.json()) as {
+      page_session_ticket?: string;
       grant_id?: string;
       workspace_id?: string;
       access_token: string;
@@ -655,6 +659,12 @@ export async function loginAndBootstrap(
       oauth: {
         clientId,
         grantId: tokenPayload.grant_id,
+        ...(options.requestPageSession ? { pageSessionSupported: Boolean(tokenPayload.page_session_ticket) } : {}),
+        ...(options.requestPageSession && tokenPayload.page_session_ticket && bootCtx.userId ? {
+          pageUserId: bootCtx.userId,
+          pageSessionTicket: tokenPayload.page_session_ticket,
+          pageTicketExpiresAt: Date.now() + 120_000,
+        } : {}),
         refreshToken: tokenPayload.refresh_token,
         scope: tokenPayload.scope ?? OAUTH_BOOTSTRAP_SCOPE,
         resource: tokenPayload.resource ?? resource,

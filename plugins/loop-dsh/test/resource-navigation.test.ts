@@ -4,7 +4,7 @@ import { loopReferenceAddress, loopReferenceUrl } from "../src/client.js";
 import { LoopDshService } from "../src/service.js";
 import { parseLoopReferenceUrl } from "../src/resource-links.js";
 
-test("canonical resource pages retain their original server and workspace when opened in the browser", () => {
+test("canonical resource pages retain their original server and workspace for the shared embedded session", () => {
   assert.deepEqual(parseLoopReferenceUrl("https://loop.test/base/w/original%20workspace/mentions/kb/one/doc/two"), {
     serverUrl: "https://loop.test/base", workspaceId: "original workspace", path: "/mentions/kb/one/doc/two",
   });
