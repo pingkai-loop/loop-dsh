@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
 
 import type { DshAgentHandle, SessionOpenRequest } from "./runtime-bridge.js";
 import { createLocalExecutionEpoch } from "./local-execution-epochs.js";
+import { mcpPluginSupportsOnDemand, resolvePiAiProviders } from "./pi-ai-compat.js";
 
 type Dispose = () => void | Promise<void>;
 
@@ -18,7 +19,7 @@ interface HostServices {
 export async function configureHostSessionServices(
   agent: DshAgentHandle,
   request: SessionOpenRequest,
-  options: { loadMcpPlugin?: () => Promise<unknown>; fetchImpl?: typeof fetch } = {},
+  options: { loadMcpPlugin?: () => Promise<unknown>; loadPiAiPlugin?: () => Promise<unknown>; fetchImpl?: typeof fetch } = {},
 ): Promise<Dispose> {
   const ctx = agent.ctx as unknown as HostServices;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -58,7 +59,8 @@ export async function configureHostSessionServices(
       const config = {
         transport: "streamable-http", serverName: "loop", url: env.LOOP_DSH_MCP_URL,
         headers: { Authorization: `Bearer ${env.LOOP_DSH_MCP_TOKEN}`, "X-Loop-Host-Session-ID": request.sessionId },
-        failOnStartupError: true, toolLoading: "on-demand", catalogDescriptionMaxLength: 80,
+        failOnStartupError: true,
+        ...(mcpPluginSupportsOnDemand(mcp) ? { toolLoading: "on-demand", catalogDescriptionMaxLength: 80 } : {}),
       };
       const fiber = await ctx.plugin(mcp, config);
       disposers.push(() => fiber.dispose());
@@ -71,7 +73,7 @@ export async function configureHostSessionServices(
       const model = env.LOOP_DSH_MODEL_ID || request.model;
       const api = ({ openai: "openai-completions", responses: "openai-responses", anthropic: "anthropic-messages" } as Record<string, string>)[env.LOOP_DSH_MODEL_WIRE_API || ""];
       if (!model || !api) throw new Error("Loop model binding is missing a supported wire API or model");
-      const providers = ctx.get("piAiProviders");
+      const providers = await resolvePiAiProviders(ctx, options.loadPiAiPlugin);
       if (!providers) throw new Error("The DSH pi-ai provider plugin is required for an explicit Loop model binding");
       const route = `loop-${createHash("sha256").update(agent.session.id).digest("hex").slice(0, 24)}`;
       const key = env.LOOP_DSH_MODEL_API_KEY;

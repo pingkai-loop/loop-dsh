@@ -4,8 +4,10 @@
 
 ## Requirements
 
-- **DeepSeek Harness (DSH)**: **`0.2.3-alpha.3` or newer** (`engines.dsh: ">=0.2.3-alpha.3"`, `@deepseek-ai/dsh-mcp-client: "0.2.3-alpha.3"`). Earlier versions (such as `0.2.3-alpha.2` or `0.2.2-*`) must be upgraded before installing `@pingkai/loop-dsh@2.x`.
-- **Node.js**: `^24.22.3 || >=26.13.1`.
+- **DeepSeek Harness (DSH)**: **`0.2.2-rc.5` or newer** (`engines.dsh: ">=0.2.2-rc.5"`). Compatible out of the box with both the public Desktop / npm `latest` release (**`0.2.2-rc.5`**) and **`0.2.3-alpha.3`+**:
+  - On DSH `>=0.2.3-alpha.3`, Loop models register via `ctx.piAiProviders` and Loop MCP tools use `toolLoading: "on-demand"`.
+  - On DSH `0.2.2-rc.5` (and `0.2.3-alpha.1..2`), the plugin automatically falls back to an isolated `@deepseek-ai/dsh-llm-pi-ai` adapter over `ctx.llm` and standard eager MCP tool loading with full feature parity.
+- **Node.js**: **`>=24.9.0`** (covers DSH `0.2.2-rc.5`'s bundled Node `24.21.0` runtime as well as Node `24.22+` and `26+`).
 - **Loop Server**: Loop `main` with `/api/local/v1` daemon support and external OAuth/embedded-page fixes (for incoming direct channel `@mention` mapping and machine binding deduplication, deploy Loop server including PR #6533 or newer).
 
 ## End-to-End Flow

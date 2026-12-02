@@ -92,6 +92,38 @@ test("session services bind model credentials only to the owning session and des
   } finally { await release(); }
 });
 
+test("session services support DSH 0.2.2-rc.5 without piAiProviders or MCP on-demand config fields", async () => {
+  const f = fixture();
+  delete f.services.piAiProviders;
+  let activeSnapshot: Record<string, any> = {};
+  f.services.llm = {
+    registerAdapter() { return { replace() {} }; },
+  };
+  const legacyMcpPlugin = {
+    name: "mcp-client-022",
+    Config: { type: "union", list: [{ dict: { transport: "streamable-http", serverName: "string", url: "string", failOnStartupError: "boolean" } }] },
+  };
+  const fakePiAi = {
+    apply(innerCtx: any, config: { providers: { get(): Record<string, any> } }) {
+      activeSnapshot = { ...config.providers.get() };
+      innerCtx.on("loader/volatile-update", () => { activeSnapshot = { ...config.providers.get() }; });
+    },
+  };
+  const release = await configureHostSessionServices(f.agent, f.request, {
+    loadMcpPlugin: async () => legacyMcpPlugin,
+    loadPiAiPlugin: async () => fakePiAi,
+  });
+  try {
+    assert.equal(f.plugins[0].config.toolLoading, undefined, "0.2.2-rc.5 MCP config must omit toolLoading");
+    assert.equal(f.plugins[0].config.catalogDescriptionMaxLength, undefined);
+    const selected = f.agent.model!.current!() as Record<string, unknown>;
+    assert.match(String(selected.provider), /^loop-/);
+    assert.equal(Object.keys(activeSnapshot).length, 1);
+    await release();
+    assert.equal(Object.keys(activeSnapshot).length, 0);
+  } finally { await release(); }
+});
+
 test("default context exposes discovery while detailed guidance is requested per capability", async () => {
   const f = fixture();
   const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });

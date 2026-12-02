@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ConfigStore } from "./config.js";
 import type { DaemonReceipt } from "./daemon-manager.js";
+import { resolvePiAiProviders, type PiAiRegistration } from "./pi-ai-compat.js";
 import type { CordisLikeContext, DshAgentHandle, RuntimeBridge } from "./runtime-bridge.js";
 
 export interface LoopModelSelection { modelProfileId?: string; model: string }
@@ -11,15 +12,13 @@ interface ModelEntry extends LoopModelSelection {
     assistant_tool_call_reasoning_replay: string; reasoning_effort_map: Record<string, string>;
   };
 }
-interface Registration { (): void; replace(profile: unknown): void }
-interface Providers { register(route: string, profile: unknown): Registration }
 
 /** UI metadata only. The native admission supplies a model ID to Loop; Loop
  * owns authorization, credentials and execution through its existing Process.
  * No model inventory or provider configuration is inserted into prompts.
  */
 export class LoopModelCatalog {
-  private readonly routes = new Map<string, { entry: ModelEntry; release: Registration }>();
+  private readonly routes = new Map<string, { entry: ModelEntry; release: PiAiRegistration }>();
   private readonly disposeHeaders?: () => void;
   private timer?: NodeJS.Timeout;
   private receipt?: DaemonReceipt;
@@ -34,6 +33,7 @@ export class LoopModelCatalog {
     bridge: Pick<RuntimeBridge, "isConnected" | "currentDaemonInstanceId" | "getSessionContext">;
     resolveReceipt(): Promise<DaemonReceipt | null>;
     fetchImpl?: typeof fetch;
+    loadPiAiPlugin?: () => Promise<unknown>;
   }) {
     this.disposeHeaders = options.ctx.on?.("llm-pi-ai/request-headers", (call: {provider:string;model:string;sessionId?:string;baseURL:string}, headers:Headers, next:()=>Headers) => {
       if (!call.provider.startsWith("loop-model-")) return next();
@@ -103,8 +103,9 @@ export class LoopModelCatalog {
       const page = await response.json() as { entries?: ModelEntry[] };
       if (!Array.isArray(page.entries)) throw new Error("Invalid Loop model catalog");
       if (this.identity() !== identity) return;
-      const providers = this.options.ctx.get?.("piAiProviders") as Providers | undefined;
+      const providers = await resolvePiAiProviders(this.options.ctx, this.options.loadPiAiPlugin);
       if (!providers) throw new Error("The DSH pi-ai provider plugin is unavailable");
+      if (this.identity() !== identity) return;
       const binding = this.options.configStore.read().binding!;
       const retained = new Set<string>();
       for (const entry of page.entries) {

@@ -66,3 +66,58 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.throws(()=>catalog.selection(agent),/unavailable/);
   } finally {catalog.dispose();rmSync(dir,{recursive:true,force:true});}
 });
+
+test("LoopModelCatalog falls back cleanly to ctx.llm + @deepseek-ai/dsh-llm-pi-ai on DSH 0.2.2-rc.5", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loop-model-catalog-022-"));
+  const configStore = new ConfigStore(dir);
+  configStore.update(c => ({ ...c, binding: { serverUrl: "https://loop.example", workspaceId: "ws", agentId: "agt", agentName: "DSH", machineId: "mac", machineName: "Mac", isSuperAgent: true } }));
+  const receipt = { schemaVersion: 1, desktopApiVersion: 2, pid: process.pid, instanceId: "test", baseUrl: "http://127.0.0.1:12345", controlToken: "ctrl" };
+  let activeSnapshot: Record<string, any> = {};
+  let configurableCalls = 0;
+  const llm = {
+    registerConfigurableProviders() { configurableCalls++; return { replace() {} }; },
+    registerModelDiscovery() { return () => {}; },
+    registerAdapter(routes: string[]) {
+      return { replace(nextRoutes: string[]) { routes = nextRoutes; } };
+    },
+  };
+  const fakePiAi = {
+    apply(innerCtx: any, config: { providers: { get(): Record<string, any> } }) {
+      innerCtx.llm.registerConfigurableProviders([]);
+      innerCtx.llm.registerModelDiscovery("ns", () => {});
+      activeSnapshot = { ...config.providers.get() };
+      let handle = Object.keys(activeSnapshot).length ? innerCtx.llm.registerAdapter(Object.keys(activeSnapshot), {}) : undefined;
+      innerCtx.on("loader/volatile-update", () => {
+        activeSnapshot = { ...config.providers.get() };
+        const keys = Object.keys(activeSnapshot);
+        if (!handle && keys.length) handle = innerCtx.llm.registerAdapter(keys, {});
+        else handle?.replace(keys);
+      });
+    },
+  };
+  let entries: Record<string, unknown>[] = [{ id: "p1", name: "GPT", modelProfileId: "p1", model: "gpt-test", wireApi: "openai" }];
+  const catalog = new LoopModelCatalog({
+    configStore,
+    resolveReceipt: async () => receipt,
+    loadPiAiPlugin: async () => fakePiAi,
+    bridge: { isConnected: true, currentDaemonInstanceId: "test", getSessionContext: () => ({ loopEnv: { LOOP_DSH_MCP_TOKEN: "tok" } } as any) },
+    ctx: {
+      get: name => (name === "llm" ? llm : undefined),
+      on: () => () => {},
+    },
+    fetchImpl: async () => Response.json({ entries }),
+  });
+  try {
+    await catalog.refresh();
+    assert.equal(configurableCalls, 0, "fallback must not collide with built-in configurable providers");
+    const routes = Object.keys(activeSnapshot);
+    assert.equal(routes.length, 1);
+    assert.equal(activeSnapshot[routes[0]!].displayName, "Loop · GPT");
+    entries = [];
+    await catalog.refresh();
+    assert.deepEqual(Object.keys(activeSnapshot), []);
+  } finally {
+    catalog.dispose();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
