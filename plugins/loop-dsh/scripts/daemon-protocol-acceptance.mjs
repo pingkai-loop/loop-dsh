@@ -139,6 +139,7 @@ const waitMessage = async (content, expectedMember) => {
 };
 const session = suffix => ({
   id: `dsh-protocol-${runId}-${suffix}`,
+  nextSequence: 1,
   cwd: join(root, "workspaces", `protocol-${runId}`, suffix),
 });
 const a = session("a"), b = session("b"), privateSession = session("private");
@@ -148,6 +149,7 @@ for (const item of [a, b, privateSession]) {
 }
 const localInput = (item, suffix, role = "user") => ({
   agentId, dshSessionId: item.id, cwd: item.cwd, serverUrl: serverURL, workspaceId, target,
+  expectedOwnerMemberId: config.binding.ownerMemberId, sourceSequence: item.nextSequence++,
   role, content: `Protocol acceptance ${runId} ${suffix}`,
   clientMessageId: `dsh-protocol-${runId}-${suffix}`, syncMode: "synced",
 });

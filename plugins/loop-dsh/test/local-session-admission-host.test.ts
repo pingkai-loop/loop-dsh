@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,7 +28,9 @@ test("installed DSH maintenance precedes tool capture and restores tools after i
   const requests: string[][] = [];
   let admission: LocalSessionAdmission | undefined;
   try {
-    for (const name of ["dsh-llm", "dsh-session", "dsh-session-projection", "dsh-system-prompt", "dsh-tools", "dsh-tool-registry-native", "dsh-agent", "dsh-agent-loop"]) {
+    const nativeTools = existsSync(join(packages, "dsh-tool-registry-native", "lib/index.js"))
+      ? "dsh-tool-registry-native" : "dsh-tool-executor-native";
+    for (const name of ["dsh-llm", "dsh-session", "dsh-session-projection", "dsh-system-prompt", "dsh-tools", nativeTools, "dsh-agent", "dsh-agent-loop"]) {
       const module = await load(name);
       await ctx.plugin(module.default ?? module, name === "dsh-agent-loop" ? { agents: [] } : {});
     }

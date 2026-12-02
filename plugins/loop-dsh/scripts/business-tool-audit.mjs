@@ -116,6 +116,7 @@ export async function auditBusinessTools(calls, cwd, { readOnlyFiles = [], conte
     // These observations are not Loop evidence: each runner still requires
     // native Loop tool results and independently checks canonical server state.
     // Keep host schedule mutations excluded; they cannot satisfy a Loop task.
+    if (name === "working_directory" && args && Object.keys(args).length === 0) continue;
     if (name === "list_agents" || name === "schedule_list" || name === "schedule_view") continue;
     // MCP catalog discovery is metadata, not resource content or business
     // evidence. Native Loop results and canonical effects are checked below
