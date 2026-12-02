@@ -49,7 +49,7 @@ When `/tmp/loop-headless` (or `LOOP_HEADLESS_BIN`) is present, `npm test` also e
 
 ## Architecture & Specifications
 
-- [`docs/external-integration-api.html`](./docs/external-integration-api.html) — **Loop 外部接入 API 文档**（面向外部开发者：左侧导航、纯文本 Mermaid 架构与时序图、`/api/local/v1/*` 全量参数级接口参考、curl/Python/Node.js 快速接入示例）。
+- [`docs/external-integration-api.html`](./docs/external-integration-api.html) — **Loop 外部接入 API 文档**（面向外部开发者：左侧导航、离线自带内联 SVG 架构与时序图、`/api/local/v1/*` 全量参数级接口参考、curl/Python/Node.js 快速接入示例）。
 - [`SPECS.md`](./SPECS.md) — canonical architecture, daemon bridge protocol, and product specifications.
 - [`docs/architecture.md`](./docs/architecture.md) — system topology, source module map, and local state layout.
 - [`docs/super-agent-api.html`](./docs/super-agent-api.html) — offline Chinese Super Agent guide, complete Exec/MCP schemas and Loop DSH code examples.
