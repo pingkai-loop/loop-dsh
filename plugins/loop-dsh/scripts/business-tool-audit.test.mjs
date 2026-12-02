@@ -5,6 +5,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { auditBusinessTools } from "./business-tool-audit.mjs";
 
+test("the host may report the working directory without changing it", async t => {
+  const cwd = await mkdtemp(join(tmpdir(), "loop-business-cwd-"));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const call = { type: "tool/call", seq: 1, data: { name: "working_directory", arguments: {} } };
+  await auditBusinessTools([call], cwd);
+  call.data.arguments = { cd: ".." };
+  await assert.rejects(auditBusinessTools([call], cwd), /non-Loop tool/);
+});
+
 test("native file delivery stays inside the current case and is not business evidence", async t => {
   const root = await mkdtemp(join(tmpdir(), "loop-business-delivery-"));
   t.after(() => rm(root, { recursive: true, force: true }));

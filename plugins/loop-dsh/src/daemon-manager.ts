@@ -188,22 +188,25 @@ export async function probeDaemonStatus(
   receipt: DaemonReceipt,
   fetchImpl: typeof fetch = fetch,
 ): Promise<HostRuntimeBridgeStatus | null> {
+  const readStatus = (path: string) => fetchImpl(normalizeDaemonBaseUrl(receipt.baseUrl) + path, {
+    method: "GET", redirect: "error",
+    headers: { "X-Loop-Control-Token": receipt.controlToken, Accept: "application/json" },
+    signal: AbortSignal.timeout(3_000),
+  });
   let response: Response;
   try {
-    response = await fetchImpl(
-      `${normalizeDaemonBaseUrl(receipt.baseUrl)}/api/local/v1/runtimes/deepseek-harness/status`,
-      {
-        method: "GET",
-        redirect: "error",
-        headers: {
-          "X-Loop-Control-Token": receipt.controlToken,
-          Accept: "application/json",
-        },
-        signal: AbortSignal.timeout(3_000),
-      },
-    );
+    response = await readStatus("/api/local/v1/runtimes/deepseek-harness/status");
   } catch {
     return null;
+  }
+  if (response.status === 401) {
+    // Older daemons can answer unknown /api/local paths with their generic 401.
+    // Only an authenticated legacy status response identifies an upgrade candidate.
+    const legacy = await readStatus("/api/internal/runtimes/deepseek-harness/status").catch(() => undefined);
+    const status = legacy?.ok ? await legacy.json().catch(() => undefined) : undefined;
+    if (typeof status?.attached === "boolean" && Number.isInteger(status.activeStreams)) {
+      throw new DaemonCompatibilityError(receipt);
+    }
   }
   if (response.status === 429 || response.status >= 500) throw new DaemonDrainingError(receipt);
   if (response.status === 404) throw new DaemonCompatibilityError(receipt);

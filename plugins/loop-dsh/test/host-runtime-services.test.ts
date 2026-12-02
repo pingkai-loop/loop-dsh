@@ -370,7 +370,7 @@ test("loop_exec output is accepted by the installed DSH public JSON Schema valid
   const release = await configureHostSessionServices(f.agent, f.request, { loadMcpPlugin });
   try {
     const tool = f.tools.get("loop_exec");
-    const parameters = module.valueSchemaSpecToJsonSchema(tool.parameters);
+    const { parameters } = module.projectToolSchema(tool, true);
     module.assertSupportedJsonSchema(parameters);
     assert.deepEqual(parameters.required, ["argv"]);
     assert.equal(parameters.properties.input.type, "object");

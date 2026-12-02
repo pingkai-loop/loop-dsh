@@ -4,7 +4,27 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { ConfigStore, DaemonManager, REQUIRED_DAEMON_CAPABILITIES, type EnsureDaemonResult } from "../src/index.js";
+import { ConfigStore, DaemonManager, DaemonCompatibilityError, probeDaemonStatus, REQUIRED_DAEMON_CAPABILITIES, type EnsureDaemonResult } from "../src/index.js";
+
+test("only authenticated legacy runtime status identifies an old daemon after a generic 401", async () => {
+  const receipt = { schemaVersion: 1 as const, desktopApiVersion: 2 as const, baseUrl: "http://127.0.0.1:1234", controlToken: "fixture", pid: process.pid, instanceId: "old" };
+  for (const [legacy, expected] of [
+    [Response.json({ attached: false, activeStreams: 0 }), DaemonCompatibilityError],
+    [new Response(null, { status: 401 }), /rejected discovery/],
+    [Response.json({}), /rejected discovery/],
+  ] as const) {
+    const urls: string[] = [];
+    await assert.rejects(probeDaemonStatus(receipt, async (url, init) => {
+      assert.equal(new Headers(init?.headers).get("X-Loop-Control-Token"), "fixture");
+      urls.push(String(url));
+      return urls.length === 1 ? new Response(null, { status: 401 }) : legacy;
+    }), expected);
+    assert.deepEqual(urls, [
+      receipt.baseUrl + "/api/local/v1/runtimes/deepseek-harness/status",
+      receipt.baseUrl + "/api/internal/runtimes/deepseek-harness/status",
+    ]);
+  }
+});
 
 for (const transientStatus of [200, 429, 503]) {
 test(`daemon discovery waits through native drain/status ${transientStatus} without spawning or killing the shared owner`, async () => {

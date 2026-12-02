@@ -15,4 +15,9 @@ jobs:
           cache-dependency-path: plugins/loop-dsh/package-lock.json
       - run: npm run bootstrap
       - run: npm run check
+      - name: Install the minimum supported DSH for host regression tests
+        run: npm install --prefix "$RUNNER_TEMP/dsh" --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5
       - run: npm test
+        env:
+          DSH_CLI_BIN: ${{ runner.temp }}/dsh/node_modules/.bin/dsh
+          DSH_TOOLS_MODULE: ${{ runner.temp }}/dsh/node_modules/@deepseek-ai/dsh-tools/lib/index.js
