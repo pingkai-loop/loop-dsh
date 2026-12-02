@@ -143,3 +143,41 @@ test("workspace repair handles either startup order and filters connection ident
   await LoopDshService.prototype.restoreWorkspaceMemberships.call(service);
   assert.deepEqual(workspace.sessionIds, [binding.dshSessionId]);
 });
+
+test("incoming direct channel mention places a dedicated #channel session alongside topic sessions in the same workspace", async t => {
+  const f = await fixture(t);
+  const path = join(f.home, "dsh6"); await mkdir(path);
+  f.workspaces.push({ id: "ws-dsh6", title: "dsh6", path, sessionIds: [] });
+
+  // First, a topic session already lives inside workspace dsh6 for channel chn_dsh6.
+  const topicBinding = f.binding({
+    scopeId: "chn_topic_1",
+    dshSessionId: "session-topic-1",
+    channelId: "chn_dsh6",
+    hostWorkspaceId: "ws-dsh6",
+    cwd: path,
+  });
+
+  // Next, an incoming direct channel @mention resolves scopeId === channelId with title "#dsh6".
+  const channelReq: IncomingConversation = {
+    ...f.request,
+    scopeId: "chn_dsh6",
+    channelId: "chn_dsh6",
+    channelName: "dsh6",
+    title: "#dsh6",
+    dshSessionId: "session-channel-main",
+  };
+  const placed = await resolveIncomingConversation(f.ctx, channelReq, [topicBinding], () => {}, f.home);
+  assert.deepEqual(placed, {
+    dshSessionId: "session-channel-main",
+    cwd: path,
+    hostWorkspaceId: "ws-dsh6",
+    hostWorkspaceName: "dsh6",
+  });
+  assert.ok(f.workspaces[1]!.sessionIds.includes("session-channel-main"));
+  assert.equal(f.agents.get("session-channel-main")!.session.title, "#dsh6");
+  // Retrying the same incoming channel resolution is idempotent and does not duplicate the session.
+  const repeated = await resolveIncomingConversation(f.ctx, channelReq, [topicBinding], () => {}, f.home);
+  assert.deepEqual(repeated, placed);
+  assert.equal(f.creates(), 1);
+});
