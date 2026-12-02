@@ -47,6 +47,7 @@ test("connection UI refuses non-owner peers and joins repeated sign-in clicks", 
     assert.equal(first.ok, true);
     assert.deepEqual(duplicate, first);
     assert.equal(attempts, 1);
+    assert.equal((await controller.handle("login", { serverUrl: "https://different.example" }, owner)).ok, false);
     const changedServer = await controller.handle("configure", { serverUrl: "https://different.example" }, owner);
     assert.equal(changedServer.ok, false);
     const cancel = await controller.handle("cancel-login", {}, owner);

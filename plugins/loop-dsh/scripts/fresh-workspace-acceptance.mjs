@@ -41,7 +41,7 @@ async function rpc(method, request) {
   assert.equal(r.status, 200); const d = await r.json(); assert.equal(d.result?.ok, true, d.result?.error?.message); return d.result.value;
 }
 const { chromium } = await import(pathToFileURL(resolve(process.env.DSH_PLAYWRIGHT_MODULE)).href);
-let desktop, browser;
+let desktop;
 try {
   const deadline = Date.now() + 180000;
   for (;;) {
@@ -66,18 +66,26 @@ try {
     await page.getByText("Loop", { exact: true }).click();
   }
   await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
   await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).waitFor();
   await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).click();
-  const link = panel.getByRole("link", { name: "Continue authorization in browser", exact: true }); await link.waitFor();
-  const url = new URL(await link.getAttribute("href")); assert.equal(url.origin, server); url.searchParams.set("workspace_id", workspace.id);
-  browser = await chromium.launch({ headless: true, channel: "chrome" }); const auth = await browser.newPage();
-  await auth.goto(url.href, { waitUntil: "networkidle" });
-  await auth.locator('input[name="email"]').fill(account.email); await auth.locator('input[name="password"]').fill(account.password);
-  await auth.getByRole("button", { name: "Sign in", exact: true }).click();
+  const frame = panel.locator('iframe[title="Sign in to Loop"]');
+  await frame.waitFor();
+  assert.equal(new URL(await frame.getAttribute("src")).origin, server);
+  const auth = frame.contentFrame();
+  const email = auth.locator('input[name="email"]');
+  const allow = auth.getByRole("button", { name: "Allow connection", exact: true });
+  await Promise.race([email.waitFor(), allow.waitFor()]);
+  if (await email.isVisible()) {
+    await email.fill(account.email);
+    await auth.locator('input[name="password"]').fill(account.password);
+    await auth.getByRole("button", { name: "Sign in", exact: true }).click();
+  }
+  await auth.getByRole("combobox").click();
+  await auth.getByRole("option", { name: workspace.name, exact: false }).click();
   await auth.getByRole("button", { name: "Allow connection", exact: true }).waitFor();
-  await auth.screenshot({ path: join(output, "new-workspace-oauth-consent.png") });
+  await page.screenshot({ path: join(output, "new-workspace-oauth-consent.png") });
   await auth.getByRole("button", { name: "Allow connection", exact: true }).click();
-  await auth.getByRole("heading", { name: "Loop connected to DeepSeek Harness", exact: true }).waitFor({ timeout: 60000 });
   await panel.getByText("● Connected", { exact: true }).waitFor({ timeout: 180000 });
   const after = await json(configPath); assert.equal(after.binding.workspaceId, workspace.id);
   assert.notEqual(after.binding.agentId, before.binding.agentId); assert.notEqual(after.binding.machineId, before.binding.machineId);
@@ -117,5 +125,5 @@ try {
   report.newWorker = { id: worker.id, memberId: worker.memberId, name: workerName };
   report.status = "prepared-and-directory-verified"; report.remaining = "Run source-session-acceptance with this profile and name discovery to verify actual new-workspace dispatch and callbacks";
 } catch (e) { report.status = "failed"; report.error = safe(e.message); process.exitCode = 1; }
-finally { await browser?.close(); await desktop?.close(); report.finishedAt = new Date().toISOString(); await save(); }
+finally { await desktop?.close(); report.finishedAt = new Date().toISOString(); await save(); }
 console.log(JSON.stringify({ status: report.status, report: join(output, "report.json"), error: report.error }));
