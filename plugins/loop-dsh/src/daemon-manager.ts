@@ -20,7 +20,7 @@ import { delimiter, dirname, join, posix, resolve } from "node:path";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { gunzipSync, zstdDecompressSync } from "node:zlib";
+import { gunzipSync, gzipSync, zstdDecompressSync } from "node:zlib";
 
 import {
   type ConfigStore,
@@ -867,8 +867,25 @@ export class DaemonManager {
         if (binaryPath) {
           const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(join(this.bundledDaemonDir, "manifest.json"), "utf8")));
           const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch)!;
-          args = ["upgrade", "--archive-file", join(this.bundledDaemonDir, artifact.archive),
-            "--sha256", artifact.sha256, "--target-version", artifact.version,
+          let upgradeArchivePath = join(this.bundledDaemonDir, artifact.archive);
+          let upgradeArchiveSha256 = artifact.sha256;
+          if (artifact.archive.endsWith(".tar.zst")) {
+            // Native `loop upgrade --archive-file` currently reads gzip tarballs.
+            // Transcode the verified `.tar.zst` payload into the temporary helper dir.
+            const zstBytes = readFileSync(upgradeArchivePath);
+            const expectedSha = parseExpectedSha256(artifact.sha256);
+            const actualSha = createHash("sha256").update(zstBytes).digest("hex").toLowerCase();
+            if (actualSha !== expectedSha) {
+              throw new Error(`Headless loop binary SHA-256 mismatch: expected ${expectedSha}, got ${actualSha}`);
+            }
+            const tarBytes = decompressDaemonArchive(zstBytes);
+            const gzBytes = gzipSync(tarBytes, { level: 1 });
+            upgradeArchivePath = join(helperDir, artifact.archive.replace(/\.tar\.zst$/, ".tar.gz"));
+            writeFileSync(upgradeArchivePath, gzBytes, { mode: 0o600 });
+            upgradeArchiveSha256 = createHash("sha256").update(gzBytes).digest("hex");
+          }
+          args = ["upgrade", "--archive-file", upgradeArchivePath,
+            "--sha256", upgradeArchiveSha256, "--target-version", artifact.version,
             "--expected-instance-id", receipt.instanceId];
         }
       }
