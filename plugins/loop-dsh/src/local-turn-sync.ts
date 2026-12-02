@@ -39,6 +39,26 @@ export interface HostSessionBinding {
   replyReceipts?: Array<{ inputId: string; scopeId: string; subscriptionGeneration: number }>;
 }
 
+/**
+ * Best-effort local pre-check for whether a binding represents a host-originated
+ * conversation belonging to the current Loop connection. Loop Server remains the
+ * authoritative gatekeeper for title updates; this helper avoids needless HTTP
+ * traffic for bindings already known to be Loop-originated or foreign.
+ */
+function canSyncSessionTitle(
+  binding: HostSessionBinding,
+  owner: { serverUrl: string; workspaceId: string; ownerMemberId?: string },
+): boolean {
+  return Boolean(
+    binding.conversationOpeningId &&
+    !binding.conversationOpeningId.startsWith("loop:") &&
+    binding.syncMode !== "local_only" &&
+    (!binding.syncServerUrl || binding.syncServerUrl === owner.serverUrl) &&
+    (!binding.syncWorkspaceId || binding.syncWorkspaceId === owner.workspaceId) &&
+    (!binding.syncOwnerMemberId || binding.syncOwnerMemberId === owner.ownerMemberId),
+  );
+}
+
 /** Read-only classification of the daemon's existing source ownership.
  * This is not an authorization grant: the daemon still validates every attach
  * and write. Unknown/native scope encodings are never adopted as local roots.
@@ -448,17 +468,10 @@ export class LocalTurnSyncClient {
     if (!isLocalSourceSession(owner.agentId, sessionId, bindings, this.getSessionContext?.(sessionId))) return true;
     const binding = bindings.find(item => item.agentId === owner.agentId);
     // Wait for the ordinary first-message receipt. Never create a conversation
-    // for a title, nor rename an associated Task/Project or a Loop-originated
-    // inbound thread/DM/channel (whose opening marker starts with "loop:").
+    // for a title, and skip bindings already known locally not to be host-owned
+    // conversations on the active Loop connection.
     if (!binding?.scopeId) return false;
-    if (
-      !binding.conversationOpeningId ||
-      binding.conversationOpeningId.startsWith("loop:") ||
-      binding.syncMode === "local_only" ||
-      (binding.syncServerUrl && binding.syncServerUrl !== owner.serverUrl) ||
-      (binding.syncWorkspaceId && binding.syncWorkspaceId !== owner.workspaceId) ||
-      (binding.syncOwnerMemberId && binding.syncOwnerMemberId !== owner.ownerMemberId)
-    ) return true;
+    if (!canSyncSessionTitle(binding, owner)) return true;
     const receipt = await this.requireReceipt();
     if (!current()) return true;
     const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/title`, {
@@ -515,22 +528,21 @@ export class LocalTurnSyncClient {
           try {
             if (await this.syncSessionTitle(id, entry.title, entry.sequence, entry.identity, titleLifetime.signal)) {
               if (titles.get(id) === entry) titles.delete(id);
-              if (this.syncFailures.get(id)?.messageId === "title") this.syncFailures.delete(id);
               continue;
             }
           } catch (error) {
             if (disposed) break;
+            // Session title sync is best-effort display metadata: never pollute
+            // message syncFailures or global connection status when Loop rejects
+            // or defers a per-session title update (e.g. archived/deleted thread,
+            // revoked access, Loop-originated scope, or older server).
             if (error instanceof LocalSyncError && !error.retryable) {
               if (titles.get(id) === entry) titles.delete(id);
-              const message = `Loop could not sync the session title (${error.message}); check Loop access and daemon compatibility.`;
-              this.syncFailures.set(id, { identity: entry.identity, messageId: "title", error: message });
-              this.onError(new Error(message));
+              this.onError(new Error(`Loop skipped session title sync for ${id} (${error.message}).`));
               continue;
             }
             if (entry.attempts === 4) {
-              const message = "Loop session title is waiting to sync; it will retry when the connection is ready.";
-              this.syncFailures.set(id, { identity: entry.identity, messageId: "title", error: message });
-              this.onError(new Error(message));
+              this.onError(new Error(`Loop session title for ${id} is waiting to sync; it will retry when the connection is ready.`));
             }
           }
           entry.attempts++;

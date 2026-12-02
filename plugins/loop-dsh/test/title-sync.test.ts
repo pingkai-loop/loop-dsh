@@ -95,5 +95,46 @@ test("a loaded durable title recovers after reconnect and waits for the canonica
     client.reconcileSessionTitles();
     for (let i=0; i<100 && sends<2; i++) await wait(10);
     assert.equal(sends, 2);
+    assert.equal(client.lastSyncError, undefined);
   } finally { dispose(); rmSync(root, { recursive:true, force:true }); }
+});
+
+test("terminal 4xx title sync rejections degrade gracefully without poisoning sync or connection status", async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-title-4xx-"));
+  const configStore = new ConfigStore(root);
+  configStore.update(c => ({ ...c, binding: { serverUrl: "https://loop.example", workspaceId: "ws", machineId: "mac", machineName: "Mac", agentId: "agent", agentName: "Agent", ownerMemberId: "owner", isSuperAgent: true } }));
+  const listeners = new Map<string, (...args: any[]) => void>();
+  const warnings: string[] = [];
+  let statusToReturn = 403;
+  let posts = 0;
+  const binding: HostSessionBinding = {
+    agentId: "agent", dshSessionId: "local", loopScopeKey: "agent:host-session:local",
+    syncMode: "synced", updatedAt: "", scopeId: "thread-archived", conversationOpeningId: "dsh-msg-1",
+  };
+  const client = new LocalTurnSyncClient({
+    configStore,
+    resolveReceipt: () => receipt,
+    onError: error => warnings.push(error.message),
+    fetchImpl: async (_url, options) => {
+      if (options?.method === "GET") return Response.json({ bindings: [binding] });
+      posts++;
+      return new Response("rejected", { status: statusToReturn });
+    },
+  });
+  const dispose = client.attachCordisSessionListener({ on: (name, fn) => { listeners.set(name, fn); return () => listeners.delete(name); } }, () => false);
+  const title = (value: string, seq: number) => listeners.get("session/event")!({ id: "local" }, { type: "session/title", seq, data: { title: value, source: { kind: "provider" } } });
+  try {
+    for (const [index, status] of ([403, 404, 400] as const).entries()) {
+      statusToReturn = status;
+      title(`Title ${status}`, index + 1);
+      for (let i = 0; i < 100 && posts < index + 1; i++) await wait(5);
+      await wait(25);
+      assert.equal(posts, index + 1, `HTTP ${status} title rejection must not retry`);
+      assert.equal(client.lastSyncError, undefined, `HTTP ${status} title rejection must not set lastSyncError`);
+    }
+    assert.equal(warnings.length, 3);
+    assert.match(warnings[0]!, /HTTP 403/);
+    assert.match(warnings[1]!, /HTTP 404/);
+    assert.match(warnings[2]!, /HTTP 400/);
+  } finally { dispose(); rmSync(root, { recursive: true, force: true }); }
 });
