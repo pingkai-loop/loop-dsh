@@ -484,7 +484,11 @@ export function installBundledHeadlessBinary(
   if (!lstatSync(manifestPath).isFile()) throw new Error("Bundled daemon manifest must be a regular file");
   const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
   const artifact = manifest.artifacts.find((entry) => entry.platform === platform && entry.arch === arch);
-  if (!artifact) throw new Error(`This plugin package has no bundled Loop Daemon for ${platform}/${arch}; install a release that supports this platform`);
+  if (!artifact) {
+    throw new Error(
+      `This plugin package has no bundled Loop Daemon for ${platform}/${arch}; install loop-dsh-${platform}-${arch}.tgz or the universal loop-dsh.tgz`,
+    );
+  }
   const archivePath = join(bundleDir, artifact.archive);
   if (!existsSync(archivePath) || !lstatSync(archivePath).isFile()) throw new Error("Bundled Loop Daemon archive is missing or is not a regular file; reinstall the plugin package");
   return installHeadlessArchive(readFileSync(archivePath), artifact.sha256, configDir, platform);

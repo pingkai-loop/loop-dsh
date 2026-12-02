@@ -59,7 +59,7 @@ jobs:
           chmodSync(executable, 0o755);
           JS
           LOOP_HEADLESS_BIN="$RUNNER_TEMP/loop-headless" npm test
-      - name: Build installation archive
+      - name: Build installation archives
         run: |
           node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json"
           mkdir -p dist
@@ -69,12 +69,24 @@ jobs:
           const [packed] = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/loop-pack.json', 'utf8'));
           renameSync('dist/' + packed.filename, 'dist/loop-dsh.tgz');
           JS
+          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64 win32-arm64; do
+            node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package-$target" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json" --target "$target" --skip-build
+            npm pack "$RUNNER_TEMP/loop-release-package-$target" --pack-destination dist --json > "$RUNNER_TEMP/loop-pack-$target.json"
+            TARGET="$target" node --input-type=module <<'JS'
+          import {readFileSync, renameSync} from 'node:fs';
+          const target = process.env.TARGET;
+          const [packed] = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/loop-pack-' + target + '.json', 'utf8'));
+          renameSync('dist/' + packed.filename, 'dist/loop-dsh-' + target + '.tgz');
+          JS
+          done
           cd dist
-          sha256sum loop-dsh.tgz > loop-dsh.tgz.sha256
-      - name: Publish version and archive
+          for archive in loop-dsh.tgz loop-dsh-*.tgz; do
+            sha256sum "$archive" > "$archive.sha256"
+          done
+      - name: Publish version and archives
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 --clobber
+          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
