@@ -12,7 +12,7 @@
  * Run only against the isolated ports supplied by DSH_GUI_HOST_PORT (33330) and
  * DSH_GUI_LOOP_PORT (33329). Never point this script at a daily or remote service.
  * Optional daemon-restart case sends SIGTERM only after verifying the receipt PID
- * runs this directory's bin/loop-headless daemon. Coordinate with other testers.
+ * runs this profile's packaged daemon. Coordinate with other testers.
  */
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -87,8 +87,10 @@ const until = async (predicate, label, timeout = 30_000) => {
 };
 const connected = async () => until(async () => /^●\s+Connected$/.test((await status.innerText()).trim()), "DSH runtime visibly connected");
 const clickLogin = async () => {
+  const change = panel.getByRole("button", { name: "Change server", exact: true });
+  if (await change.isVisible() && await change.isEnabled()) await change.click();
   const event = page.waitForEvent("popup");
-  await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).click();
+  await panel.getByRole("button", { name: /^(Sign in to Loop|Sign in to the new server)$/ }).click();
   const popup = await event;
   await popup.waitForURL(url => url.origin === loopUrl, { timeout: 15_000 });
   return popup;
@@ -105,23 +107,24 @@ const authorize = async popup => {
     report.passwordLoginExercised = true;
   }
   const consent = await popup.locator("body").innerText();
-  assert.match(consent, /register this machine/);
+  assert.match(consent, /register this machine/i);
   assert.match(consent, /Choose workspace/);
-  assert.match(consent, /Register this machine and connect a standard Loop Agent/);
+  assert.match(consent, /Register this machine and connect a (?:standard )?Loop Agent/);
   assert.doesNotMatch(consent, /Access\s+Read only/);
   const filename = `gui-consent-${report.cases.length + 1}.png`;
   await popup.screenshot({ path: join(evidence, filename), fullPage: true });
   await allow.click();
-  await popup.getByRole("heading", { name: "Loop connected to DeepSeek Harness", exact: true }).waitFor({ timeout: 20_000 });
+  await popup.getByRole("heading", { name: /^(Connected to Loop|Loop connected to DeepSeek Harness)$/ }).waitFor({ timeout: 20_000 });
   await connected();
   await popup.close();
   return filename;
 };
 
 try {
-  await page.goto(launchUrl, { waitUntil: "networkidle" });
+  await page.goto(launchUrl, { waitUntil: "domcontentloaded" });
   const continueButton = page.getByRole("button", { name: "Continue", exact: true });
-  if (await continueButton.count()) await continueButton.click();
+  await Promise.race([continueButton.waitFor(), page.getByRole("button", { name: "Account menu", exact: true }).waitFor()]);
+  if (await continueButton.isVisible()) await continueButton.click();
   await page.getByRole("button", { name: "Account menu", exact: true }).click();
   await page.getByText("Settings", { exact: true }).click();
   await page.getByText("Loop", { exact: true }).click();
@@ -159,10 +162,15 @@ try {
         try {
           await workspace.waitForURL(url => url.origin === loopUrl && url.pathname.startsWith(`/w/${encodeURIComponent(config.binding.workspaceId)}`));
           result.openedPath = new URL(workspace.url()).pathname;
-          // Personal workspaces show the owner's short name, not workspace.name.
-          // The exact /w/<workspaceId> route plus the rendered Inbox establishes
-          // that the ordinary authenticated workspace app opened successfully.
-          await workspace.getByText("All conversations, newest first", { exact: true }).waitFor({ timeout: 20_000 });
+          const tasks = workspace.getByRole("button", { name: "Tasks", exact: true });
+          const email = workspace.locator('input[name="email"]');
+          await Promise.race([tasks.waitFor(), email.waitFor()]);
+          if (await email.isVisible()) {
+            await email.fill(account.email);
+            await workspace.locator('input[name="password"]').fill(account.password);
+            await workspace.getByRole("button", { name: "Sign in", exact: true }).click();
+          }
+          await tasks.waitFor({ timeout: 20_000 });
           assert.equal(await workspace.evaluate(() => window.opener === null), true);
           result.workspaceId = config.binding.workspaceId;
           result.screenshot = "gui-workspace.png";
@@ -177,41 +185,43 @@ try {
         const popup = await clickLogin();
         await panel.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
         await panel.getByRole("button", { name: "Cancel sign-in", exact: true }).waitFor({ state: "hidden" });
-        await until(async () => await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).isEnabled(), "sign-in available after cancel");
+        await until(async () => await panel.getByRole("button", {name:/^(Change server|Sign in to the new server|Sign in to Loop)$/}).first().isVisible(), "sign-in available after cancel");
         assert.deepEqual(identity(await readConfig()), before);
         assert.equal(await panel.getByRole("alert").count(), 0, "Cancellation must not display a login error");
         await popup.close();
         result.screenshot = await screenshot(name);
       } else if (name === "invalid") {
         const before = await readConfig();
+        const change = panel.getByRole("button", { name: "Change server", exact: true });
+        if (await change.isVisible() && await change.isEnabled()) await change.click();
         await panel.getByLabel("Loop server", { exact: true }).fill("http://127.invalid.example");
-        await panel.getByRole("button", { name: "Save server", exact: true }).click();
+        await panel.getByRole("button", { name: /^(Sign in to Loop|Sign in to the new server)$/ }).click();
         await panel.getByRole("alert").waitFor();
         assert.match(await panel.getByRole("alert").innerText(), /only for loopback/);
         const after = await readConfig();
         assert.equal(after.loopServerUrl, before.loopServerUrl);
         assert.deepEqual(identity(after), identity(before));
         result.screenshot = await screenshot(name);
-        await panel.getByLabel("Loop server", { exact: true }).fill(loopUrl);
-        await panel.getByRole("button", { name: "Save server", exact: true }).click();
-        await until(async () => await panel.getByRole("alert").count() === 0, "invalid-address error clears");
+        await panel.getByRole("button", {name:"Back",exact:true}).click();
       } else if (name === "disconnect") {
         await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
-        await until(async () => /^○\s+Not connected$/.test((await status.innerText()).trim()), "disconnected status");
+        await panel.getByRole("button", {name:"Keep connected",exact:true}).waitFor();
+        await panel.getByRole("button", {name:"Disconnect",exact:true}).click();
+        await until(async () => /^[○●]\s+Not connected$/.test((await status.innerText()).trim()), "disconnected status");
         const after = await readConfig();
         assert.equal(after.enabled, false);
         assert.equal(after.oauth, undefined);
         assert.equal(after.binding, undefined);
         assert.deepEqual(identity({ binding: after.lastBinding }), report.initialBinding);
-        assert.match(await panel.innerText(), /Synchronization is paused/);
+        await panel.getByRole("button", {name:"Sign in to Loop",exact:true}).waitFor();
         await readFile(join(root, "runtime/loop-home/dsh-daemon/servers.yaml"));
         const receipt = JSON.parse(await readFile(join(root, "runtime/loop-home/dsh-daemon/run/daemon.json"), "utf8"));
         process.kill(receipt.pid, 0);
         result.sharedDaemonPreserved = true;
         const workspace = await context.newPage();
         try {
-          await workspace.goto(`${loopUrl}/w/${encodeURIComponent(report.initialBinding.workspaceId)}`, { waitUntil: "networkidle" });
-          await workspace.getByText("All conversations, newest first", { exact: true }).waitFor({ timeout: 20_000 });
+          await workspace.goto(`${loopUrl}/w/${encodeURIComponent(report.initialBinding.workspaceId)}`, { waitUntil: "domcontentloaded" });
+          await workspace.getByRole("button", { name: "Tasks", exact: true }).waitFor({ timeout: 20_000 });
           result.sharedBrowserSessionPreserved = true;
         } finally { await workspace.close(); }
         result.screenshot = await screenshot(name);
@@ -219,16 +229,17 @@ try {
         const localized = await browser.newPage({ locale: "zh-CN", viewport: { width: 980, height: 850 } });
         localized.on("pageerror", error => report.browserErrors.push(redact(error.message)));
         try {
-          await localized.goto(launchUrl, { waitUntil: "networkidle" });
+          await localized.goto(launchUrl, { waitUntil: "domcontentloaded" });
           const proceed = localized.getByRole("button", { name: /^(Continue|继续)$/ });
-          if (await proceed.count()) await proceed.click();
+          await Promise.race([proceed.waitFor(), localized.getByRole("button", { name: "账号菜单", exact: true }).waitFor()]);
+          if (await proceed.isVisible()) await proceed.click();
           await localized.getByRole("button", { name: "账号菜单", exact: true }).click();
           await localized.getByText("设置", { exact: true }).click();
           await localized.getByText("Loop", { exact: true }).click();
           const translated = localized.locator('section[aria-label="Loop"]');
-          await translated.getByRole("button", { name: "登录 Loop", exact: true }).waitFor();
+          await translated.getByRole("button", { name: "更换服务", exact: true }).waitFor();
           await translated.getByRole("button", { name: "断开连接", exact: true }).waitFor();
-          assert.match(await translated.innerText(), /新会话默认同步到 Loop/);
+          assert.match(await translated.innerText(), /工作区里的会话自动同步到对应的 Loop 频道/);
           const dimensions = await translated.evaluate(node => ({ clientWidth: node.clientWidth, scrollWidth: node.scrollWidth }));
           assert.ok(dimensions.scrollWidth <= dimensions.clientWidth + 1, "Loop settings overflow the narrow viewport");
           result.screenshot = "gui-chinese-narrow.png";
@@ -239,7 +250,10 @@ try {
         const old = JSON.parse(await readFile(receiptPath, "utf8"));
         assert.ok(Number.isInteger(old.pid) && old.pid > 1);
         const command = (await promisify(execFile)("ps", ["-p", String(old.pid), "-o", "command="])).stdout;
-        assert.ok(command.includes(join(root, "bin/loop-headless")) && /\bdaemon\b/.test(command), "Receipt process is not this isolated Loop daemon");
+        const owner = /^loop-dsh:[^:]+:([0-9a-f]{64})$/.exec(old.owner?.id ?? "");
+        assert.ok(owner && old.owner.kind === "cli" && old.owner.pid === old.pid, "Expected a plugin-owned receipt");
+        const expectedBinary = join(root, "runtime/loop-home/dsh-daemon/bin", owner[1], "loop");
+        assert.ok(command.startsWith(expectedBinary + " daemon "), "Receipt process is not this isolated Loop daemon");
         process.kill(old.pid, "SIGTERM");
         await until(async () => {
           try {
