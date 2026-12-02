@@ -51,13 +51,15 @@ if(process.argv.includes('--gui')){
  assert.equal(report.fixtureId,f.fixtureId);assert.ok(report.realModel&&report.document?.id&&report.message?.id);
  const {chromium}=await import(pathToFileURL(resolve(process.env.DSH_PLAYWRIGHT_MODULE)).href),browser=await chromium.launch({headless:true,channel:'chrome'});
  const context=await browser.newContext({viewport:{width:1600,height:1100},locale:'en-US',storageState:process.env.DSH_GUI_BROWSER_STATE});const page=await context.newPage();
+ let signedIn=false;
  report.browserErrors=[];report.failedRequests=[];context.on('page',p=>p.on('pageerror',e=>report.browserErrors.push(safe(e.message))));page.on('pageerror',e=>report.browserErrors.push(safe(e.message)));
- context.on('response',res=>{const u=new URL(res.url());if(u.origin===server&&res.status()>=400)report.failedRequests.push({path:u.pathname,status:res.status()})});
+ context.on('response',res=>{const u=new URL(res.url());const anonymousSessionCheck=!signedIn && res.status()===401 && ['/api/v1/me','/api/v1/auth/refresh'].includes(u.pathname);if(u.origin===server&&res.status()>=400&&!anonymousSessionCheck)report.failedRequests.push({path:u.pathname,status:res.status()})});
  try{
   await page.goto(`${server}/w/${f.workspaceId}`,{waitUntil:'networkidle'});
   if(await page.locator('input[name="email"]').isVisible()){await page.locator('input[name="email"]').fill(account.email);await page.locator('input[name="password"]').fill(account.password);await page.getByRole('button',{name:'Sign in',exact:true}).click();}
   await page.getByText('All conversations, newest first',{exact:true}).waitFor({timeout:20000});
-  const agent=await api('/agents/'+f.agentId),targets=[{name:'new-agent-document',docId:report.document.id,messageId:report.message.id,expectedCreator:f.agentId,agentName:agent.name}];
+  signedIn=true;
+  const agent=await api('/agents/'+f.agentId),targets=[{name:'new-agent-document',docId:report.document.id,messageId:report.message.id,expectedCreator:f.agentId,agentName:agent.displayName || agent.name}];
   if(process.argv.includes('--historical-links'))for(const id of ['live.documents.share-document','live.readable-doc.share-document']){const c=f.completed[id];assert.ok(c?.messageId);targets.push({name:id.replaceAll('.','-'),docId:f.doc.id,messageId:c.messageId,expectedCreator:(await api('/documents/'+f.doc.id)).createdBy})}
   for(const target of targets){
    const doc=await api('/documents/'+target.docId);assert.equal(doc.createdBy,target.expectedCreator);
