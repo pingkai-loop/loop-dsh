@@ -14,7 +14,7 @@ A native Super Agent acts with its owner's current Loop business authority, incl
 1. In DSH Desktop, install the plugin archive through Settings → Plugins and enable it. Desktop owns that profile; the standalone CLI cannot mutate it. Web/headless profiles may use the public `dsh plugin --profile <profile> add ./loop-dsh.tgz` command. The package uses public DSH/Cordis surfaces and requires no native addon compilation or host source edits.
 2. Open DSH Settings → Loop. Enter the Loop service URL if it differs from `https://loop.pingcap.cn`, then select sign-in. The browser opens the OAuth PKCE authorization page; the UI also offers the authorization link if a popup is blocked. Progress, cancellation and errors stay visible in Settings.
 3. Approve workspace access. Bootstrap creates or reuses an owned Machine and `deepseek-harness` Agent. Sign-in requests native Super Agent by default; Loop remains the authority for eligibility and permissions. Super Agent uses continuous `sessionMode=agent`; reconnecting preserves existing model configuration.
-4. The plugin probes the existing daemon receipt and reuses a healthy Desktop/CLI daemon. If absent, it resolves an explicitly configured CLI, a compatible `<loopConfigDir>/bin/loop`, then the bundled archive. It verifies the packaged platform archive against its SHA-256 manifest, atomically installs it into `<loopConfigDir>/bin`, and starts the native daemon. A source checkout without a bundle may fall back to `PATH`. It then connects the Machine with the one-time bootstrap token. No separate daemon download or native-addon compilation is required for a normal plugin release.
+4. The plugin verifies the archive in its package and starts its own daemon. It reuses only a private receipt with the same bundle fingerprint. OAuth connects the private Machine.
 5. The live DSH host attaches its real session adapter. Settings displays a green connected badge only after the selected server and runtime are connected, alongside the selected workspace/Agent and an **Open Loop workspace** link. Healthy connections do not show repeated sign-in or save-address controls. First sign-in saves the entered URL; changing services is a separate explicit action. The session section explains automatic workspace mapping and offers only per-session sync privacy. Manual Task/Project association creation is not part of Settings; existing associations remain visible and can be stopped. Recover/reconnect/update actions appear when relevant. Left navigation keeps Tasks visible and lists Inbox, Contacts, Projects, Workflows, Knowledge, Drive, DataSpaces, Experts & Skills, and Connectors under the native More menu. Each opens the canonical Loop page in a plugin-owned main panel using Loop’s existing `external-global-page` partitioned browser-cookie mode and content-only presentation handshake. The first page sign-in is a Human browser session, separate from Agent OAuth; subsequent panel switches and reloads reuse it. The iframe name carries only the session mode and login path, never credentials. No API credentials are passed into the frame. The link opens the selected workspace without embedding tokens; normal Loop browser authentication still applies. The CLI can perform login and daemon setup but does not pretend to attach a runtime without a host adapter.
 6. Loop deliveries open or resume their mapped DSH session. The session receives scoped instructions, model selection, MCP and `loop_exec`; accepted prompts enter the durable DSH inbox and run asynchronously. Visible Loop replies and Task results must be confirmed in Loop.
 
@@ -22,7 +22,7 @@ Settings uses the host's authenticated owner-only DSH connection RPC. The browse
 
 Loop resource references in local DSH answers open through the host's public Sidebar resource extension and its existing Browser tab. The plugin forwards the original session's server/workspace plus the `/mentions/...` reference to Loop's workspace-qualified browser entry. Loop resolves the resource and applies its normal browser authentication and server authorization. The plugin does not probe resource permissions or maintain a resource-kind routing table. Original navigation context comes from the daemon-provided session context or existing sync journal metadata, never the currently selected workspace as a guess for an old session.
 
-Universal releases (`loop-dsh.tgz`) contain the native headless archives for macOS, Linux and Windows on x64 and ARM64. Releases also publish smaller single-platform archives (`loop-dsh-<platform>-<arch>.tgz`, built via `--target <platform>-<arch>`) that declare their single `os`/`cpu` restriction and bundle only that platform's daemon. Missing or corrupt bundled artifacts are installation errors; the plugin reports them rather than silently downloading a replacement. Source/development packages without a bundle retain the bootstrap-advertised download path when `autoDownloadBinary` is enabled. The independent executable is not a Node native addon and installs without `postinstall` compilation.
+Universal releases (`loop-dsh.tgz`) contain the native headless archives for macOS, Linux and Windows on x64 and ARM64. Releases also publish smaller single-platform archives (`loop-dsh-<platform>-<arch>.tgz`, built via `--target <platform>-<arch>`) that declare their single `os`/`cpu` restriction and bundle only that platform's daemon. Missing or corrupt bundled artifacts are installation errors; the plugin reports them rather than silently downloading a replacement. Source checkouts also require a staged platform archive to start a daemon. The independent executable is not a Node native addon and installs without `postinstall` compilation.
 
 ### Disconnect and Reconnect
 
@@ -33,8 +33,7 @@ The plugin observes its configuration so CLI changes reach a running host. Plugi
 Automatic recovery joins an upgrade initiated by this plugin. When a previously
 healthy daemon disappears during a native service restart, recovery allows a
 short reattachment window before starting a replacement. Fresh installations
-have no such wait. The native updater continues to own replacement, restart,
-health checks and rollback.
+have no such wait. A conflicting live owner is preserved.
 
 ## 3. State Locations and CLI
 
@@ -42,7 +41,7 @@ Plugin state and daemon state have separate locations:
 
 - Live DSH host: explicit plugin `stateDir`, then `LOOP_DSH_STATE_DIR`, then `<profileContext.home>/loop-dsh`; standalone fallback is `$DSH_HOME/loop-dsh` or `~/.dsh/loop-dsh`.
 - CLI: `--state-dir` overrides the path; `--dsh-home /absolute/host-home` selects `<host-home>/loop-dsh`. Without those flags, `LOOP_DSH_STATE_DIR`, then `DSH_HOME`, then `~/.dsh` determine the location. Use the same location as the running host.
-- Daemon: configured `loopConfigDir`, then `LOOP_CONFIG_DIR`, otherwise `~/.loop`. The receipt is `<loopConfigDir>/run/daemon.json` and the provisioned binary is `<loopConfigDir>/bin/loop` (`loop.exe` on Windows).
+- The daemon profile defaults to `<stateDir>/daemon`. A configured data root uses `<root>/dsh-daemon`. Its receipt is `run/daemon.json` and its executable is `bin/<archive-sha256>/loop` (`loop.exe` on Windows).
 
 ```bash
 loop-dsh configure --server-url https://loop.pingcap.cn --dsh-home /absolute/host-home
@@ -55,7 +54,7 @@ loop-dsh disconnect --dsh-home /absolute/host-home
 loop-dsh upgrade --dsh-home /absolute/host-home
 ```
 
-`login --no-browser` prints the authorization URL. `login --super-agent false` explicitly requests an ordinary Agent. `--binary-path` chooses an existing headless CLI; `--config-dir` isolates daemon state. `upgrade` and the settings upgrade button delegate to native `loop upgrade`. A packaged release stages its verified executable as a temporary helper and supplies its local archive to the native updater; the native updater owns instance checks, backup, swap, restart, health checks and rollback. The plugin waits for a compatible daemon before reconnecting. Electron-owned Loop Desktop daemons use the native Desktop updater and are not replaced by the plugin. `status` and `configure` output are secret-scrubbed.
+`login --no-browser` prints the authorization URL. `--super-agent false` requests an ordinary Agent. The upgrade action ensures the packaged daemon is ready.
 
 ## 4. Session Sync and Privacy
 
@@ -87,15 +86,14 @@ Context acceptance inspects actual model request transcripts, distinguishing Loo
 
 ## 5. Configuration Surface
 
-`config.json` uses schema version 2 and atomic restricted-file writes. Its containing directory is private where the filesystem supports POSIX modes.
+`config-v3.json` uses schema version 3 and atomic restricted-file writes. Its containing directory is private where the filesystem supports POSIX modes.
 
 | Field | Default | Description |
 | --- | --- | --- |
 | `enabled` | `true` | Whether this configuration may attach and upload local turns. Explicit disconnect persists `false`. |
 | `loopServerUrl` | `https://loop.pingcap.cn` | HTTPS Loop origin/base path; HTTP is allowed only for loopback development. No embedded credentials, query or fragment. |
-| `loopConfigDir` | `LOOP_CONFIG_DIR` or `~/.loop` | Daemon receipt, profile and managed binary directory. |
-| `loopBinaryPath` | Unset | Explicit executable override. Otherwise resolve `<loopConfigDir>/bin/loop`, then the SHA-256-verified bundled platform archive; source checkouts without a bundle may fall back to `PATH`. |
-| `autoDownloadBinary` | `true` | Allow the legacy source/development-package download fallback. Does not disable offline installation from a normal plugin's bundled archive. |
+| `loopConfigDir` | Unset | Optional parent directory for the private daemon profile. |
+| `autoDownloadBinary` | Legacy | Retained for configuration compatibility. Provisioning uses the packaged archive. |
 | `sessionSyncModes` | `{}` (`synced` default) | Per-DSH-session `synced` / `local_only` choices. |
 | `oauth` | Unset | Bootstrap client/grant/refresh metadata; refresh token is excluded from public projections. |
 | `binding` | Unset | Selected Server, workspace, Machine and Agent identity; not an independent authorization grant. |

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { isIP } from "node:net";
@@ -39,7 +39,7 @@ export interface LoopDshBinding {
 }
 
 export interface LoopDshConfig {
-  schemaVersion: 2;
+  schemaVersion: 3;
   /** An explicit disconnect persists across host restarts and CLI processes. */
   enabled?: boolean;
   /** Fences pending authorization across CLI processes and host instances. */
@@ -118,14 +118,6 @@ export function normalizeSyncMode(mode: string | undefined): HostSyncMode {
   throw new Error(`Unsupported syncMode "${mode}"; expected "synced" or "local_only"`);
 }
 
-export function defaultLoopConfigDir(override?: string, env: NodeJS.ProcessEnv = process.env): string {
-  const explicit = (override ?? "").trim() || (env.LOOP_CONFIG_DIR ?? "").trim();
-  if (explicit) {
-    return resolve(explicit);
-  }
-  return join(homedir(), ".loop");
-}
-
 export function defaultPluginStateDir(override?: string, env: NodeJS.ProcessEnv = process.env): string {
   const explicit = (override ?? "").trim() || (env.LOOP_DSH_STATE_DIR ?? "").trim();
   if (explicit) {
@@ -155,22 +147,60 @@ export class ConfigStore {
   readonly stateDir: string;
   readonly configPath: string;
 
+  daemonDir(config: LoopDshConfig = this.read()): string {
+    const root = config.loopConfigDir?.trim();
+    // Legacy profiles often persisted ~/.loop from Desktop's environment.
+    // An explicitly configured private root keeps its own isolated child.
+    const dir = root && resolve(root) !== join(homedir(), ".loop")
+      ? join(resolve(root), "dsh-daemon")
+      : join(this.stateDir, "daemon");
+    if (lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) {
+      throw new Error("The private DSH daemon directory must not be a symbolic link");
+    }
+    return dir;
+  }
+
+  machineProfileId(config: LoopDshConfig): string {
+    const dir = this.daemonDir(config);
+    const path = join(dir, "dsh-machine-id");
+    if (!existsSync(path)) {
+      ensurePrivateDir(dir);
+      const temp = join(dir, `.machine-${randomUUID()}.tmp`);
+      writeFileSync(temp, randomUUID(), { mode: 0o600, flag: "wx" });
+      try {
+        // Publish a complete ID exactly once, including across DSH processes.
+        linkSync(temp, path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      } finally {
+        unlinkSync(temp);
+      }
+    }
+    const id = readFileSync(path, "utf8").trim();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) throw new Error("Invalid DSH machine profile ID");
+    return id;
+  }
+
   constructor(stateDir?: string, env: NodeJS.ProcessEnv = process.env) {
     this.stateDir = defaultPluginStateDir(stateDir, env);
-    this.configPath = join(this.stateDir, "config.json");
+    this.configPath = join(this.stateDir, "config-v3.json");
   }
 
   read(): LoopDshConfig {
-    if (!existsSync(this.configPath)) {
+    // Older DSH processes can still write config.json. Never give them the
+    // private Machine binding or let them undo an active v3 authorization.
+    const migrated = !existsSync(this.configPath);
+    const path = migrated ? join(this.stateDir, "config.json") : this.configPath;
+    if (!existsSync(path)) {
       return {
-        schemaVersion: 2,
+        schemaVersion: 3,
         enabled: true,
         loopServerUrl: DEFAULT_LOOP_SERVER_URL,
         autoDownloadBinary: true,
         sessionSyncModes: {},
       };
     }
-    const raw = JSON.parse(readFileSync(this.configPath, "utf8")) as Partial<LoopDshConfig>;
+    const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<LoopDshConfig>;
     const sessionSyncModes: Record<string, HostSyncMode> = {};
     if (raw.sessionSyncModes && typeof raw.sessionSyncModes === "object") {
       for (const [sessionId, mode] of Object.entries(raw.sessionSyncModes)) {
@@ -180,16 +210,17 @@ export class ConfigStore {
       }
     }
     return {
-      schemaVersion: 2,
-      enabled: raw.enabled !== false,
+      schemaVersion: 3,
+      enabled: migrated && raw.binding ? false : raw.enabled !== false,
       connectionGeneration: raw.connectionGeneration,
       loopServerUrl: raw.loopServerUrl ? normalizeLoopServerUrl(raw.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
       loopConfigDir: raw.loopConfigDir?.trim() || undefined,
-      loopBinaryPath: raw.loopBinaryPath?.trim() || undefined,
       autoDownloadBinary: raw.autoDownloadBinary !== false,
-      oauth: raw.oauth,
-      binding: raw.binding,
-      lastBinding: raw.lastBinding,
+      oauth: migrated ? undefined : raw.oauth,
+      binding: migrated ? undefined : raw.binding,
+      // Historical bootstrap can select Desktop's Machine by hostname even
+      // if the plugin's own connection failed. Retain only private identities.
+      lastBinding: migrated ? undefined : raw.lastBinding,
       daemonArtifact: raw.daemonArtifact,
       sessionSyncModes,
     };
@@ -198,12 +229,11 @@ export class ConfigStore {
   write(config: LoopDshConfig): LoopDshConfig {
     ensurePrivateDir(dirname(this.configPath));
     const normalized: LoopDshConfig = {
-      schemaVersion: 2,
+      schemaVersion: 3,
       enabled: config.enabled !== false,
       connectionGeneration: config.connectionGeneration,
       loopServerUrl: config.loopServerUrl ? normalizeLoopServerUrl(config.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
       loopConfigDir: config.loopConfigDir?.trim() || undefined,
-      loopBinaryPath: config.loopBinaryPath?.trim() || undefined,
       autoDownloadBinary: config.autoDownloadBinary !== false,
       oauth: config.oauth,
       binding: config.binding,
@@ -238,15 +268,6 @@ export class ConfigStore {
       if (patch.loopServerUrl !== undefined) {
         const trimmed = patch.loopServerUrl.trim();
         next.loopServerUrl = trimmed === "" ? DEFAULT_LOOP_SERVER_URL : normalizeLoopServerUrl(trimmed);
-        if (next.loopServerUrl !== current.loopServerUrl) {
-          // Bootstrap credentials and identities are bound to one server.
-          next.oauth = undefined;
-          next.binding = undefined;
-          next.lastBinding = undefined;
-          next.daemonArtifact = undefined;
-          next.enabled = false;
-          next.connectionGeneration = randomUUID();
-        }
       }
       if (patch.loopConfigDir !== undefined) {
         const trimmed = patch.loopConfigDir.trim();
@@ -254,15 +275,17 @@ export class ConfigStore {
           throw new Error("loopConfigDir must be an absolute path when set");
         }
         next.loopConfigDir = trimmed === "" ? undefined : trimmed;
-        if (next.loopConfigDir !== current.loopConfigDir) next.connectionGeneration = randomUUID();
       }
-      if (patch.loopBinaryPath !== undefined) {
-        const trimmed = patch.loopBinaryPath.trim();
-        if (trimmed !== "" && !isAbsolute(trimmed)) {
-          throw new Error("loopBinaryPath must be an absolute path when set");
-        }
-        next.loopBinaryPath = trimmed === "" ? undefined : trimmed;
-        if (next.loopBinaryPath !== current.loopBinaryPath) next.connectionGeneration = randomUUID();
+      const serverChanged = next.loopServerUrl !== current.loopServerUrl;
+      const profileChanged = this.daemonDir(next) !== this.daemonDir(current);
+      if (serverChanged || profileChanged) {
+        next.connectionGeneration = randomUUID();
+        // Credentials can only be reused by the profile that obtained them.
+        if (serverChanged || next.binding || next.lastBinding || next.oauth) next.enabled = false;
+        next.oauth = undefined;
+        next.binding = undefined;
+        next.lastBinding = undefined;
+        next.daemonArtifact = undefined;
       }
       if (patch.autoDownloadBinary !== undefined) {
         next.autoDownloadBinary = Boolean(patch.autoDownloadBinary);

@@ -23,9 +23,9 @@
    After upgrading an existing plugin, fully quit and reopen DSH so the host reloads the new package entry point. Confirm the installed version and running status on the Plugins page.
 2. **Configure & Sign In via OAuth 2.1 + PKCE**: Open **Settings → Loop**, choose the server and sign in. CLI users can run `loop-dsh login --server-url https://loop.example.com --dsh-home /absolute/dsh-home` against the same host home.
 3. **Provision / Reuse Headless `loop daemon`**:
-   - Reuses a compatible live Loop Desktop or `loop daemon` instance via `~/.loop/run/daemon.json`;
-   - Otherwise resolves an explicit `loopBinaryPath`, a compatible `~/.loop/bin/loop`, or the bundled platform archive. The archive is SHA-256-verified and atomically installed before startup. Normal releases include macOS/Linux/Windows on x64/arm64 and need no separate daemon download. Source-only packages retain PATH/download fallback.
-   - An incompatible live daemon requires native upgrade; the plugin does not start another competing daemon. Packaged upgrades delegate their local archive to native `loop upgrade`, which owns instance checks, restart and rollback.
+   - The plugin verifies its bundled platform archive and starts one headless daemon in its private profile. It reuses a running instance only when the receipt identifies the same packaged daemon.
+   - The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows).
+   - When updating from v2.1.4 or earlier, sign in once in Settings → Loop to register the private Machine. The previous profile retains its own credentials.
 4. **Join Workspace Machine & Provision Standard Agent**:
    - Exchanges `/api/v1/auth/oauth/bootstrap` to provision or reuse your workspace `Machine` (`connectToken`) and standard `deepseek-harness` `Agent` (including native `isSuperAgent` support), then runs `loop connect`.
 5. **Attach `deepseek-harness` Runtime & Bidirectional Session Sync**:

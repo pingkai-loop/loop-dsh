@@ -39,7 +39,7 @@ if (process.argv.includes("--list")) {
 }
 assert.ok(process.env.DSH_BUSINESS_ROOT, "DSH_BUSINESS_ROOT must be the isolated acceptance root");
 const root = await realpath(resolve(process.env.DSH_BUSINESS_ROOT));
-const config = JSON.parse(await readFile(join(root, "runtime/dsh-home/loop-dsh/config.json"), "utf8"));
+const config = JSON.parse(await readFile(join(root, "runtime/dsh-home/loop-dsh/config-v3.json"), "utf8"));
 const account = JSON.parse(await readFile(join(root, "runtime/test-account.json"), "utf8"));
 const server = `http://127.0.0.1:${process.env.DSH_BUSINESS_LOOP_PORT || "33329"}`;
 assert.equal(config.loopServerUrl, server, "Refuse remote, daily or unexpected Loop service");

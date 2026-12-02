@@ -2,7 +2,7 @@
 /**
  * Real isolated Loop Server + daemon protocol acceptance (no model calls).
  * DSH_PROTOCOL_ROOT must name the acceptance directory containing runtime/
- * test-account.json, dsh-home/loop-dsh/config.json and loop-home/run/daemon.json.
+ * test-account.json, dsh-home/loop-dsh/config-v3.json and loop-home/dsh-daemon/run/daemon.json.
  * Optional DSH_PROTOCOL_LOOP_PORT (33329), DSH_PROTOCOL_RUN_ID.
  * Coordinate a stable window: this script never restarts/attaches a host, rotates
  * the live OAuth refresh token, or changes the main Agent binding. It writes only
@@ -26,8 +26,8 @@ const evidence = join(root, "evidence", `daemon-protocol-${runId}`);
 await mkdir(evidence, { recursive: true, mode: 0o700 });
 const readJson = async path => JSON.parse(await readFile(path, "utf8"));
 const account = await readJson(join(root, "runtime/test-account.json"));
-const configPath = join(root, "runtime/dsh-home/loop-dsh/config.json");
-const receiptPath = join(root, "runtime/loop-home/run/daemon.json");
+const configPath = join(root, "runtime/dsh-home/loop-dsh/config-v3.json");
+const receiptPath = join(root, "runtime/loop-home/dsh-daemon/run/daemon.json");
 const config = await readJson(configPath);
 const receipt = await readJson(receiptPath);
 const baseURL = receipt.baseURL || receipt.baseUrl || receipt.base_url;
@@ -36,7 +36,9 @@ const instanceId = receipt.instanceId || receipt.instance_id;
 const serverURL = config.loopServerUrl;
 assert.equal(serverURL, expectedServer, "Refuse a remote/daily/unexpected Loop service");
 assert.equal(resolve(config.loopConfigDir), join(root, "runtime/loop-home"));
-assert.equal(resolve(config.loopBinaryPath), join(root, "bin/loop-headless"));
+const fingerprint = /^loop-dsh:[^:]+:([a-f0-9]{64})$/.exec(receipt.owner?.id);
+assert.ok(fingerprint, "Plugin-owned receipt required");
+const binaryPath = join(config.loopConfigDir, "dsh-daemon/bin", fingerprint[1], process.platform === "win32" ? "loop.exe" : "loop");
 assert.ok(config.enabled !== false && config.binding, "Connected isolated plugin required");
 assert.equal(config.binding.serverUrl, serverURL);
 const daemonURL = new URL(baseURL);
@@ -46,7 +48,7 @@ assert.ok(daemonURL.port && !daemonURL.username && !daemonURL.password && !daemo
 assert.equal(daemonURL.pathname, "/");
 assert.ok(controlToken && instanceId && Number.isInteger(receipt.pid) && receipt.pid > 0);
 const command = (await promisify(execFile)("ps", ["-p", String(receipt.pid), "-o", "command="])).stdout.trim();
-assert.ok(command.includes(join(root, "bin/loop-headless")) && /\bdaemon\b/.test(command), "Receipt process must belong to this isolated run");
+assert.ok(command.includes(binaryPath) && /\bdaemon\b/.test(command), "Receipt process must belong to this isolated run");
 const humanToken = account.session?.accessToken;
 assert.ok(humanToken, "Private test-account.json must contain a Human session");
 const workspaceId = config.binding.workspaceId;
@@ -68,7 +70,7 @@ const report = {
   runId, startedAt: new Date().toISOString(), verificationLevel: "real-daemon-protocol",
   realServer: true, realDaemon: true, realDshAttached: false, realModel: false,
   serverURL, daemonBaseURL: baseURL, daemonInstanceId: instanceId, daemonPid: receipt.pid,
-  workspaceId, agentId, target, binarySha256: createHash("sha256").update(await readFile(config.loopBinaryPath)).digest("hex"),
+  workspaceId, agentId, target, binarySha256: createHash("sha256").update(await readFile(binaryPath)).digest("hex"),
   cases: [], preservedSyntheticSessions: [],
 };
 const plannedCases = [

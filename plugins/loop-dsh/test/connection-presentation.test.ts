@@ -9,7 +9,7 @@ import { LoopDshService } from "../src/service.js";
 
 test("connection UI distinguishes local attachment from the selected server's real native connection", () => {
   const view: ConnectionView = { login: { phase: "idle" }, status: {
-    config: { schemaVersion: 2, autoDownloadBinary: false, sessionSyncModes: {}, binding: {
+    config: { schemaVersion: 3, autoDownloadBinary: false, sessionSyncModes: {}, binding: {
       serverUrl: "https://loop.example/prefix", workspaceId: "workspace", machineId: "machine", machineName: "Machine", agentId: "agent", agentName: "Agent", isSuperAgent: true,
     } }, daemonRunning: true, daemonReceipt: null, bridgeConnected: true,
     bridgeStatus: { attached: true, activeStreams: 0 },

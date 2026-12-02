@@ -10,7 +10,7 @@
 
 1. **Install Plugin**: pure-JS/TS Cordis plugin (`@pingkai/loop-dsh`) with zero native C/C++ addons and zero modifications to DSH host source.
 2. **OAuth 2.1 + PKCE Authentication**: browser consent against `/api/v1/auth/oauth/*` issues a `loop.machine.bootstrap` token and calls `/api/v1/auth/oauth/bootstrap` to provision or reuse the workspace `Machine` (`connectToken`) + `deepseek-harness` `Agent` + `daemonArtifact`.
-3. **Set Up & Start `loop daemon`**: reuses an already-running Loop Desktop or CLI `loop daemon` via `~/.loop/run/daemon.json`. If startup is needed, selects an explicit binary, the managed configuration-directory binary, or the current platform's bundled headless archive; verifies SHA-256 before atomic installation into `~/.loop/bin/loop` (`%USERPROFILE%\.loop\bin\loop.exe` on Windows), starts `loop daemon`, and executes `loop connect`. A normal release package does not require a separate daemon download.
+3. **Start the bundled daemon**. The plugin verifies its bundled platform archive and starts one headless daemon in its private profile. It reuses a running instance only when the receipt identifies the same packaged daemon. The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows).
 4. **Attach Runtime & Sync Sessions**: the running DSH host connects its real session adapter over loopback to `/api/internal/runtimes/deepseek-harness/attach` using `X-Loop-Control-Token` so Loop dispatches live turns into DSH sessions while local turns in `synced` sessions mirror back with echo fencing. CLI login/connect performs bootstrap and daemon setup; it does not attach a substitute runtime.
 
 ## 2. Two Integration Approaches Compared
@@ -26,7 +26,7 @@ When integrating an external host such as DeepSeek Harness with Loop, there are 
 | **Delivery & Crash Recovery** | Inherits `loop daemon`'s `.daemon-state.json` single-writer delivery ownership, turn-target reply routing, cancellation, and crash recovery. | Requires re-implementing local persistence queues, retries, and deduplication inside the plugin. |
 | **Tooling & MaaS Parity** | Receives full `loop exec`, process-scoped Loop MCP, Extension catalog, and MaaS launch credentials automatically from `loop daemon`. | Custom REST wrappers lag behind new `loop exec` and MCP capabilities. |
 | **Credential Isolation** | `loop daemon` exclusively owns `servers.yaml` Machine credentials; the host receives only session-scoped runtime capabilities and keeps them out of process-global environment and public UI/status output. | Exposes long-lived workspace data-plane tokens inside the host plugin process. |
-| **Portability & Coexistence** | Pure JS/TS package; shares a single `loop daemon` instance with Loop Desktop and CLI via `~/.loop/run/daemon.json`. | Competes with Desktop/CLI connections and requires platform-specific native credential modules. |
+| **Portability & Coexistence** | Private bundled executable and isolated profile on macOS, Linux and Windows. | Requires a separate implementation of Machine connectivity. |
 | **Bidirectional Session UX** | Live JSON-RPC turn streaming plus `OriginAgentFenceID` echo fencing and per-session `synced` / `local_only` modes. | Requires out-of-band log scraping and complex echo suppression. |
 
 Approach A is optimal across security, reliability, capability parity, and maintainability, and defines the architecture of `@pingkai/loop-dsh`.
@@ -35,7 +35,7 @@ Approach A is optimal across security, reliability, capability parity, and maint
 
 | Component | Owns | Non-Responsibilities |
 | --- | --- | --- |
-| **`@pingkai/loop-dsh` Plugin** | OAuth PKCE login & `/oauth/bootstrap` invocation; `loopServerUrl` & plugin config (`config.json`); `~/.loop/run/daemon.json` discovery; bundled SHA-256 headless executable provisioning & `loop daemon` / `loop connect` / `loop upgrade` invocation; loopback `/api/internal/runtimes/deepseek-harness/*` client; DSH Cordis session adapter & `synced`/`local_only` mode selection. | Workspace `machineApiKey` storage; direct calls to Loop workspace/message/task/KB REST APIs; custom retry/outbox databases; native C/C++ addons. |
+| **`@pingkai/loop-dsh` plugin** | OAuth PKCE, bootstrap, private daemon provisioning, DSH attachment and session sync modes. | Workspace Machine credential storage, direct business API calls and native addons. |
 | **Local `loop daemon`** | `servers.yaml` machine credentials; server WSS connection; `.daemon-state.json` delivery/recovery journal, including fixed-destination local-turn upload retention and retry; `LOOP_EXEC_*` + Loop MCP + MaaS bridges; `(agentId, loopScopeKey) <-> dshSessionId` persistence; forwarding `/local-turns` to Loop Server after live host identity/privacy checks. | Bundling DSH Node runtime code or modifying DSH host files. |
 | **Loop Server** | `/api/v1/auth/oauth/*` PKCE & bootstrap; `Machine` + `Agent` records; IAM/grants; canonical `scope_messages` and `OriginAgentFenceID` echo suppression. | Host-specific UI or local DSH transcript files. |
 
@@ -47,9 +47,9 @@ Native Super Agent permissions and session-mode rules remain Server-owned. The p
 
 ## 4. Environment Hygiene & Single-Instance Daemon Rules
 
-1. **Single-Instance Reuse First**: before spawning `loop daemon`, `DaemonManager` MUST inspect `<loopConfigDir>/run/daemon.json` (`~/.loop/run/daemon.json` by default) and probe `/api/internal/runtimes/deepseek-harness/status` with `X-Loop-Control-Token`. A healthy daemon is reusable even with `attached:false`; only a running DSH host attaches its adapter. Disconnect/disposal detaches the plugin without stopping a shared daemon or deleting Machine credentials.
-2. **Environment Variable Scrubbing**: whenever `@pingkai/loop-dsh` spawns `loop daemon`, `loop connect`, or `loop upgrade` (for example from inside an existing agent session), it MUST strip all `LOOP_EXEC_*`, `LOOP_AGENT_*`, `LOOP_MCP_*`, and `LOOP_HARNESS_*` environment variables from the child process environment.
-3. **Verified Binary Provisioning & Self-Upgrade**: bundled or downloaded headless CLI tarballs (`.tar.gz`) MUST pass exact SHA-256 verification before atomic installation into `<loopConfigDir>/bin/loop` (`loop.exe` on Windows). Startup order is live daemon, explicit binary, managed binary, bundled artifact, then source-only PATH/download fallbacks. Normal releases carry six platform archives; explicitly restricted platform preview packages declare their supported OS/CPU. The executable is a child process, not a native Node addon; no postinstall compiler or node-gyp is required. Subsequent updates run through `loop upgrade`.
+1. The plugin verifies its bundled platform archive and starts one headless daemon in its private profile. It reuses a running instance only when the receipt identifies the same packaged daemon. Check ownership before sending a control token. Foreign instances retain their ports, binaries and credentials.
+2. **Environment Variable Scrubbing**: whenever `@pingkai/loop-dsh` spawns `loop daemon`, or `loop connect` (for example from inside an existing agent session), it MUST strip all `LOOP_EXEC_*`, `LOOP_AGENT_*`, `LOOP_MCP_*`, and `LOOP_HARNESS_*` environment variables from the child process environment.
+3. The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows). Missing or corrupt bundles fail installation. A newly registered Machine includes a persistent private profile ID in its name.
 
 ## 5. Architectural Invariants
 

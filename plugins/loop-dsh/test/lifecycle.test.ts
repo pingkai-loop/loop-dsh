@@ -1,3 +1,4 @@
+import { writeDaemonBundle } from "./helpers/daemon-bundle.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -83,9 +84,9 @@ test("CLI control operations preserve real host attachment; host observes discon
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const configDir = join(root, "loop");
-  mkdirSync(join(configDir, "run"), { recursive: true });
-  writeFileSync(join(configDir, "run/daemon.json"), JSON.stringify({ schemaVersion: 1, desktopApiVersion: 2, instanceId: "instance", pid: process.pid, baseURL: `http://127.0.0.1:${address.port}`, controlToken }));
-  const options = { stateDir: join(root, "state"), loopConfigDir: configDir };
+  mkdirSync(join(configDir, "dsh-daemon", "run"), { recursive: true });
+  writeFileSync(join(configDir, "dsh-daemon/run/daemon.json"), JSON.stringify({ owner: writeDaemonBundle(root).owner, schemaVersion: 1, desktopApiVersion: 2, instanceId: "instance", pid: process.pid, baseURL: `http://127.0.0.1:${address.port}`, controlToken }));
+  const options = { bundledDaemonDir: writeDaemonBundle(root).dir, stateDir: join(root, "state"), loopConfigDir: configDir };
   const host = new LoopDshService({ ...options, hostAdapter: { async openSession() {}, async runTurn() {} } });
   const cli = new LoopDshService(options);
   try {
@@ -116,14 +117,14 @@ test("a responding old or malformed daemon is preserved, never replaced or repor
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-old-daemon-"));
   const store = new ConfigStore(join(root, "state"));
   const configDir = join(root, "loop");
-  mkdirSync(join(configDir, "run"), { recursive: true });
-  writeFileSync(join(configDir, "run/daemon.json"), JSON.stringify({ instanceId: "old", pid: process.pid,
+  mkdirSync(join(configDir, "dsh-daemon", "run"), { recursive: true });
+  writeFileSync(join(configDir, "dsh-daemon/run/daemon.json"), JSON.stringify({ owner: writeDaemonBundle(root).owner, instanceId: "old", pid: process.pid,
     baseURL: "http://127.0.0.1:43210", controlToken: "never-expose-control" }));
   store.configure({ loopConfigDir: configDir, loopBinaryPath: join(root, "must-not-spawn") });
   let response = () => new Response("not found", { status: 404 });
   const fetchImpl = (async () => response()) as typeof fetch;
-  const manager = new DaemonManager({ configStore: store, fetchImpl });
-  const service = new LoopDshService({ stateDir: store.stateDir, fetchImpl });
+  const manager = new DaemonManager({ configStore: store, fetchImpl, bundledDaemonDir: writeDaemonBundle(root).dir });
+  const service = new LoopDshService({ stateDir: store.stateDir, fetchImpl, bundledDaemonDir: writeDaemonBundle(root).dir });
   try {
     for (const makeResponse of [
       () => new Response("not found", { status: 404 }),
@@ -131,7 +132,7 @@ test("a responding old or malformed daemon is preserved, never replaced or repor
       () => Response.json({ attached: true, activeStreams: 0 }),
     ]) {
       response = makeResponse;
-      await assert.rejects(manager.ensureDaemonRunning(), /Upgrade Loop Daemon/);
+      await assert.rejects(manager.ensureDaemonRunning(), /bundled Loop Daemon does not support/);
       const status = await service.getStatus();
       assert.equal(status.daemonRunning, true);
       assert.equal(status.bridgeConnected, false);
@@ -214,7 +215,7 @@ test("daemon spawn failures are rejected without uncaught child-process errors",
     writeFileSync(binary, "#!/missing-loop-interpreter\n", { mode: 0o755 });
     const store = new ConfigStore(join(root, "state"));
     store.configure({ loopConfigDir: join(root, "loop"), loopBinaryPath: binary });
-    const manager = new DaemonManager({ configStore: store, startupTimeoutMs: 2_000 });
+    const manager = new DaemonManager({ configStore: store, startupTimeoutMs: 2_000, bundledDaemonDir: writeDaemonBundle(root, readFileSync(binary)).dir });
     await assert.rejects(() => manager.ensureDaemonRunning(), /Failed to start loop daemon/);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
@@ -242,6 +243,7 @@ test("machine connect never follows a changed profile and cancels its own in-fli
       if (phase === "daemon-discovery") { reached(); await gate; }
       return { receipt: { instanceId: "fixture" }, reused: true } as EnsureDaemonResult;
     };
+    manager.ensureBinary = async () => cli;
     if (phase === "binary-discovery") manager.ensureBinary = async () => { reached(); await gate; return cli; };
     try {
       const pending = manager.connectMachine({ serverUrl: "http://127.0.0.1:1", connectToken: "synthetic-secret-token" });
@@ -256,7 +258,7 @@ test("machine connect never follows a changed profile and cancels its own in-fli
       assert.equal(existsSync(written), false, `${phase}: old authorization must not write credentials after the profile changes`);
       if (phase === "child-running") {
         const actual = JSON.parse(readFileSync(started, "utf8"));
-        assert.equal(actual.profile, profileA, "CLI environment is frozen before all asynchronous discovery");
+        assert.equal(actual.profile, join(profileA,"dsh-daemon"), "CLI environment is frozen before all asynchronous discovery");
         await waitFor(() => { try { process.kill(actual.pid, 0); return false; } catch { return true; } }, "cancelled CLI exits");
       } else assert.equal(existsSync(started), false, `${phase}: superseded connect must not spawn`);
       assert.equal(existsSync(profileB), false, "the newer profile remains untouched");
@@ -285,14 +287,14 @@ test("a newly spawned incompatible daemon is stopped without stopping a shared p
     import { join } from 'node:path';
     const run = join(process.env.LOOP_CONFIG_DIR, 'run'); mkdirSync(run, {recursive:true});
     const server = createServer((_req,res) => {res.setHeader('Content-Type','application/json');res.end(JSON.stringify({attached:false,activeStreams:0}));});
-    server.listen(0,'127.0.0.1',()=>writeFileSync(join(run,'daemon.json'),JSON.stringify({instanceId:'owned-old',pid:process.pid,baseURL:'http://127.0.0.1:'+server.address().port,controlToken:'local-test'})));
+    server.listen(0,'127.0.0.1',()=>writeFileSync(join(run,'daemon.json'),JSON.stringify({owner:{kind:'cli',pid:process.pid,id:process.argv.at(-1)},instanceId:'owned-old',pid:process.pid,baseURL:'http://127.0.0.1:'+server.address().port,controlToken:'local-test'})));
   `, { mode: 0o755 });
   const store = new ConfigStore(join(root, "state"));
   store.configure({ loopConfigDir: configDir, loopBinaryPath: binary });
-  const manager = new DaemonManager({ configStore: store });
+  const manager = new DaemonManager({ configStore: store, bundledDaemonDir: writeDaemonBundle(root, readFileSync(binary)).dir });
   try {
-    await assert.rejects(manager.ensureDaemonRunning(), /Upgrade Loop Daemon/);
-    const receipt = JSON.parse(readFileSync(join(configDir, "run/daemon.json"), "utf8")) as { pid: number };
+    await assert.rejects(manager.ensureDaemonRunning(), /bundled Loop Daemon does not support/);
+    const receipt = JSON.parse(readFileSync(join(configDir, "dsh-daemon/run/daemon.json"), "utf8")) as { pid: number };
     assert.notEqual(receipt.pid, process.pid);
     assert.throws(() => process.kill(receipt.pid, 0), /ESRCH/);
     process.kill(process.pid, 0);

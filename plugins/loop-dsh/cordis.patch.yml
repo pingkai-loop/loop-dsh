@@ -8,5 +8,4 @@
       config:
         stateDir: !!js "process.env.LOOP_DSH_STATE_DIR || ''"
         loopServerUrl: !!js "process.env.LOOP_SERVER_URL || ''"
-        loopConfigDir: !!js "process.env.LOOP_CONFIG_DIR || ''"
-        loopBinaryPath: !!js "process.env.LOOP_BINARY_PATH || ''"
+        loopConfigDir: !!js "process.env.LOOP_DSH_DAEMON_ROOT || ''"

@@ -33,7 +33,7 @@ export const en = {
   serverUnknown: "Local runtime attached; Loop server connection is not confirmed",
   openWorkspace: "Open Loop workspace",
   openingResource: "Opening Loop resource…", resourceUnavailable: "Could not open this Loop resource.",
-  upgrade: "Upgrade Loop Daemon", upgradeHelp: "Use Loop’s native updater, then reconnect. Other Loop sessions follow the updater’s normal restart behavior.",
+  upgrade: "Upgrade Loop Daemon", upgradeHelp: "Activate the daemon packaged with this plugin, then reconnect.",
   cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent", machine: "Machine", superAgent: "Super Agent", untitledSession: "New session",
   sync: "New sessions sync to Loop. Sessions set to local only: {count}.",
   inactive: "Synchronization is paused while disconnected.",

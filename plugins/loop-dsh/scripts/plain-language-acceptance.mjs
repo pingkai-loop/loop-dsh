@@ -22,7 +22,7 @@ if (process.argv.includes("--list")) {
 assert.ok(process.env.DSH_PLAIN_ROOT, "Explicit isolated acceptance root required");
 const root = await realpath(process.env.DSH_PLAIN_ROOT), scripts = dirname(fileURLToPath(import.meta.url));
 const json = async path => JSON.parse(await readFile(path, "utf8"));
-const config = await json(join(root, "runtime/dsh-home/loop-dsh/config.json"));
+const config = await json(join(root, "runtime/dsh-home/loop-dsh/config-v3.json"));
 const account = await json(join(root, "runtime/test-account.json"));
 const server = `http://127.0.0.1:${process.env.DSH_PLAIN_LOOP_PORT || "33429"}`;
 assert.equal(config.loopServerUrl, server); assert.equal(resolve(config.loopConfigDir), join(root, "runtime/loop-home"));

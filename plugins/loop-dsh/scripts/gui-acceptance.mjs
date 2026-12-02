@@ -41,7 +41,7 @@ assert.ok(launchUrl, "No DSH launch URL found");
 const parsedLaunch = new URL(launchUrl);
 assert.equal(parsedLaunch.hostname, "127.0.0.1");
 assert.equal(parsedLaunch.port, hostPort);
-const configPath = join(root, "runtime/dsh-home/loop-dsh/config.json");
+const configPath = join(root, "runtime/dsh-home/loop-dsh/config-v3.json");
 const readConfig = async () => JSON.parse(await readFile(configPath, "utf8"));
 const baseline = await readConfig();
 assert.equal(baseline.loopServerUrl, loopUrl, "Refuse to operate on a different Loop service");
@@ -204,8 +204,8 @@ try {
         assert.equal(after.binding, undefined);
         assert.deepEqual(identity({ binding: after.lastBinding }), report.initialBinding);
         assert.match(await panel.innerText(), /Synchronization is paused/);
-        await readFile(join(root, "runtime/loop-home/servers.yaml"));
-        const receipt = JSON.parse(await readFile(join(root, "runtime/loop-home/run/daemon.json"), "utf8"));
+        await readFile(join(root, "runtime/loop-home/dsh-daemon/servers.yaml"));
+        const receipt = JSON.parse(await readFile(join(root, "runtime/loop-home/dsh-daemon/run/daemon.json"), "utf8"));
         process.kill(receipt.pid, 0);
         result.sharedDaemonPreserved = true;
         const workspace = await context.newPage();
@@ -235,7 +235,7 @@ try {
           await localized.screenshot({ path: join(evidence, result.screenshot), fullPage: true });
         } finally { await localized.close(); }
       } else if (name === "daemon-restart") {
-        const receiptPath = join(root, "runtime/loop-home/run/daemon.json");
+        const receiptPath = join(root, "runtime/loop-home/dsh-daemon/run/daemon.json");
         const old = JSON.parse(await readFile(receiptPath, "utf8"));
         assert.ok(Number.isInteger(old.pid) && old.pid > 1);
         const command = (await promisify(execFile)("ps", ["-p", String(old.pid), "-o", "command="])).stdout;

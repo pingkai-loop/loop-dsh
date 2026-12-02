@@ -1,3 +1,5 @@
+import { cpSync } from "node:fs";
+import { writeDaemonBundle } from "./helpers/daemon-bundle.js";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { createServer } from "node:http";
@@ -23,7 +25,10 @@ test("CLI status reports bridgeConnected=true when daemon confirms an attached l
   const loopConfigDir = join(root, "loop-config");
   const store = new ConfigStore(stateDir);
   store.configure({ loopServerUrl: "https://loop.pingcap.cn", loopConfigDir });
-  mkdirSync(join(loopConfigDir, "run"), { recursive: true });
+  const fixture = writeDaemonBundle(root);
+  cpSync(dirname(cliEntryPath), join(root, "package/dist"), { recursive: true });
+  writeFileSync(join(root,"package/package.json"), JSON.stringify({type:"module"}));
+  mkdirSync(join(loopConfigDir, "dsh-daemon/run"), { recursive: true });
 
   const daemonServer = createServer((req, res) => {
     if (req.url === "/api/health") {
@@ -66,11 +71,12 @@ test("CLI status reports bridgeConnected=true when daemon confirms an attached l
   await new Promise<void>((resolve) => daemonServer.listen(0, "127.0.0.1", () => resolve()));
   const { port } = daemonServer.address() as AddressInfo;
   writeFileSync(
-    join(loopConfigDir, "run", "daemon.json"),
+    join(loopConfigDir, "dsh-daemon/run", "daemon.json"),
     JSON.stringify({
       schemaVersion: 1,
       desktopApiVersion: 2,
       instanceId: "ins_cli_test",
+      owner: fixture.owner,
       pid: process.pid,
       baseURL: `http://127.0.0.1:${port}`,
       controlToken: "secret-control-token",
@@ -79,7 +85,7 @@ test("CLI status reports bridgeConnected=true when daemon confirms an attached l
 
   try {
     const { stdout } = await execFileAsync(process.execPath, [
-      cliEntryPath,
+      join(root,"package/dist/cli.js"),
       "status",
       "--dsh-home",
       join(root, "dsh-home"),

@@ -7,10 +7,8 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
-  rmSync,
   unlinkSync,
   unwatchFile,
   watchFile,
@@ -20,11 +18,10 @@ import { delimiter, dirname, join, posix, resolve } from "node:path";
 import { isIP } from "node:net";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { gunzipSync, gzipSync, zstdDecompressSync } from "node:zlib";
+import { gunzipSync, zstdDecompressSync } from "node:zlib";
 
 import {
   type ConfigStore,
-  defaultLoopConfigDir,
   type LoopDaemonArtifact,
   type LoopDshConfig,
 } from "./config.js";
@@ -45,6 +42,7 @@ export interface DaemonReceipt {
   pid: number;
   baseUrl: string;
   controlToken: string;
+  ownerId?: string;
 }
 
 export interface HostRuntimeBridgeStatus {
@@ -67,7 +65,7 @@ const supportsHostRuntime = (capabilities: unknown): boolean => Array.isArray(ca
 /** A responding daemon must never be mistaken for an absent daemon. */
 export class DaemonCompatibilityError extends Error {
   constructor(readonly receipt: DaemonReceipt) {
-    super("This running Loop Daemon is too old for local DSH sessions. Upgrade it with the Upgrade Loop Daemon button or native `loop upgrade`, then reconnect. Existing Loop sessions are left running.");
+    super("The bundled Loop Daemon does not support this plugin. Install a matching Loop for DSH package, then reconnect.");
     this.name = "DaemonCompatibilityError";
   }
 }
@@ -133,7 +131,7 @@ export function sanitizeDaemonEnv(
       continue;
     }
     const upper = key.toUpperCase();
-    if (STRIPPED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
+    if (upper === "LOOP_BINARY_PATH" || (loopConfigDir && upper === "LOOP_CONFIG_DIR") || STRIPPED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))) {
       continue;
     }
     clean[key] = value;
@@ -171,11 +169,14 @@ export function readDaemonReceipt(configDir: string): DaemonReceipt | null {
     if (!baseUrlRaw || !controlToken || !instanceId || !Number.isInteger(pid) || pid <= 0 || schemaVersion !== 1 || desktopApiVersion !== 2) {
       return null;
     }
+    const owner = raw.owner as { kind?: string; id?: string; pid?: number } | undefined;
     return {
       schemaVersion,
       desktopApiVersion,
       instanceId,
       pid,
+      ...(owner?.kind === "cli" && owner.pid === pid && typeof owner.id === "string"
+        ? { ownerId: owner.id } : {}),
       baseUrl: normalizeDaemonBaseUrl(baseUrlRaw),
       controlToken,
     };
@@ -494,10 +495,10 @@ export function installBundledHeadlessBinary(
   }
   const archivePath = join(bundleDir, artifact.archive);
   if (!existsSync(archivePath) || !lstatSync(archivePath).isFile()) throw new Error("Bundled Loop Daemon archive is missing or is not a regular file; reinstall the plugin package");
-  return installHeadlessArchive(readFileSync(archivePath), artifact.sha256, configDir, platform);
+  return installHeadlessArchive(readFileSync(archivePath), artifact.sha256, configDir, platform, true);
 }
 
-function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDir: string, platform: NodeJS.Platform): string {
+function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDir: string, platform: NodeJS.Platform, bundled = false): string {
   const expectedSha256 = parseExpectedSha256(checksum);
   const actualSha256 = createHash("sha256").update(archiveBytes).digest("hex").toLowerCase();
   if (actualSha256 !== expectedSha256) {
@@ -508,16 +509,29 @@ function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDi
 
   const binaryName = loopBinaryFilename(platform);
   const binaryBytes = extractLoopBinaryFromArchive(archiveBytes, binaryName);
-  const binDir = join(resolve(configDir), "bin");
-  mkdirSync(binDir, { recursive: true, mode: 0o700 });
+  const base = join(resolve(configDir), "bin");
+  const binDir = bundled ? join(base, expectedSha256) : base;
+  for (const dir of new Set([base, binDir])) {
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!lstatSync(dir).isDirectory()) throw new Error("Private Loop binary directory must be a directory");
+  }
   const targetPath = join(binDir, binaryName);
+  // Avoid replacing an identical executable held open by another host on Windows.
+  if (existsSync(targetPath) && lstatSync(targetPath).isFile() && isExecutableFile(targetPath) &&
+      readFileSync(targetPath).equals(binaryBytes)) return targetPath;
   const tempPath = join(binDir, `.${binaryName}.${randomUUID()}.tmp`);
   try {
     writeFileSync(tempPath, binaryBytes, { mode: 0o755 });
     if (platform !== "win32") {
       chmodSync(tempPath, 0o755);
     }
-    renameSync(tempPath, targetPath);
+    try {
+      renameSync(tempPath, targetPath);
+    } catch (error) {
+      // Windows may have already mapped the winning concurrent installation.
+      if (!existsSync(targetPath) || !lstatSync(targetPath).isFile() || !readFileSync(targetPath).equals(binaryBytes)) throw error;
+      unlinkSync(tempPath);
+    }
   } catch (err) {
     if (existsSync(tempPath)) {
       try {
@@ -536,7 +550,6 @@ export interface DaemonManagerOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   startupTimeoutMs?: number;
-  upgradeTimeoutMs?: number;
   reconnectGraceMs?: number;
   bundledDaemonDir?: string;
 }
@@ -546,7 +559,6 @@ export class DaemonManager {
   private readonly env: NodeJS.ProcessEnv;
   private readonly fetchImpl: typeof fetch;
   private readonly startupTimeoutMs: number;
-  private readonly upgradeTimeoutMs: number;
   private readonly reconnectGraceMs: number;
   private readonly bundledDaemonDir: string;
   private spawnedProcess: ChildProcess | null = null;
@@ -559,13 +571,12 @@ export class DaemonManager {
     this.env = options.env ?? process.env;
     this.fetchImpl = options.fetchImpl ?? fetch;
     this.startupTimeoutMs = options.startupTimeoutMs ?? 15_000;
-    this.upgradeTimeoutMs = options.upgradeTimeoutMs ?? 120_000;
     this.reconnectGraceMs = options.reconnectGraceMs ?? 3_000;
     this.bundledDaemonDir = options.bundledDaemonDir ?? fileURLToPath(new URL("../daemon/", import.meta.url));
   }
 
   resolveConfigDir(config: LoopDshConfig = this.configStore.read()): string {
-    return defaultLoopConfigDir(config.loopConfigDir, this.env);
+    return this.configStore.daemonDir(config);
   }
 
   private guardOperation(config: LoopDshConfig, options: DaemonOperationOptions) {
@@ -594,6 +605,13 @@ export class DaemonManager {
     if (!receipt) {
       return null;
     }
+    if (receipt.ownerId !== this.bundleOwnerId()) {
+      if (!isReceiptProcessAlive(receipt)) return null;
+      if (receipt.ownerId?.startsWith("loop-dsh:")) {
+        throw new Error("A different plugin daemon is active. Update all DSH hosts using this profile, then restart the computer to activate the new bundle.");
+      }
+      throw new Error("Another process owns the private DSH daemon directory. Select an unused private directory in loop-dsh configure.");
+    }
     const status = await probeDaemonStatus(receipt, this.fetchImpl);
     if (!status) {
       // Graceful shutdown closes the listener before deleting its receipt.
@@ -605,74 +623,33 @@ export class DaemonManager {
     return { receipt, status };
   }
 
+  private bundleArtifact() {
+    const manifestPath = join(this.bundledDaemonDir, "manifest.json");
+    if (!existsSync(manifestPath)) throw new Error("Bundled Loop Daemon manifest is missing; reinstall the plugin package");
+    const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+    const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch);
+    if (!artifact) throw new Error(`No bundled Loop Daemon for ${process.platform}/${process.arch}; install the matching plugin package`);
+    return artifact;
+  }
+
+  private bundleOwnerId(): string {
+    const artifact = this.bundleArtifact();
+    return `loop-dsh:${artifact.version}:${artifact.sha256.toLowerCase()}`;
+  }
+
+  bundledBinaryPath(): string {
+    return join(this.resolveConfigDir(), "bin", this.bundleArtifact().sha256.toLowerCase(), loopBinaryFilename());
+  }
+
   async ensureBinary(
     config: LoopDshConfig = this.configStore.read(),
-    artifactHint?: LoopDaemonArtifact,
+    _artifactHint?: LoopDaemonArtifact,
     operation: DaemonOperationOptions = {},
   ): Promise<string> {
     assertOperationCurrent(operation);
-    if (config.loopBinaryPath) {
-      if (!isExecutableFile(config.loopBinaryPath)) {
-        throw new Error(`Configured loopBinaryPath is missing or not executable: ${config.loopBinaryPath}`);
-      }
-      return config.loopBinaryPath;
-    }
-
-    const configDir = this.resolveConfigDir(config);
-    const managedCandidate = join(configDir, "bin", loopBinaryFilename());
-    if (isExecutableFile(managedCandidate)) {
-      const manifestPath = join(this.bundledDaemonDir, "manifest.json");
-      // Source checkouts have no bundled version to compare. Live discovery
-      // still enforces the same native protocol before any host attaches.
-      if (!existsSync(manifestPath)) return managedCandidate;
-      let native: { version?: string; daemonCapabilities?: string[] } | undefined;
-      try {
-        const { stdout } = await execFileAsync(managedCandidate, ["--version", "-f", "json"], {
-          env: sanitizeDaemonEnv(this.env, configDir), timeout: 5_000, windowsHide: true, signal: operation.signal,
-        });
-        native = JSON.parse(stdout) as typeof native;
-      } catch { /* An unknown executable is not safe to replace automatically. */ }
-      assertOperationCurrent(operation);
-      if (supportsHostRuntime(native?.daemonCapabilities)) return managedCandidate;
-      const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
-      const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch);
-      const order = native?.version && artifact ? compareDaemonVersions(native.version, artifact.version) : null;
-      if (order === null || order > 0) {
-        throw new Error("The installed Loop CLI lacks local DSH session support, but its version is unknown or newer than this plugin's bundle. Run native `loop upgrade` or select a compatible loopBinaryPath; the installed binary was preserved.");
-      }
-      // Direct calls to ensureBinary (for example management commands) must not
-      // replace a binary belonging to a responding shared daemon.
-      const running = await this.inspectRunningDaemon(config);
-      assertOperationCurrent(operation);
-      if (running) return managedCandidate;
-      // This managed executable is older, no compatible live daemon was reused,
-      // and the packaged replacement still passes the full checksum/atomic path.
-      return installBundledHeadlessBinary(this.bundledDaemonDir, configDir)!;
-    }
-
-    // Desktop reads the user's login shell and can restore an older `loop` on
-    // PATH. A verified release bundle is authoritative for a fresh installation;
-    // the live daemon and an explicit/managed binary were already preferred.
-    const bundled = installBundledHeadlessBinary(this.bundledDaemonDir, configDir);
-    if (bundled) return bundled;
-
-    const cleanEnv = sanitizeDaemonEnv(this.env, configDir);
-    const pathCandidate = findLoopBinaryOnPath(cleanEnv);
-    if (pathCandidate) {
-      return pathCandidate;
-    }
-
-    const artifact = artifactHint ?? config.daemonArtifact;
-    if (config.autoDownloadBinary !== false && artifact) {
-      return downloadAndInstallHeadlessBinary(artifact, configDir, {
-        fetchImpl: this.fetchImpl, signal: operation.signal, beforeInstall: () => assertOperationCurrent(operation),
-      });
-    }
-
-    throw new Error(
-      `Unable to locate headless loop binary in ${dirname(managedCandidate)} or PATH` +
-        (config.autoDownloadBinary === false ? " (autoDownloadBinary is disabled)" : ""),
-    );
+    const binary = installBundledHeadlessBinary(this.bundledDaemonDir, this.resolveConfigDir(config));
+    if (!binary) throw new Error("Bundled Loop Daemon is missing; reinstall the plugin package");
+    return binary;
   }
 
   async ensureDaemonRunning(artifactHint?: LoopDaemonArtifact, operation: DaemonOperationOptions = {}): Promise<EnsureDaemonResult> {
@@ -707,7 +684,7 @@ export class DaemonManager {
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
       const childEnv = sanitizeDaemonEnv(this.env, configDir);
 
-      const child = spawn(binaryPath, ["daemon"], {
+      const child = spawn(binaryPath, ["daemon", "--owner-kind", "cli", "--owner-id", this.bundleOwnerId()], {
         env: childEnv,
         stdio: "ignore",
         detached: true,
@@ -737,10 +714,12 @@ export class DaemonManager {
           if (spawnError) {
             throw new Error(`Failed to start loop daemon: ${spawnError.message}`);
           }
-          if (child.exitCode !== null || child.signalCode !== null) {
-            throw new Error(`loop daemon exited before becoming ready (code ${child.exitCode}, signal ${child.signalCode})`);
-          }
+          // A concurrent CLI or Desktop launch can win the native profile lock
+          // before it publishes its receipt. Both callers wait for that owner.
           await new Promise((resolveTimer) => setTimeout(resolveTimer, 150));
+        }
+        if (child.exitCode !== null || child.signalCode !== null) {
+          throw new Error(`loop daemon exited before becoming ready (code ${child.exitCode}, signal ${child.signalCode})`);
         }
         throw new Error(`Timed out after ${this.startupTimeoutMs}ms waiting for loop daemon receipt at ${resolveReceiptPath(configDir)}`);
       } catch (error) {
@@ -851,67 +830,8 @@ export class DaemonManager {
   }
 
   private async runUpgrade(): Promise<{ ok: true; stdout: string; stderr: string }> {
-    if (this.starting) await this.starting;
-    const config = this.configStore.read();
-    const configDir = this.resolveConfigDir(config);
-    const childEnv = sanitizeDaemonEnv(this.env, configDir);
-    const receipt = readDaemonReceipt(configDir);
-    let helperDir: string | undefined;
-    try {
-      let binaryPath: string | undefined;
-      let args = ["upgrade"];
-      if (receipt) {
-        const runDir = join(configDir, "run");
-        mkdirSync(runDir, { recursive: true, mode: 0o700 });
-        helperDir = mkdtempSync(join(runDir, "upgrade-helper-"));
-        // Do not install over the live binary. The native helper owns backup,
-        // instance/owner validation, atomic swap, restart, health and rollback.
-        binaryPath = installBundledHeadlessBinary(this.bundledDaemonDir, helperDir) ?? undefined;
-        if (binaryPath) {
-          const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(join(this.bundledDaemonDir, "manifest.json"), "utf8")));
-          const artifact = manifest.artifacts.find(item => item.platform === process.platform && item.arch === process.arch)!;
-          let upgradeArchivePath = join(this.bundledDaemonDir, artifact.archive);
-          let upgradeArchiveSha256 = artifact.sha256;
-          if (artifact.archive.endsWith(".tar.zst")) {
-            // Native `loop upgrade --archive-file` currently reads gzip tarballs.
-            // Transcode the verified `.tar.zst` payload into the temporary helper dir.
-            const zstBytes = readFileSync(upgradeArchivePath);
-            const expectedSha = parseExpectedSha256(artifact.sha256);
-            const actualSha = createHash("sha256").update(zstBytes).digest("hex").toLowerCase();
-            if (actualSha !== expectedSha) {
-              throw new Error(`Headless loop binary SHA-256 mismatch: expected ${expectedSha}, got ${actualSha}`);
-            }
-            const tarBytes = decompressDaemonArchive(zstBytes);
-            const gzBytes = gzipSync(tarBytes, { level: 1 });
-            upgradeArchivePath = join(helperDir, artifact.archive.replace(/\.tar\.zst$/, ".tar.gz"));
-            writeFileSync(upgradeArchivePath, gzBytes, { mode: 0o600 });
-            upgradeArchiveSha256 = createHash("sha256").update(gzBytes).digest("hex");
-          }
-          args = ["upgrade", "--archive-file", upgradeArchivePath,
-            "--sha256", upgradeArchiveSha256, "--target-version", artifact.version,
-            "--expected-instance-id", receipt.instanceId];
-        }
-      }
-      if (!binaryPath) {
-        const managed = join(configDir, "bin", loopBinaryFilename());
-        binaryPath = config.loopBinaryPath || (isExecutableFile(managed) ? managed : await this.ensureBinary(config));
-      }
-      const { stdout, stderr } = await execFileAsync(binaryPath, args, {
-        env: childEnv, timeout: this.upgradeTimeoutMs, windowsHide: true,
-      });
-      // Older native updaters return after launching a background helper. A
-      // successful subprocess is not sufficient evidence of an upgraded daemon.
-      const deadline = Date.now() + this.upgradeTimeoutMs;
-      do {
-        try {
-          if (await this.inspectRunningDaemon(config)) return { ok: true, stdout, stderr };
-        } catch { /* The old receipt can remain during a native upgrade. */ }
-        await new Promise(resolveTimer => setTimeout(resolveTimer, 150));
-      } while (Date.now() < deadline);
-      throw new Error("Loop's native updater returned, but a compatible running Daemon has not become ready. Check loop upgrade/status and reconnect; the plugin has not reported a successful connection.");
-    } finally {
-      if (helperDir) rmSync(helperDir, { recursive: true, force: true });
-    }
+    await this.ensureDaemonRunning();
+    return { ok: true, stdout: "Bundled Loop Daemon is ready.", stderr: "" };
   }
 
   async stopOwnedDaemon(timeoutMs = 5_000): Promise<void> {
