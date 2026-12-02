@@ -14,9 +14,9 @@
 4. **Join Workspace Machine & Provision Standard Agent**:
    - Exchanges `/api/v1/auth/oauth/bootstrap` to provision or reuse your workspace `Machine` (`connectToken`) and standard `deepseek-harness` `Agent` (including native `isSuperAgent` support), then runs `loop connect`.
 5. **Attach `deepseek-harness` Runtime & Bidirectional Session Sync**:
-   - Attaches to `ws://127.0.0.1:<port>/api/internal/runtimes/deepseek-harness/attach` using `X-Loop-Control-Token` so Loop dispatches agent turns directly into live DSH sessions with `LOOP_EXEC_*` and Loop MCP injected;
+   - Attaches over pure HTTP/SSE to `http://127.0.0.1:<port>/api/local/v1/runtimes/deepseek-harness/attachments` using `X-Loop-Control-Token` so Loop dispatches agent turns directly into live DSH sessions with `LOOP_EXEC_*` and Loop MCP injected;
    - Admits host-created root sessions through the native daemon before first-turn tool capture, preserving their chosen model and cwd. Subagents inherit scoped parent tools; business permissions and actor attribution stay Loop-owned.
-   - Syncs local DSH user/assistant turns to `/api/internal/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates) and per-session `synced` / `local_only` mode controls.
+   - Syncs local DSH user/assistant turns to `/api/local/v1/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates) and per-session `synced` / `local_only` mode controls.
 
 ## CLI Usage
 
@@ -49,6 +49,7 @@ When `/tmp/loop-headless` (or `LOOP_HEADLESS_BIN`) is present, `npm test` also e
 
 ## Architecture & Specifications
 
+- [`docs/external-integration-api.html`](./docs/external-integration-api.html) — **Loop 外部接入 API 文档**（面向外部开发者：左侧导航、纯文本 Mermaid 架构与时序图、`/api/local/v1/*` 全量参数级接口参考、curl/Python/Node.js 快速接入示例）。
 - [`SPECS.md`](./SPECS.md) — canonical architecture, daemon bridge protocol, and product specifications.
 - [`docs/architecture.md`](./docs/architecture.md) — system topology, source module map, and local state layout.
 - [`docs/super-agent-api.html`](./docs/super-agent-api.html) — offline Chinese Super Agent guide, complete Exec/MCP schemas and Loop DSH code examples.
