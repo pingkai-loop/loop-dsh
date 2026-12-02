@@ -158,6 +158,8 @@ test("loginAndBootstrap drives daemon /api/local/v1/auth/login lifecycle and can
         return;
       }
       if (req.method === "POST" && req.url === "/api/local/v1/auth/login") {
+        const login = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        assert.equal(Object.hasOwn(login, "agentName"), false);
         phase = "authorizing";
         pollCount = 0;
         res.writeHead(200, { "Content-Type": "application/json" });

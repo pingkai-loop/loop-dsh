@@ -410,7 +410,7 @@ test("sign-out remembers the confirmed Machine and Agent so reauthorization reus
       const body = JSON.parse(String(init?.body));
       assert.equal(body.existingMachineId, binding.machineId);
       assert.equal(body.existingAgentId, binding.agentId);
-      assert.equal(body.agentName, binding.agentName);
+      assert.equal(Object.hasOwn(body, "agentName"), false, "reauthorization must preserve the remote display name");
       assert.equal(body.isSuperAgent, true);
       reused = true;
       return Response.json({ workspaceId: "workspace", machine: { id: binding.machineId, name: binding.machineName, connectToken: "one-time-token" }, agent: { id: binding.agentId, name: binding.agentName, isSuperAgent: true } });
