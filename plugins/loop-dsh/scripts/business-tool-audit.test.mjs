@@ -10,8 +10,12 @@ test("the host may report the working directory without changing it", async t =>
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const call = { type: "tool/call", seq: 1, data: { name: "working_directory", arguments: {} } };
   await auditBusinessTools([call], cwd);
-  call.data.arguments = { cd: ".." };
-  await assert.rejects(auditBusinessTools([call], cwd), /non-Loop tool/);
+  call.data.arguments = { cd: cwd };
+  await auditBusinessTools([call], cwd);
+  for (const args of [{ cd: ".." }, { cd: join(cwd, "other") }, { cd: cwd, extra: true }]) {
+    call.data.arguments = args;
+    await assert.rejects(auditBusinessTools([call], cwd), /non-Loop tool/);
+  }
 });
 
 test("native file delivery stays inside the current case and is not business evidence", async t => {
