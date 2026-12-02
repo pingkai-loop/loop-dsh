@@ -120,6 +120,8 @@ test(
       }
 
       if (req.method === "POST" && reqUrl.pathname === "/api/v1/auth/oauth/bootstrap") {
+        const body = JSON.parse(await readBodyText(req));
+        assert.equal(body.agentName, "DSH Assistant", "an explicit requested name must still reach bootstrap");
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({

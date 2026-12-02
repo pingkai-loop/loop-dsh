@@ -319,6 +319,9 @@ export async function loginAndBootstrap(
   const profileId = options.configStore.machineProfileId(savedConfig);
   const machineName = savedBinding?.serverUrl === serverUrl && !options.machineName
     ? savedBinding.machineName : `DSH-${profileId} ${options.machineName?.trim() || hostName}`;
+  // Supplying a name asks Loop to rename an existing Super Agent. Omit it
+  // during ordinary login so the server preserves the owner's display name.
+  const requestedAgentName = options.agentName?.trim() || undefined;
   const callbackTimeoutMs = options.callbackTimeoutMs ?? 180_000;
 
   // Prefer the running daemon's native /api/local/v1/auth/login HTTP flow when
@@ -353,7 +356,7 @@ export async function loginAndBootstrap(
           existingMachineId:
             options.existingMachineId ??
             (savedBinding?.serverUrl === serverUrl ? savedBinding.machineId : undefined),
-          agentName: options.agentName ?? savedBinding?.agentName ?? "DSH Assistant",
+          agentName: requestedAgentName,
           existingAgentId:
             options.existingAgentId ??
             (savedBinding?.serverUrl === serverUrl ? savedBinding.agentId : undefined),
@@ -617,7 +620,7 @@ export async function loginAndBootstrap(
         os: platformInfo.os,
         arch: platformInfo.arch,
         existingAgentId,
-        agentName: options.agentName ?? savedBinding?.agentName ?? "DSH Assistant",
+        agentName: requestedAgentName,
         isSuperAgent,
         workDir: options.workDir,
       }),
