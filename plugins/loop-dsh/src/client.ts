@@ -1,6 +1,15 @@
 import { loopReferenceUrl, loopReferenceRule, parseLoopReferenceUrl } from "./resource-links.js";
 import type { LoopReferenceNode } from "./resource-links.js";
 export { loopReferenceUrl } from "./resource-links.js";
+import {
+  fallbackServerSubterm,
+  parseCatalogQuery,
+  rankCatalogEntries,
+  type CatalogEntry,
+  type CatalogIdentity,
+  type CatalogPage,
+  type CatalogReference,
+} from "./catalog.js";
 import { loopPages, loopPanelId, loopPageUrl, loopPageFrameName } from "./navigation.js";
 import type { LoopPage } from "./navigation.js";
 import { createElement as h, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -95,6 +104,7 @@ interface PanelProps { t: (key: LocaleKey) => string; call: Call }
 interface ClientContext {
   uiConversation: { userText: { register(rule: typeof loopReferenceRule): () => void } };
   inputTriggers: { registerSource(source: CatalogSource): () => void };
+  on(event: string, listener: () => void): () => void;
   effect(setup: () => (() => unknown) | undefined, label?: string): unknown;
   locale: { register(namespace: string, values: object): () => void; bind(namespace: string): (key: LocaleKey) => string };
   slots: {
@@ -280,6 +290,7 @@ export function LoopPanel({ t, call }: PanelProps) {
     void run(async () => {
       try {
         const result = await call<{ authorizeUrl: string }>("login", { serverUrl });
+        invalidateCatalogCaches();
         if (cancelRequested.current) { popup?.close(); return; }
         setAuthorizeUrl(result.authorizeUrl);
         setNotice(t("popup"));
@@ -341,7 +352,7 @@ export function LoopPanel({ t, call }: PanelProps) {
       !showServerForm && !pendingLogin ? h("div", { className: "loop-actions" },
         connected && workspaceUrl ? h("a", { href: workspaceUrl, target: "_blank", rel: "noopener noreferrer", className: "loop-button" }, t("openWorkspace")) : null,
         !connected && !status?.daemonUpgradeRequired ? h("button", { type: "button", className: "loop-button primary", disabled: busy,
-          onClick: () => void run(async () => { setView(await call<ConnectionView>("connect")); }) }, t("reconnect")) : null) : null,
+          onClick: () => void run(async () => { invalidateCatalogCaches(); setView(await call<ConnectionView>("connect")); }) }, t("reconnect")) : null) : null,
       notice && (notice !== t("popup") || pendingLogin) ? h("p", { role: "status", className: "loop-muted" }, notice) : null,
       pendingLogin ? h("div", { className: "loop-actions" },
         authorizeUrl ? h("a", { href: authorizeUrl, target: "_blank", rel: "noopener noreferrer", className: "loop-button primary" }, t("continue")) : null,
@@ -371,7 +382,7 @@ export function LoopPanel({ t, call }: PanelProps) {
       h("h3", null, t("connectionOptions")),
       disconnecting ? h("div", { className: "loop-warning" }, h("strong", null, t("confirmDisconnect")), h("p", null, t("disconnectHelp")),
         h("div", { className: "loop-actions" },
-          h("button", { type: "button", className: "loop-button danger", disabled: busy, onClick: () => void run(async () => { setView(await call<ConnectionView>("disconnect")); setAuthorizeUrl(""); setDisconnecting(false); setEditingServer(false); }) }, t("disconnect")),
+          h("button", { type: "button", className: "loop-button danger", disabled: busy, onClick: () => void run(async () => { invalidateCatalogCaches(); setView(await call<ConnectionView>("disconnect")); setAuthorizeUrl(""); setDisconnecting(false); setEditingServer(false); }) }, t("disconnect")),
           h("button", { type: "button", className: "loop-button", disabled: busy, onClick: () => setDisconnecting(false) }, t("keepConnection")))) :
         h("div", { className: "loop-actions" },
           h("button", { type: "button", className: "loop-button", disabled: busy || editingServer, onClick: () => setEditingServer(true) }, t("changeServer")),
@@ -518,38 +529,200 @@ interface CatalogSource {
   trigger: "@" | "/";
   name: string;
   order: number;
+  warm?: (session: { sessionId: string }) => void;
   candidates(session: { sessionId: string }, request: { query: string; quoted?: boolean; drilled?: boolean; signal: AbortSignal }): Promise<CatalogCandidate[]>;
   onPick(pick: { candidate: CatalogCandidate; session: { sessionId: string } }): { insert: { source: string; ref: string; label: string; appearance: "session" | "skill"; clipboardText: string } };
   codec: { clipboardText(ref: string): string; serialize(ref: string, signal: AbortSignal): Promise<string> };
 }
 
+const catalogCacheInvalidators = new Set<() => void>();
+export function invalidateCatalogCaches(): void {
+  for (const clear of catalogCacheInvalidators) clear();
+}
+
+function sameCatalogIdentity(a: CatalogIdentity, b: CatalogIdentity): boolean {
+  return a.serverUrl === b.serverUrl && a.workspaceId === b.workspaceId && a.agentId === b.agentId;
+}
+
+function mergeCatalogEntries(...lists: Array<readonly CatalogEntry[]>): CatalogEntry[] {
+  const seen = new Set<string>();
+  const merged: CatalogEntry[] = [];
+  for (const list of lists) {
+    for (const entry of list) {
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
+      merged.push(entry);
+    }
+  }
+  return merged;
+}
+
+const CATALOG_FRESH_TTL_MS = 60_000;
+const CATALOG_MAX_PAGES = 3;
+
+function waitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      value => { signal.removeEventListener("abort", onAbort); resolve(value); },
+      error => { signal.removeEventListener("abort", onAbort); reject(error); },
+    );
+  });
+}
+
 /** Public composer references carry stable IDs; each occurrence is independent,
  * so mentioning several Agents never overwrites an earlier selection. */
-export function createCatalogSource(kind: "agents" | "knowledge", call: Call): CatalogSource {
+export function createCatalogSource(kind: "agents" | "knowledge", call: Call): CatalogSource & { dispose(): void } {
   const source = kind === "agents" ? "Loop Agents" : "Loop Knowledge";
   const trigger = kind === "agents" ? "@" : "/";
+  let snapshot: { identity: CatalogIdentity; entries: CatalogEntry[]; hasMore: boolean; nextCursor?: string; fetchedAt: number } | undefined;
+  let warmPromise: Promise<void> | undefined;
+  const clearCache = () => { snapshot = undefined; };
+  catalogCacheInvalidators.add(clearCache);
+
+  const formatCandidates = (identity: CatalogIdentity, entries: readonly CatalogEntry[], hasMore: boolean): CatalogCandidate[] => {
+    const items = entries.map(entry => ({
+      name: `Loop · ${entry.name}`,
+      description: entry.description,
+      hint: entry.id,
+      value: JSON.stringify({ kind, identity, entry }),
+    }));
+    if (hasMore && items.length) items[items.length - 1]!.hint = "More matches: type a more specific name / 继续输入名称可查找更多结果";
+    return items;
+  };
+
+  const isFresh = () => Boolean(snapshot && Date.now() - snapshot.fetchedAt < CATALOG_FRESH_TTL_MS);
+
+  const drainWarmPages = async (initial?: CatalogPage): Promise<void> => {
+    const first = initial ?? await call<CatalogPage>("catalog", { kind, query: "" });
+    let entries = first.entries;
+    let hasMore = first.hasMore;
+    let cursor = first.nextCursor;
+    let pages = 1;
+    // Drain sparse multi-page knowledge catalogs so subsequent `/` keystrokes filter locally in <1ms.
+    while (kind === "knowledge" && hasMore && cursor && pages < CATALOG_MAX_PAGES) {
+      const next = await call<CatalogPage>("catalog", { kind, query: "", cursor });
+      if (!sameCatalogIdentity(first.identity, next.identity)) break;
+      entries = mergeCatalogEntries(entries, next.entries);
+      hasMore = next.hasMore;
+      cursor = next.nextCursor;
+      pages++;
+    }
+    snapshot = { identity: first.identity, entries, hasMore, nextCursor: cursor, fetchedAt: Date.now() };
+  };
+
+  const startWarm = (initial?: CatalogPage) => {
+    if (warmPromise) return;
+    warmPromise = drainWarmPages(initial).catch(() => {}).finally(() => { warmPromise = undefined; });
+  };
+
+  const fetchQueryPages = async (query: string, signal: AbortSignal): Promise<{ identity: CatalogIdentity; entries: CatalogEntry[]; hasMore: boolean }> => {
+    const first = await call<CatalogPage>("catalog", { kind, query }, signal);
+    if (snapshot && !sameCatalogIdentity(snapshot.identity, first.identity)) snapshot = undefined;
+    let entries = first.entries;
+    let hasMore = first.hasMore;
+    let cursor = first.nextCursor;
+    let pages = 1;
+    while (hasMore && cursor && pages < CATALOG_MAX_PAGES) {
+      const next = await call<CatalogPage>("catalog", { kind, query, cursor }, signal);
+      if (!sameCatalogIdentity(first.identity, next.identity)) break;
+      entries = mergeCatalogEntries(entries, next.entries);
+      hasMore = next.hasMore;
+      cursor = next.nextCursor;
+      pages++;
+    }
+    return { identity: first.identity, entries, hasMore };
+  };
+
   return {
     trigger, name: source, order: 26,
+    dispose() {
+      catalogCacheInvalidators.delete(clearCache);
+      snapshot = undefined;
+    },
+    warm() {
+      if (isFresh() && (!snapshot!.hasMore || kind === "agents")) return;
+      startWarm();
+    },
     async candidates(_session, request) {
       if (request.quoted) return [];
-      const rawQuery = request.query.trim();
-      // Match the displayed prefix as well as the resource name, including /loo.
-      const query = /^l(?:o(?:o(?:p)?)?)?$/i.test(rawQuery) ? "" : rawQuery.replace(/^loop\s*(?:·\s*|\s+)/i, "");
-      const page = await call<import("./catalog.js").CatalogPage>("catalog", { kind, query }, request.signal);
+      const { effectiveQuery, isDisplayedPrefixOnly } = parseCatalogQuery(request.query);
+      if (warmPromise && !snapshot) {
+        await waitWithSignal(warmPromise, request.signal);
+      }
+      if (effectiveQuery === "") {
+        if (snapshot) {
+          if (!isFresh()) startWarm();
+          return formatCandidates(snapshot.identity, snapshot.entries, snapshot.hasMore);
+        }
+        const page = await call<CatalogPage>("catalog", { kind, query: "" }, request.signal);
+        request.signal.throwIfAborted();
+        snapshot = { identity: page.identity, entries: page.entries, hasMore: page.hasMore, nextCursor: page.nextCursor, fetchedAt: Date.now() };
+        if (kind === "knowledge" && page.hasMore && page.nextCursor) startWarm(page);
+        return formatCandidates(page.identity, page.entries, page.hasMore);
+      }
+
+      if (snapshot && !snapshot.hasMore) {
+        if (!isFresh()) startWarm();
+        const matched = rankCatalogEntries(snapshot.entries, effectiveQuery);
+        if (matched.length > 0) return formatCandidates(snapshot.identity, matched, false);
+        if (isDisplayedPrefixOnly) return formatCandidates(snapshot.identity, snapshot.entries, false);
+        return [];
+      }
+
+      const primary = await fetchQueryPages(effectiveQuery, request.signal);
       request.signal.throwIfAborted();
-      const entries = page.entries.map(entry => ({
-        name: `Loop · ${entry.name}`, description: entry.description, hint: entry.id,
-        value: JSON.stringify({ kind, identity: page.identity, entry }),
-      }));
-      if (page.hasMore && entries.length) entries[entries.length - 1]!.hint = "More matches: type a more specific name / 继续输入名称可查找更多结果";
-      return entries;
+      const cachedEntries = snapshot && sameCatalogIdentity(snapshot.identity, primary.identity) ? snapshot.entries : [];
+      let pool = mergeCatalogEntries(primary.entries, cachedEntries);
+      let matched = rankCatalogEntries(pool, effectiveQuery);
+      let hasMore = primary.hasMore;
+
+      if (matched.length === 0) {
+        const subterm = fallbackServerSubterm(effectiveQuery);
+        if (subterm) {
+          const sub = await fetchQueryPages(subterm, request.signal);
+          request.signal.throwIfAborted();
+          if (sameCatalogIdentity(primary.identity, sub.identity)) {
+            pool = mergeCatalogEntries(pool, sub.entries);
+            matched = rankCatalogEntries(pool, effectiveQuery);
+            hasMore = sub.hasMore;
+          }
+        }
+      }
+
+      if (matched.length === 0) {
+        if (isDisplayedPrefixOnly) {
+          if (snapshot && sameCatalogIdentity(snapshot.identity, primary.identity)) {
+            if (!isFresh()) startWarm();
+            return formatCandidates(snapshot.identity, snapshot.entries, snapshot.hasMore);
+          }
+          const base = await call<CatalogPage>("catalog", { kind, query: "" }, request.signal);
+          request.signal.throwIfAborted();
+          snapshot = { identity: base.identity, entries: base.entries, hasMore: base.hasMore, nextCursor: base.nextCursor, fetchedAt: Date.now() };
+          if (kind === "knowledge" && base.hasMore && base.nextCursor) startWarm(base);
+          return formatCandidates(base.identity, base.entries, base.hasMore);
+        }
+        const foldedQuery = effectiveQuery.toLowerCase();
+        if (
+          primary.entries.length > 0 &&
+          primary.entries.length <= 5 &&
+          primary.entries.every(entry => !entry.description?.toLowerCase().includes(foldedQuery))
+        ) {
+          return formatCandidates(primary.identity, primary.entries, primary.hasMore);
+        }
+        return [];
+      }
+
+      return formatCandidates(primary.identity, matched, hasMore);
     },
     onPick({ candidate }) {
       return { insert: { source, ref: candidate.value, label: candidate.name,
         appearance: kind === "agents" ? "session" : "skill", clipboardText: `${trigger}${candidate.name}` } };
     },
     codec: {
-      clipboardText: ref => `${trigger}Loop · ${(JSON.parse(ref) as import("./catalog.js").CatalogReference).entry.name}`,
+      clipboardText: ref => `${trigger}Loop · ${(JSON.parse(ref) as CatalogReference).entry.name}`,
       serialize: (ref, signal) => call<string>("catalog-reference", { reference: JSON.parse(ref) }, signal),
     },
   };
@@ -573,8 +746,13 @@ export function apply(ctx: ClientContext): void {
     if (!result.ok) throw new Error(result.error.message);
     return result.value as T;
   };
+  ctx.effect(() => ctx.on?.("connection/reset", invalidateCatalogCaches), "loop-dsh: reset catalog caches");
   for (const kind of ["agents", "knowledge"] as const) {
-    ctx.effect(() => ctx.inputTriggers.registerSource(createCatalogSource(kind, call)), `loop-dsh: ${kind} input source`);
+    ctx.effect(() => {
+      const source = createCatalogSource(kind, call);
+      const unregister = ctx.inputTriggers.registerSource(source);
+      return () => { unregister(); source.dispose(); };
+    }, `loop-dsh: ${kind} input source`);
   }
   ctx.slots.inject("settings.section", () => ctx.slots.register({
     name: "settings.section", id: "loop-dsh", order: 35, label: () => t("title"),
