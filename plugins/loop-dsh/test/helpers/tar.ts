@@ -27,7 +27,8 @@ function buildTarBuffer(entries: TarEntryInput[]): Buffer {
     writeOctal(header, 108, 8, 1000);
     writeOctal(header, 116, 8, 1000);
     writeOctal(header, 124, 12, typeFlag === "0" ? data.length : 0);
-    writeOctal(header, 136, 12, Math.floor(Date.now() / 1000));
+    // The test bundle fingerprint must remain stable across clock ticks.
+    writeOctal(header, 136, 12, 0);
     // Checksum field filled with spaces during calculation.
     header.fill(0x20, 148, 156);
     header[156] = typeFlag.charCodeAt(0);
