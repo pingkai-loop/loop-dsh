@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "platform": "darwin",
+      "arch": "arm64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_darwin_arm64.tar.zst",
+      "sha256": "4a5543dde1cc5a33a10875f8cf0da41294ecffb3f57840c06403645710293c3c"
+    },
+    {
+      "platform": "darwin",
+      "arch": "x64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_darwin_amd64.tar.zst",
+      "sha256": "47d7e1d88ac98d7e792f34e17dc541ed414ce8e43aa7fdebf5e7daf4885dbf64"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_linux_amd64.tar.zst",
+      "sha256": "67f050f5b3eddeeeeab2f42e900c9e149ab9b6f55681e6b10ae2b2569fa942a2"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_linux_arm64.tar.zst",
+      "sha256": "cf0a0906c2f79aa27bf74d3d6e247200df95f50232cb533c5ba56b21f2b41e0c"
+    },
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_windows_amd64.tar.zst",
+      "sha256": "a559d827281e81ca28811e39680d08e70c4765f7a7e6a3d5e3e2bb58eac7aca5"
+    },
+    {
+      "platform": "win32",
+      "arch": "arm64",
+      "version": "2.1.2",
+      "archive": "loop_2.1.2_windows_arm64.tar.zst",
+      "sha256": "3bb5c4cd74cefa2f23dcb9aa7b06edd39701a7abb2fe2a25bf7bfa59ee7e598a"
+    }
+  ],
+  "source": {
+    "repository": "https://git.pingcap.cn/pingkai/loop",
+    "commit": "3dc0d5dc58e2512b99ae276bbfd08d2311bff8c4",
+    "build": "CGO_ENABLED=0 GOEXPERIMENT=arenas go build -buildvcs=false -trimpath -tags nomsgpack -ldflags \"-s -w\" (zstd -19)"
+  }
+}
