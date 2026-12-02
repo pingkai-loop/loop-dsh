@@ -14,10 +14,10 @@
 |  +-----------------------------+   runtimes/deepseek-harness/*    |
 |        |                                         ^                |
 |        | 1. OAuth PKCE (/api/v1/auth/oauth/*)    |                |
-|        | 2. loop connect / loop upgrade          v                |
+|        | 2. loop connect                         v                |
 |        |                           +---------------------------+  |
 |        |                           | loop daemon               |  |
-|        |                           | (Desktop or ~/.loop/bin/) |  |
+|        |                           | (plugin-owned daemon)    |  |
 |        |                           +---------------------------+  |
 +--------|-----------------------------------------|----------------+
          | HTTPS (bootstrap only)                  | WSS + HTTPS (runtime)
@@ -43,9 +43,9 @@ Repository workspace root delegates build/typecheck/test scripts to `plugins/loo
 | `plugins/loop-dsh/src/model-catalog.ts` | Metadata-only DSH model picker registration, with per-call native Session credentials. Upstream keys and business authorization remain in Loop/Daemon. |
 | `plugins/loop-dsh/src/workspace-routing.ts` | Public DSH workspace and Session placement: default conversations, first name matching, and stable ID reuse. Business permissions stay in Loop. |
 | `plugins/loop-dsh/src/capability-guide.ts` | Optional capability-level guidance returned by `loop_guide`; full manuals are not part of every Session's default prompt. |
-| `plugins/loop-dsh/src/config.ts` | Atomic `0600` persistence for `config.json` (schema v2: connection `enabled`/generation, `loopServerUrl`, `loopConfigDir`, `loopBinaryPath`, `autoDownloadBinary`, `oauth`, `binding`, `sessionSyncModes`). |
+| `plugins/loop-dsh/src/config.ts` | Private, atomic schema v3 storage of connection state, OAuth, binding and session sync settings. |
 | `plugins/loop-dsh/src/oauth-bootstrap.ts` | OAuth 2.1 public client registration, loopback callback listener, S256 PKCE code exchange, token refresh/revoke, and `/api/v1/auth/oauth/bootstrap` provisioning. |
-| `plugins/loop-dsh/src/daemon-manager.ts` | Single-instance receipt discovery; explicit/managed/bundled binary selection; SHA-256 verification and atomic archive installation into `~/.loop/bin/loop`; sanitized `loop daemon` / `loop connect` / `loop upgrade` execution. Source-only PATH/download remains a compatibility fallback. |
+| `plugins/loop-dsh/src/daemon-manager.ts` | Validates receipt ownership, verifies the packaged archive and starts the private daemon. |
 | `plugins/loop-dsh/src/runtime-bridge.ts` | Reconnecting WebSocket JSON-RPC 2.0 client for `/api/internal/runtimes/deepseek-harness/attach` and Cordis host session adapter (`LOOP_RUNTIME_SOURCE_KIND = "loop-runtime"`). |
 | `plugins/loop-dsh/src/host-runtime-services.ts` | Session-scoped system instructions, model binding, Loop MCP, and `loop_exec({argv:[group,action],input:{...}})`; the bridge serializes optional input once and installs credentials only in the child environment, never global `process.env`. |
 | `plugins/loop-dsh/src/local-session-admission.ts` | Uses the public host maintenance gate to admit tools before waking input reaches model/tool capture; retains authority while a root or descendant is active, releases it at idle/disposal, and reconciles active sessions after reconnect. |
@@ -57,10 +57,10 @@ Repository workspace root delegates build/typecheck/test scripts to `plugins/loo
 
 ## 3. Local File Locations
 
-- `~/.loop/run/daemon.json`: canonical `loop daemon` receipt (`baseUrl`, `controlToken`, `instanceId`, `pid`).
-- `~/.loop/bin/loop` (`%USERPROFILE%\.loop\bin\loop.exe` on Windows): standalone headless Loop CLI/daemon binary.
-- `~/.loop/servers.yaml`: `Machine` credentials owned exclusively by `loop daemon`.
-- `<dshHome>/loop-dsh/config.json` (default `~/.dsh/loop-dsh/config.json`, overridable with `LOOP_DSH_STATE_DIR` or `--state-dir`): plugin configuration, OAuth refresh metadata, active `(workspaceId, machineId, agentId)` binding, and per-session `sessionSyncModes`. CLI `--dsh-home` must identify the running DSH host's home.
+- `<privateDaemonDir>/run/daemon.json`: canonical `loop daemon` receipt (`baseUrl`, `controlToken`, `instanceId`, `pid`).
+- The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows).
+- `<privateDaemonDir>/servers.yaml`: `Machine` credentials owned exclusively by `loop daemon`.
+- `<dshHome>/loop-dsh/config-v3.json` (default `~/.dsh/loop-dsh/config-v3.json`, overridable with `LOOP_DSH_STATE_DIR` or `--state-dir`): plugin configuration, OAuth refresh metadata, active `(workspaceId, machineId, agentId)` binding, and per-session `sessionSyncModes`. CLI `--dsh-home` must identify the running DSH host's home.
 
 ## 4. Development & End-to-End Verification
 

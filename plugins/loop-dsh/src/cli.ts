@@ -10,20 +10,20 @@ function printHelp(): void {
 
 Commands:
   status      Inspect Loop plugin configuration, daemon receipt, and runtime bridge status
-  configure   Save loopServerUrl, loopConfigDir, loopBinaryPath, or autoDownloadBinary
+  configure   Save the Loop server URL or a private daemon data root
   login       Run OAuth 2.1 + PKCE login, bootstrap Machine + Agent, and connect loop daemon
   connect     Ensure local loop daemon is running; the DSH host attaches its runtime
   sync-mode   Set session sync mode ("synced" or "local_only") for a DSH session
-  upgrade     Self-upgrade the headless loop binary via "loop upgrade"
+  upgrade     Activate the verified daemon shipped with this plugin
   disconnect  Revoke OAuth token and clear the active workspace binding
 
 Options:
   --server-url <url>        Loop Server base URL (e.g. https://loop.pingcap.cn)
-  --config-dir <dir>        Override LOOP_CONFIG_DIR (default ~/.loop)
+  --config-dir <dir>        Parent directory for a private dsh-daemon profile
   --state-dir <dir>         Override plugin state directory
   --dsh-home <dir>          DSH home used by the running host (default DSH_HOME or ~/.dsh)
-  --binary-path <path>      Explicit path to headless loop binary
-  --auto-download <bool>    Automatically download headless loop binary (true|false)
+  --binary-path <path>      Deprecated; the plugin always uses its bundled daemon
+  --auto-download <bool>    Deprecated; daemon provisioning is offline
   --machine-name <name>     Workspace Machine name during bootstrap
   --agent-name <name>       Agent display name during bootstrap
   --super-agent <bool>      Configure Agent as Super Agent (true|false, default true)

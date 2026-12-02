@@ -36,8 +36,6 @@ import {
 } from "./runtime-bridge.js";
 import { watchFile, unwatchFile } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
-import { loopBinaryFilename } from "./daemon-manager.js";
 import { LocalSessionAdmission } from "./local-session-admission.js";
 import { serializeCatalogReference, type CatalogKind, type CatalogPage } from "./catalog.js";
 
@@ -53,6 +51,7 @@ export interface LoopDshServiceOptions {
   hostAdapter?: HostSessionAdapter;
   cordisContext?: CordisLikeContext;
   startupTimeoutMs?: number;
+  bundledDaemonDir?: string;
 }
 
 export interface LoopDshStatusSnapshot {
@@ -122,16 +121,14 @@ export class LoopDshService {
       env,
       fetchImpl: this.fetchImpl,
       startupTimeoutMs: options.startupTimeoutMs,
+      bundledDaemonDir: options.bundledDaemonDir,
     });
 
     let adapter = options.hostAdapter;
     if (!adapter && options.cordisContext) {
       const cordisAdapter = createCordisHostAdapter(options.cordisContext, (sessionId) =>
         this.runtimeBridge.getSessionContext(sessionId),
-        { resolveLoopBinaryPath: () => {
-          const config = this.configStore.read();
-          return config.loopBinaryPath || join(this.daemonManager.resolveConfigDir(config), "bin", loopBinaryFilename());
-        }, validateSourceSessionReply: async (request, inputId, reply) => {
+        { resolveLoopBinaryPath: () => this.daemonManager.bundledBinaryPath(), validateSourceSessionReply: async (request, inputId, reply) => {
           const identity = () => {
             const config = this.configStore.read();
             if (this.disposed || config.enabled === false || config.sessionSyncModes[request.sessionId] === "local_only" ||

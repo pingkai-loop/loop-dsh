@@ -14,7 +14,7 @@ assert.ok(process.env.DSH_BUSINESS_ROOT, "Use an explicit isolated acceptance ro
 const root = await realpath(process.env.DSH_BUSINESS_ROOT);
 const scripts = dirname(fileURLToPath(import.meta.url));
 const json = async path => JSON.parse(await readFile(path, "utf8"));
-const config = await json(join(root, "runtime/dsh-home/loop-dsh/config.json"));
+const config = await json(join(root, "runtime/dsh-home/loop-dsh/config-v3.json"));
 const account = await json(join(root, "runtime/test-account.json"));
 const fixture = await json(join(root, "runtime/business-fixtures.json"));
 const server = `http://127.0.0.1:${process.env.DSH_BUSINESS_LOOP_PORT || "33429"}`;
@@ -39,7 +39,7 @@ const report = { runId, status: "running", startedAt: new Date().toISOString(),
   verificationLevel: "real-model-native-notification-lifecycle", sessions: [], cases: [] };
 const save = async () => writeFile(join(evidence, "report.private.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 async function nativeBindings() {
-  const receipt = await json(join(root, "runtime/loop-home/run/daemon.json"));
+  const receipt = await json(join(root, "runtime/loop-home/dsh-daemon/run/daemon.json"));
   const url = new URL(receipt.baseURL);
   assert.equal(url.protocol, "http:"); assert.equal(url.hostname, "127.0.0.1");
   const response = await fetch(`${receipt.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {

@@ -19,7 +19,7 @@ const json = async path => JSON.parse(await readFile(path, "utf8"));
 const profile = process.env.DSH_SOURCE_PROFILE ? await realpath(process.env.DSH_SOURCE_PROFILE) : undefined;
 if (profile) assert.ok(profile.startsWith(join(root, "runtime") + "/"));
 const loopHome = profile ? join(profile, "loop") : join(root, "runtime/loop-home");
-const config = await json(profile ? join(profile, "dsh/loop-dsh/config.json") : join(root, "runtime/dsh-home/loop-dsh/config.json"));
+const config = await json(profile ? join(profile, "dsh/loop-dsh/config-v3.json") : join(root, "runtime/dsh-home/loop-dsh/config-v3.json"));
 const account = await json(profile ? join(profile, "account.json") : join(root, "runtime/test-account.json"));
 const fixture = await json(profile ? join(profile, "source-fixtures.json") : join(root, "runtime/business-fixtures.json"));
 const discoverWorker = process.env.DSH_SOURCE_DISCOVER_WORKER_NAME === "1";
@@ -46,7 +46,7 @@ const report = { runId, status: "running", startedAt: new Date().toISOString(),
   verificationLevel: "real-model-dsh-exact-source", sessions: [], cases: [] };
 const save = async () => writeFile(join(evidence, "report.private.json"), JSON.stringify(report, null, 2) + "\n", { mode: 0o600 });
 async function nativeBindings() {
-  const receipt = await json(join(loopHome, "run/daemon.json"));
+  const receipt = await json(join(loopHome, "dsh-daemon/run/daemon.json"));
   const url = new URL(receipt.baseURL);
   assert.equal(url.protocol, "http:"); assert.equal(url.hostname, "127.0.0.1");
   const response = await fetch(`${receipt.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {
@@ -284,7 +284,7 @@ try {
     assert.equal(replies(item).filter(e => text(e).includes(other.reply)).length, 0, "Reply leaked to the other local root");
     const calls = item.observer.events.filter(e => e.type === "tool/call");
     await auditBusinessTools(calls, item.cwd, { contextEvents: item.observer.events });
-    const bindingFile = await json(join(loopHome, "run/daemon.json"));
+    const bindingFile = await json(join(loopHome, "dsh-daemon/run/daemon.json"));
     const daemonURL = new URL(bindingFile.baseURL);
     assert.equal(daemonURL.protocol, "http:"); assert.equal(daemonURL.hostname, "127.0.0.1");
     const response = await fetch(`${bindingFile.baseURL}/api/internal/runtimes/deepseek-harness/bindings?agentId=${agent}`, {

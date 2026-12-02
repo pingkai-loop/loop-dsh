@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url';
 assert.ok(process.env.DSH_GUI_ROOT && process.env.DSH_PLAYWRIGHT_MODULE);
 const root = resolve(process.env.DSH_GUI_ROOT);
 const { chromium } = await import(pathToFileURL(resolve(process.env.DSH_PLAYWRIGHT_MODULE)).href);
-const config = JSON.parse(await readFile(join(root, 'runtime/dsh-home/loop-dsh/config.json'), 'utf8'));
+const config = JSON.parse(await readFile(join(root, 'runtime/dsh-home/loop-dsh/config-v3.json'), 'utf8'));
 const launch = (await readFile(join(root, 'runtime/dsh-launch-url.txt'), 'utf8')).trim();
 const server = new URL(config.loopServerUrl);
 assert.equal(server.hostname, '127.0.0.1'); assert.equal(server.port, process.env.DSH_GUI_LOOP_PORT || '33329');

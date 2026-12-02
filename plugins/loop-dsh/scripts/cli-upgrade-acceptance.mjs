@@ -21,7 +21,7 @@ const managed = join(loopHome, 'bin', 'loop'), bundle = resolve(process.env.LOOP
 const report = { startedAt: new Date().toISOString(), profile, bundle, cases: [] }, secrets = [];
 const redact = value => secrets.reduce((text, secret) => secret ? text.split(secret).join('[redacted]') : text, String(value));
 const until = async (predicate, message, ms = 30000) => { const end = Date.now() + ms; while (!await predicate()) { assert.ok(Date.now() < end, message); await new Promise(r => setTimeout(r, 100)); } };
-let child, log;
+let manager, child, log;
 try {
   await mkdir(join(loopHome, 'bin'), { recursive: true, mode: 0o700 });
   await copyFile(resolve(process.env.LOOP_UPGRADE_OLD_BINARY), managed); await chmod(managed, 0o755);
@@ -36,29 +36,29 @@ try {
   const rawBefore = JSON.parse(await readFile(join(loopHome, 'run/daemon.json'), 'utf8')); assert.equal(rawBefore.owner.kind, 'cli');
   report.before = { pid: before.pid, instanceId: before.instanceId, owner: rawBefore.owner.kind };
   const store = new ConfigStore(join(profile, 'plugin')); store.configure({ loopConfigDir: loopHome, autoDownloadBinary: false });
-  const manager = new DaemonManager({ configStore: store, bundledDaemonDir: bundle });
-  await assert.rejects(manager.ensureDaemonRunning(), /Upgrade Loop Daemon/); process.kill(before.pid, 0);
-  report.cases.push({ name: 'old-cli-daemon-refused-without-replacement-or-parallel-spawn', status: 'passed' });
+  manager = new DaemonManager({ configStore: store, bundledDaemonDir: bundle });
+  assert.equal(await manager.inspectRunningDaemon(), null);
   await manager.upgradeDaemon();
-  const after = await manager.inspectRunningDaemon(); assert.ok(after); secrets.push(after.receipt.controlToken);
-  assert.notEqual(after.receipt.pid, before.pid); assert.notEqual(after.receipt.instanceId, before.instanceId);
-  await until(async () => child.exitCode !== null || child.signalCode !== null, 'Original CLI child must exit during native upgrade');
-  const rawAfter = JSON.parse(await readFile(join(loopHome, 'run/daemon.json'), 'utf8')); assert.equal(rawAfter.owner.kind, 'cli');
-  const version = JSON.parse((await exec(managed, ['--version', '--format', 'json'], { env: sanitizeDaemonEnv(process.env, loopHome) })).stdout);
-  assert.equal(version.version, artifact.version); assert.ok(after.status.daemonCapabilities.includes('host-session-admission'));
-  report.after = { pid: after.receipt.pid, instanceId: after.receipt.instanceId, owner: rawAfter.owner.kind, version: version.version, daemonCapabilities: after.status.daemonCapabilities };
-  report.cases.push({ name: 'verified-universal-package-native-cli-upgrade-and-current-capable-health', status: 'passed' });
-  assert.equal((await manager.ensureDaemonRunning()).reused, true); await manager.stopOwnedDaemon(); process.kill(after.receipt.pid, 0);
-  assert.equal(readDaemonReceipt(loopHome).instanceId, after.receipt.instanceId);
-  report.cases.push({ name: 'upgraded-cli-daemon-reused-and-preserved-on-plugin-disposal', status: 'passed' });
-  await assert.rejects(readFile(join(loopHome, 'servers.yaml')), { code: 'ENOENT' });
-  report.cases.push({ name: 'no-machine-credentials-or-business-service-needed', status: 'passed' });
+  const after = await manager.inspectRunningDaemon();
+  assert.ok(after?.status.daemonCapabilities.includes('host-session-admission'));
+  assert.notEqual(after.receipt.pid, before.pid);
+  assert.notEqual(after.receipt.instanceId, before.instanceId);
+  assert.equal((await manager.ensureDaemonRunning()).receipt.instanceId, after.receipt.instanceId);
+  assert.deepEqual(JSON.parse(await readFile(join(loopHome, 'run/daemon.json'), 'utf8')), rawBefore);
+  process.kill(before.pid, 0);
+  const versionInfo = JSON.parse((await exec(manager.bundledBinaryPath(), ['--version', '--format', 'json'])).stdout);
+  assert.equal(versionInfo.version, artifact.version);
+  await manager.stopOwnedDaemon();
+  process.kill(before.pid, 0);
+  report.after = { pid: after.receipt.pid, instanceId: after.receipt.instanceId, bundledVersion: versionInfo.version };
+  report.cases.push({ name: 'plugin-upgrade-starts-bundle-and-preserves-live-external-owner', status: 'passed' });
   report.status = 'passed';
 } catch (error) {
   const current = readDaemonReceipt(loopHome); if (current) secrets.push(current.controlToken);
   report.status = 'failed'; report.error = redact(error.message); process.exitCode = 1;
   if (error.stderr || error.stdout) await writeFile(join(profile, 'native-upgrade-error.log'), redact(String(error.stderr || '') + String(error.stdout || '')), { mode: 0o600 });
 } finally {
+  await manager?.stopOwnedDaemon();
   try {
     const receipt = readDaemonReceipt(loopHome);
     if (receipt) {

@@ -1,3 +1,4 @@
+import { writeDaemonBundle } from "./helpers/daemon-bundle.js";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -16,12 +17,13 @@ import {
 import { createMockHttpAttachmentRouter } from "./helpers/http-attachment-server.js";
 
 function writeFakeReceipt(loopConfigDir: string, baseUrl: string, controlToken = "local-ctrl-tok"): void {
-  mkdirSync(join(loopConfigDir, "run"), { recursive: true });
+  mkdirSync(join(loopConfigDir, "dsh-daemon", "run"), { recursive: true });
   writeFileSync(
-    join(loopConfigDir, "run", "daemon.json"),
+    join(loopConfigDir, "dsh-daemon", "run", "daemon.json"),
     JSON.stringify({
       schemaVersion: 1,
       desktopApiVersion: 2,
+      owner: writeDaemonBundle(loopConfigDir).owner,
       instanceId: "inst-local-api-1",
       pid: process.pid,
       baseUrl,
@@ -93,7 +95,7 @@ test("DaemonManager.connectMachine uses POST /api/local/v1/auth/connect without 
   try {
     const configStore = new ConfigStore(join(dir, "state"));
     configStore.configure({ loopConfigDir });
-    const manager = new DaemonManager({
+    const manager = new DaemonManager({ bundledDaemonDir: writeDaemonBundle(loopConfigDir).dir,
       configStore,
       // Point binaryPath to a non-existent path so any accidental CLI spawn would fail immediately.
       env: { ...process.env, LOOP_BIN_PATH: join(dir, "does-not-exist-loop") },
@@ -219,7 +221,7 @@ test("loginAndBootstrap drives daemon /api/local/v1/auth/login lifecycle and can
   try {
     const configStore = new ConfigStore(join(dir, "state"));
     configStore.configure({ loopConfigDir });
-    const manager = new DaemonManager({ configStore });
+    const manager = new DaemonManager({ bundledDaemonDir: writeDaemonBundle(loopConfigDir).dir,  configStore });
     const phases: string[] = [];
     let seenUrl = "";
 

@@ -23,7 +23,7 @@ assert.ok(process.argv.includes("--prepare") || process.argv.includes("--run") |
 assert.ok(process.env.DSH_CAPABILITIES_ROOT, "An explicit isolated acceptance root is required");
 const root = await realpath(resolve(process.env.DSH_CAPABILITIES_ROOT));
 const scripts = dirname(fileURLToPath(import.meta.url));
-const configPath = join(root, "runtime/dsh-home/loop-dsh/config.json");
+const configPath = join(root, "runtime/dsh-home/loop-dsh/config-v3.json");
 const config = JSON.parse(await readFile(configPath, "utf8"));
 const account = JSON.parse(await readFile(join(root, "runtime/test-account.json"), "utf8"));
 const server = `http://127.0.0.1:${process.env.DSH_CAPABILITIES_LOOP_PORT || "33429"}`;

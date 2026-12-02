@@ -15,9 +15,9 @@ const root=resolve(process.env.DSH_GUI_ROOT),profile=resolve(process.env.DSH_CLE
 assert.ok(profile.startsWith(join(root,'runtime')+'/'));assert.notEqual(profile,join(root,'runtime'));assert.notEqual(port,33342);
 const {chromium}=await import(pathToFileURL(resolve(process.env.DSH_PLAYWRIGHT_MODULE)).href);
 const json=async p=>JSON.parse(await readFile(p,'utf8'));
-const configPath=join(profile,'dsh/loop-dsh/config.json'),reportPath=join(root,'evidence/desktop-clean-v11.json');
+const configPath=join(profile,'dsh/loop-dsh/config-v3.json'),reportPath=join(root,'evidence/desktop-clean-v11.json');
 const restart=process.argv.includes('--after-restart');
-const mainBefore=await json(join(root,'runtime/loop-home/run/daemon.json')),mainConfigBefore=await json(join(root,'runtime/dsh-home/loop-dsh/config.json'));
+const mainBefore=await json(join(root,'runtime/loop-home/dsh-daemon/run/daemon.json')),mainConfigBefore=await json(join(root,'runtime/dsh-home/loop-dsh/config-v3.json'));
 const mainIdentity=c=>({workspaceId:c.binding.workspaceId,machineId:c.binding.machineId,agentId:c.binding.agentId});
 const before=await json(configPath);assert.equal(resolve(before.loopConfigDir),join(profile,'loop'));assert.equal(before.autoDownloadBinary,false);assert.ok(!before.loopBinaryPath);
 const report=restart?await json(reportPath):{startedAt:new Date().toISOString(),profile,cdpPort:port,autoDownloadBinary:false,explicitBinaryPath:false,cases:[],browserErrors:[]};
@@ -33,7 +33,7 @@ try {
  }
  await panel.waitFor();
  if(!restart){
-  assert.ok(!before.binding);await assert.rejects(stat(join(profile,'loop/bin/loop')),{code:'ENOENT'});await assert.rejects(stat(join(profile,'loop/run/daemon.json')),{code:'ENOENT'});
+  assert.ok(!before.binding);await assert.rejects(stat(join(profile,'loop/dsh-daemon/bin')),{code:'ENOENT'});await assert.rejects(stat(join(profile,'loop/dsh-daemon/run/daemon.json')),{code:'ENOENT'});
   report.cases.push({name:'fresh-profile-no-daemon-no-installed-cli-no-binary-override',status:'passed'});
   await panel.getByRole('button',{name:'Sign in to Loop',exact:true}).click();
   const link=panel.getByRole('link',{name:'Continue authorization in browser',exact:true});await link.waitFor({timeout:20000});
@@ -52,19 +52,20 @@ try {
   report.cases.push({name:'real-desktop-login-and-password-consent-callback',status:'passed'});
  }
  await panel.getByText('● Connected',{exact:true}).waitFor({timeout:45000});
- const after=await json(configPath),receipt=await json(join(profile,'loop/run/daemon.json'));
+ const after=await json(configPath),receipt=await json(join(profile,'loop/dsh-daemon/run/daemon.json'));
  const status=await(await fetch(receipt.baseURL+'/api/internal/runtimes/deepseek-harness/status',{headers:{'X-Loop-Control-Token':receipt.controlToken},signal:AbortSignal.timeout(3000)})).json();
  assert.equal(status.attached,true);assert.ok(status.daemonCapabilities.includes('host-session-admission'));
  const packageRoot=join(profile,'dsh/profiles/desktop/node_modules/@pingkai/loop-dsh');
  const installedManifest=await json(join(packageRoot,'daemon/manifest.json'));assert.equal(installedManifest.artifacts.length,6);
  report.pluginArtifactSha256=createHash('sha256').update(await readFile(join(root,'runtime/v11/pingkai-loop-dsh-2.0.0.tgz'))).digest('hex');
  report.installedPackagePath=packageRoot;
- const binarySha256=createHash('sha256').update(await readFile(join(profile,'loop/bin/loop'))).digest('hex');
+ const fingerprint=/^loop-dsh:[^:]+:([a-f0-9]{64})$/.exec(receipt.owner?.id);assert.ok(fingerprint);
+ const binarySha256=createHash('sha256').update(await readFile(join(profile,'loop/dsh-daemon/bin',fingerprint[1],process.platform==='win32'?'loop.exe':'loop'))).digest('hex');
  const bundleEvidence=await json(join(root,'evidence/bundle-v11.json'));assert.equal(binarySha256,bundleEvidence.artifacts.find(x=>x.target==='darwin-arm64').binarySha256);
  const account=await json(join(profile,'account.json'));assert.ok(account.workspaces.some(w=>w.id===after.binding.workspaceId));assert.notEqual(after.binding.agentId,mainConfigBefore.binding.agentId);
  if(restart){assert.equal(receipt.pid,report.daemon.pid);assert.equal(receipt.instanceId,report.daemon.instanceId);assert.deepEqual(mainIdentity(after),report.binding);report.cases.push({name:'real-desktop-restart-reuses-same-packaged-daemon-and-identity',status:'passed'});}
  else{report.daemon={pid:receipt.pid,instanceId:receipt.instanceId,version:installedManifest.artifacts[0].version,binarySha256,daemonCapabilities:status.daemonCapabilities};report.binding=mainIdentity(after);report.cases.push({name:'final-universal-package-installs-binary-offline-and-attaches',status:'passed'});}
- const mainAfter=await json(join(root,'runtime/loop-home/run/daemon.json'));assert.equal(mainAfter.pid,mainBefore.pid);assert.equal(mainAfter.instanceId,mainBefore.instanceId);assert.deepEqual(mainIdentity(await json(join(root,'runtime/dsh-home/loop-dsh/config.json'))),mainIdentity(mainConfigBefore));
+ const mainAfter=await json(join(root,'runtime/loop-home/dsh-daemon/run/daemon.json'));assert.equal(mainAfter.pid,mainBefore.pid);assert.equal(mainAfter.instanceId,mainBefore.instanceId);assert.deepEqual(mainIdentity(await json(join(root,'runtime/dsh-home/loop-dsh/config-v3.json'))),mainIdentity(mainConfigBefore));
  report.mainInstanceAndBindingPreserved=true;assert.equal(report.browserErrors.length,0);
  await page.screenshot({path:join(root,`evidence/desktop-clean-v11-${restart?'restart':'connected'}.png`)});
  report.status='passed';

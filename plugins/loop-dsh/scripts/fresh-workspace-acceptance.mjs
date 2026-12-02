@@ -14,9 +14,9 @@ assert.ok(process.env.DSH_BUSINESS_ROOT && process.env.DSH_TOPIC_PEER_PROFILE &&
 const root = await realpath(process.env.DSH_BUSINESS_ROOT), profile = await realpath(process.env.DSH_TOPIC_PEER_PROFILE);
 assert.ok(profile.startsWith(join(root, "runtime") + "/"));
 const json = async p => JSON.parse(await readFile(p, "utf8"));
-const configPath = join(profile, "dsh/loop-dsh/config.json"), before = await json(configPath);
+const configPath = join(profile, "dsh/loop-dsh/config-v3.json"), before = await json(configPath);
 assert.equal(before.loopServerUrl, "http://127.0.0.1:33429"); assert.equal(resolve(before.loopConfigDir), join(profile, "loop"));
-const account = await json(join(profile, "account.json")), mainBefore = await json(join(root, "runtime/dsh-home/loop-dsh/config.json"));
+const account = await json(join(profile, "account.json")), mainBefore = await json(join(root, "runtime/dsh-home/loop-dsh/config-v3.json"));
 const server = before.loopServerUrl, id = `fresh-workspace-${Date.now()}-${randomUUID().slice(0, 6)}`;
 const output = join(root, "evidence", id); await mkdir(output, { recursive: true, mode: 0o700 });
 const report = { id, status: "running", startedAt: new Date().toISOString(), oldBinding: before.binding, cases: [] };
@@ -82,7 +82,7 @@ try {
   const after = await json(configPath); assert.equal(after.binding.workspaceId, workspace.id);
   assert.notEqual(after.binding.agentId, before.binding.agentId); assert.notEqual(after.binding.machineId, before.binding.machineId);
   assert.equal(after.binding.ownerMemberId, workspace.memberId);
-  assert.deepEqual((await json(join(root, "runtime/dsh-home/loop-dsh/config.json"))).binding, mainBefore.binding);
+  assert.deepEqual((await json(join(root, "runtime/dsh-home/loop-dsh/config-v3.json"))).binding, mainBefore.binding);
   report.newBinding = after.binding; report.cases.push({ name: "same-human-creates-new-workspace-and-authorizes-new-binding", status: "passed" });
   await page.screenshot({ path: join(output, "new-workspace-connected.png") }); await save();
   const cwd = join(root, "workspaces", id, "empty-new-directory"); await mkdir(cwd, { recursive: true });

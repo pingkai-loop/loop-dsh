@@ -314,6 +314,11 @@ export async function loginAndBootstrap(
   };
 
   const hostName = hostname() || "dsh-host";
+  // Loop also matches Machines by name when no existing ID is supplied.
+  // A bare hostname can select Desktop's Machine and rotate its credentials.
+  const profileId = options.configStore.machineProfileId(savedConfig);
+  const machineName = savedBinding?.serverUrl === serverUrl && !options.machineName
+    ? savedBinding.machineName : `DSH-${profileId} ${options.machineName?.trim() || hostName}`;
   const callbackTimeoutMs = options.callbackTimeoutMs ?? 180_000;
 
   // Prefer the running daemon's native /api/local/v1/auth/login HTTP flow when
@@ -344,7 +349,7 @@ export async function loginAndBootstrap(
         body: JSON.stringify({
           serverUrl,
           runtime: "deepseek-harness",
-          machineName: options.machineName ?? savedBinding?.machineName ?? hostName,
+          machineName,
           existingMachineId:
             options.existingMachineId ??
             (savedBinding?.serverUrl === serverUrl ? savedBinding.machineId : undefined),
@@ -425,7 +430,7 @@ export async function loginAndBootstrap(
             workspaceName: view.binding.workspaceName,
             workspaceSlug: view.binding.workspaceSlug,
             machineId: view.binding.machineId,
-            machineName: view.binding.machineName ?? hostName,
+            machineName: view.binding.machineName ?? machineName,
             agentId: view.binding.agentId,
             memberId: view.binding.memberId ?? "",
             ownerMemberId: view.binding.ownerMemberId ?? "",
@@ -607,7 +612,7 @@ export async function loginAndBootstrap(
       },
       body: JSON.stringify({
         existingMachineId,
-        machineName: options.machineName ?? savedBinding?.machineName ?? hostName,
+        machineName,
         hostname: hostName,
         os: platformInfo.os,
         arch: platformInfo.arch,

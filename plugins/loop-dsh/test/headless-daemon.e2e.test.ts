@@ -1,3 +1,4 @@
+import { writeDaemonBundle } from "./helpers/daemon-bundle.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -21,7 +22,7 @@ async function readBodyText(req: IncomingMessage): Promise<string> {
 }
 
 test(
-  "Daemon integration with real headless binary and simulated OAuth/DSH host: bootstrap -> download -> attach & bindings",
+  "Daemon integration with real headless binary and simulated OAuth/DSH host: bootstrap -> bundled daemon -> attach & bindings",
   { skip: !existsSync(HEADLESS_BIN_PATH) ? `Headless binary not found at ${HEADLESS_BIN_PATH}` : false },
   async () => {
     const workDir = mkdtempSync(join(tmpdir(), "loop-dsh-headless-e2e-"));
@@ -196,6 +197,7 @@ test(
 
     const service = new LoopDshService({
       stateDir,
+      bundledDaemonDir: writeDaemonBundle(workDir, realBinaryBytes).dir,
       loopConfigDir,
       autoDownloadBinary: true,
       dshHome: join(workDir, "dsh-home"),
@@ -213,7 +215,7 @@ test(
       const configured = service.configure({ loopServerUrl: mockServerUrl });
       assert.equal(configured.loopServerUrl, mockServerUrl);
 
-      // Run full OAuth PKCE login + Machine/Agent bootstrap + auto-download binary + start real loop daemon + attach!
+      // Run full OAuth PKCE login + Machine/Agent bootstrap + provision the packaged binary + start real loop daemon + attach!
       const bootResult = await service.loginAndBootstrap({
         machineName: "DSH E2E Machine",
         agentName: "DSH Assistant",
@@ -225,16 +227,16 @@ test(
         },
       });
 
-      // 1. Verify headless binary was auto-downloaded & extracted to <loopConfigDir>/bin/loop!
-      const expectedDownloadedBin = join(loopConfigDir, "bin", binName);
+      // 1. Verify the packaged binary was installed at the private fingerprinted path.
+      const expectedDownloadedBin = service.daemonManager.bundledBinaryPath();
       assert.equal(existsSync(expectedDownloadedBin), true);
 
       // 2. Verify `loop connect` exchanged the one-time connectToken and wrote servers.yaml!
       assert.equal(connectExchanged, true);
-      assert.equal(existsSync(join(loopConfigDir, "servers.yaml")), true);
+      assert.equal(existsSync(join(loopConfigDir, "dsh-daemon", "servers.yaml")), true);
 
       // 3. Verify real `loop daemon` receipt (`run/daemon.json`) and live WebSocket attachment!
-      assert.equal(existsSync(join(loopConfigDir, "run", "daemon.json")), true);
+      assert.equal(existsSync(join(loopConfigDir, "dsh-daemon", "run", "daemon.json")), true);
       assert.equal(bootResult.binding.machineId, "mac_e2e_1");
       assert.equal(bootResult.binding.agentId, "agt_e2e_1");
       assert.equal(service.runtimeBridge.isConnected, true);
@@ -244,7 +246,7 @@ test(
       assert.equal(snapshot.bridgeConnected, true);
       assert.equal(snapshot.bridgeStatus?.attached, true);
       assert.equal(snapshot.bridgeStatus?.protocolVersion, 1);
-      assert.equal(snapshot.bridgeStatus?.hostVersion, "2.1.4");
+      assert.equal(snapshot.bridgeStatus?.hostVersion, "2.1.5");
 
       // 4. Exercise /api/local/v1/runtimes/deepseek-harness/{bindings,local-turns} on real Go daemon!
       const savedBinding = await service.setSessionSyncMode("dsh-sess-e2e-1", "local_only", {
