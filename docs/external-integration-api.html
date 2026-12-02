@@ -123,15 +123,23 @@ pre code {
   white-space: pre;
 }
 figure.diagram {
-  margin: 14px 0 20px;
+  margin: 14px 0 22px;
+  padding: 14px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow-x: auto;
+}
+figure.diagram svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  min-width: 700px;
 }
 figure.diagram figcaption {
-  font: 600 12px var(--mono);
+  font-size: 12.5px;
   color: var(--muted);
-  margin-bottom: 4px;
-}
-figure.diagram pre.mermaid {
-  margin-top: 0;
+  margin-top: 8px;
 }
 .table-wrap {
   overflow-x: auto;
@@ -222,133 +230,346 @@ li { margin: 5px 0; }
 <hr>
 <h2 id="2-系统架构与核心交互图">2. 系统架构与核心交互图</h2>
 <h3 id="2-1-总体架构图">2.1 总体架构图</h3>
-<figure class="diagram"><figcaption>mermaid（纯文本架构/时序图）</figcaption><pre class="mermaid"><code>flowchart LR
-    subgraph LocalHost["本机环境 (Local Machine)"]
-        Tool["外部工具 / 脚本 / Bot\n(模式 A: 主动调用)"]
-        ExtAgent["外部 Agent Runtime\n(模式 B: 双向接入 / 如 DSH)"]
-        Receipt["~/.loop/run/daemon.json\n(baseURL + controlToken)"]
+<figure class="diagram">
+<svg viewBox="0 0 900 412" role="img" aria-label="Loop 外部接入总体系统架构图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <title>Loop 外部接入总体系统架构图</title>
+  <desc>外部工具(模式A)与外部Agent Runtime(模式B)先读取 ~/.loop/run/daemon.json 获取 baseURL 与 controlToken，通过本地回环 http://127.0.0.1:port 的 /api/local/v1/* 接口经鉴权中间件(X-Loop-Control-Token + 禁止Origin)访问 loop daemon 的认证、Exec/消息/通知、Runtime SSE+POST 与模型代理模块；loop daemon 统一维护 servers.yaml 凭证、.daemon-state.json 日志与 WSS 长连接，并与云端 Loop Server 的 OAuth、WSS、业务 REST API 及 MaaS 交互。</desc>
+  <defs>
+    <marker id="d1-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1 L9,5 L1,9 z" fill="#59636e"/>
+    </marker>
+    <marker id="d1-arr-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M1,1 L9,5 L1,9 z" fill="#0969da"/>
+    </marker>
+  </defs>
 
-        subgraph Daemon["loop daemon (127.0.0.1:ephemeralPort)"]
-            AuthGW["鉴权中间件\nX-Loop-Control-Token\n+ 禁止 Origin 头"]
-            AuthAPI["/api/local/v1/status\n/api/local/v1/auth/*"]
-            ExecAPI["/api/local/v1/exec/openapi.json\n/agents/:id/exec/*\n/agents/:id/messages/*\n/agents/:id/notifications/*"]
-            RTAPI["/api/local/v1/runtimes/:runtime/*\nSSE / Long-Poll + Batch POST\nBindings / Local-Turns / Catalog"]
-            ModelGW["/runtimes/:runtime/models/v1/*\nOpenAI / Anthropic / Responses 代理"]
-            Core["核心状态机\nservers.yaml 凭证\n.daemon-state.json 投递日志\nWSS 重连与回声隔离"]
-        end
-    end
+  <!-- Column 1: External Clients -->
+  <rect x="12" y="12" width="218" height="388" rx="6" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="24" y="34" font-size="12.5" font-weight="700" fill="#1f2328">本机外部程序 (Local Clients)</text>
 
-    subgraph Cloud["Loop Server (云端 / 私有部署)"]
-        OAuth["/api/v1/auth/oauth/*\nOAuth 2.1 + PKCE"]
-        WSS["Machine WSS 长连接\n任务派发 / 消息投递 / 唤醒"]
-        BizAPI["Loop 业务 API\nTask / KB / Drive / Channel / IM"]
-        MaaS["Loop MaaS / 模型路由"]
-    end
+  <rect x="24" y="50" width="194" height="72" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="121" y="76" text-anchor="middle" font-size="13" font-weight="600" fill="#1f2328">外部工具 / 脚本 / Bot</text>
+  <text x="121" y="96" text-anchor="middle" font-size="11.5" fill="#59636e">模式 A：主动短连接 HTTP</text>
+  <text x="121" y="112" text-anchor="middle" font-size="11" fill="#59636e">Exec · Messages · Watch</text>
 
-    Tool -. "1. 读取发现" .-&gt; Receipt
-    ExtAgent -. "1. 读取发现" .-&gt; Receipt
-    Tool --&gt;|"HTTP POST/GET"| AuthGW
-    ExtAgent --&gt;|"SSE 下行 + HTTP POST 上行"| AuthGW
+  <rect x="24" y="144" width="194" height="78" rx="5" fill="#ffffff" stroke="#0969da"/>
+  <text x="121" y="170" text-anchor="middle" font-size="13" font-weight="600" fill="#0969da">外部 Agent Runtime</text>
+  <text x="121" y="190" text-anchor="middle" font-size="11.5" fill="#59636e">模式 B：双向接入（如 DSH）</text>
+  <text x="121" y="207" text-anchor="middle" font-size="11" fill="#59636e">SSE 下行 + 批量 POST 上行</text>
 
-    AuthGW --&gt; AuthAPI
-    AuthGW --&gt; ExecAPI
-    AuthGW --&gt; RTAPI
-    AuthGW --&gt; ModelGW
+  <rect x="24" y="268" width="194" height="96" rx="5" fill="#ffffff" stroke="#8c959f" stroke-dasharray="4 3"/>
+  <text x="121" y="293" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">~/.loop/run/daemon.json</text>
+  <text x="121" y="314" text-anchor="middle" font-size="11.5" fill="#59636e">本地运行凭证（发现入口）</text>
+  <text x="121" y="333" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">baseURL: 127.0.0.1:&lt;port&gt;</text>
+  <text x="121" y="350" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">controlToken</text>
 
-    AuthAPI --&gt; Core
-    ExecAPI --&gt; Core
-    RTAPI --&gt; Core
-    ModelGW --&gt; Core
+  <!-- Discovery dashed arrows -->
+  <line x1="78" y1="122" x2="78" y2="264" stroke="#8c959f" stroke-dasharray="3 3" marker-end="url(#d1-arr)"/>
+  <line x1="164" y1="222" x2="164" y2="264" stroke="#8c959f" stroke-dasharray="3 3" marker-end="url(#d1-arr)"/>
+  <text x="121" y="252" text-anchor="middle" font-size="10.5" fill="#59636e">读取发现</text>
 
-    Core &lt;--&gt;|"OAuth / Machine 建连"| OAuth
-    Core &lt;--&gt;|"TLS WSS 持久通道"| WSS
-    Core &lt;--&gt;|"Agent Auth REST"| BizAPI
-    Core &lt;--&gt;|"签名转发"| MaaS</code></pre></figure>
+  <!-- Column 2: loop daemon -->
+  <rect x="284" y="12" width="356" height="388" rx="6" fill="#f8f9fa" stroke="#0969da"/>
+  <text x="298" y="34" font-size="12.5" font-weight="700" fill="#0969da">loop daemon（本机单实例 · 127.0.0.1:&lt;port&gt;）</text>
+
+  <rect x="298" y="46" width="328" height="38" rx="5" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="462" y="69" text-anchor="middle" font-size="12" font-weight="600" fill="#0550ae">鉴权中间件：X-Loop-Control-Token + 禁止 Origin 头</text>
+
+  <rect x="298" y="96" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="462" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/api/local/v1/status · /auth/*</text>
+  <text x="462" y="134" text-anchor="middle" font-size="11" fill="#59636e">实例状态 · OAuth 2.1 PKCE 登录 · Machine 建连</text>
+
+  <rect x="298" y="152" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="462" y="172" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/exec/* · /messages/* · /notifications/*</text>
+  <text x="462" y="190" text-anchor="middle" font-size="11" fill="#59636e">OpenAPI 3.1 · 136+ Exec 动作 · 消息收发与 Watch</text>
+
+  <rect x="298" y="208" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="462" y="228" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/api/local/v1/runtimes/:runtime/*</text>
+  <text x="462" y="246" text-anchor="middle" font-size="11" fill="#59636e">SSE / 长轮询 + 批量 POST · 绑定 · 本地同步 · 目录</text>
+
+  <rect x="298" y="264" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="462" y="284" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/runtimes/:runtime/models/v1/*</text>
+  <text x="462" y="302" text-anchor="middle" font-size="11" fill="#59636e">OpenAI / Anthropic / Responses 模型签名代理</text>
+
+  <rect x="298" y="324" width="328" height="62" rx="5" fill="#dafbe1" stroke="#4ac26b"/>
+  <text x="462" y="346" text-anchor="middle" font-size="12.5" font-weight="600" fill="#116329">Daemon 核心托管层</text>
+  <text x="462" y="364" text-anchor="middle" font-size="11" fill="#1f2328">servers.yaml 凭证 · .daemon-state.json 投递队列</text>
+  <text x="462" y="379" text-anchor="middle" font-size="11" fill="#59636e">WSS 自动重连 · 幂等对账 · 本地回声隔离</text>
+
+  <!-- Column 3: Loop Server -->
+  <rect x="694" y="12" width="194" height="388" rx="6" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="706" y="34" font-size="12.5" font-weight="700" fill="#1f2328">Loop Server (云端/私有)</text>
+
+  <rect x="706" y="54" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="791" y="80" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">OAuth 2.1 + PKCE</text>
+  <text x="791" y="100" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/api/v1/auth/oauth/*</text>
+
+  <rect x="706" y="138" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="791" y="164" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Machine WSS 通道</text>
+  <text x="791" y="184" text-anchor="middle" font-size="11" fill="#59636e">任务派发 · 消息投递 · 唤醒</text>
+
+  <rect x="706" y="222" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="791" y="248" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop 业务 API</text>
+  <text x="791" y="268" text-anchor="middle" font-size="11" fill="#59636e">Task · KB · Drive · IM</text>
+
+  <rect x="706" y="306" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
+  <text x="791" y="332" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop MaaS / 模型路由</text>
+  <text x="791" y="352" text-anchor="middle" font-size="11" fill="#59636e">托管模型与个人配置转发</text>
+
+  <!-- Arrows Left -> Middle -->
+  <line x1="218" y1="86" x2="294" y2="65" stroke="#59636e" stroke-width="1.5" marker-end="url(#d1-arr)"/>
+  <text x="255" y="65" text-anchor="middle" font-size="10.5" fill="#59636e">HTTP</text>
+
+  <line x1="218" y1="183" x2="294" y2="231" stroke="#0969da" stroke-width="1.5" marker-start="url(#d1-arr-blue)" marker-end="url(#d1-arr-blue)"/>
+  <text x="255" y="198" text-anchor="middle" font-size="10.5" fill="#0969da">SSE+POST</text>
+
+  <!-- Arrows Middle <-> Right -->
+  <line x1="640" y1="87" x2="702" y2="87" stroke="#59636e" stroke-width="1.4" marker-start="url(#d1-arr)" marker-end="url(#d1-arr)"/>
+  <text x="671" y="79" text-anchor="middle" font-size="10" fill="#59636e">OAuth</text>
+
+  <line x1="640" y1="171" x2="702" y2="171" stroke="#0969da" stroke-width="1.5" marker-start="url(#d1-arr-blue)" marker-end="url(#d1-arr-blue)"/>
+  <text x="671" y="163" text-anchor="middle" font-size="10" fill="#0969da">WSS</text>
+
+  <line x1="640" y1="255" x2="702" y2="255" stroke="#59636e" stroke-width="1.4" marker-start="url(#d1-arr)" marker-end="url(#d1-arr)"/>
+  <text x="671" y="247" text-anchor="middle" font-size="10" fill="#59636e">REST</text>
+
+  <line x1="640" y1="339" x2="702" y2="339" stroke="#59636e" stroke-width="1.4" marker-start="url(#d1-arr)" marker-end="url(#d1-arr)"/>
+  <text x="671" y="331" text-anchor="middle" font-size="10" fill="#59636e">MaaS</text>
+</svg>
+<figcaption>图 2.1：Loop 外部接入总体架构图（所有外部调用经本地 loop daemon 统一代理）</figcaption>
+</figure>
 <p><strong>职责边界一览</strong>：</p>
 <ul><li><strong>外部开发者程序</strong>：只与本地 <code>http://127.0.0.1:&lt;port&gt;/api/local/v1/*</code> 通信；负责自身业务逻辑或本地模型推理循环。</li><li><strong><code>loop daemon</code></strong>：唯一本地持有 <code>~/.loop/servers.yaml</code> 凭证与 <code>.daemon-state.json</code> 投递/本地同步队列；保证本机单实例运行；统一代理 Exec、MCP 消息、文件上传下载与 MaaS 模型请求。</li><li><strong>Loop Server</strong>：唯一权限裁决者（RBAC / Workspace 边界 / Super Agent 归属 / <code>OriginAgentFenceID</code> 防自唤醒）。</li></ul>
 <hr>
 <h3 id="2-2-oauth-2-1-pkce-一键登录流程">2.2 OAuth 2.1 + PKCE 一键登录流程</h3>
 <p>外部应用无需自己实现 PKCE、本地回调服务器或 <code>servers.yaml</code> 写入，直接委托 <code>loop daemon</code> 完成整套 OAuth 2.1 授权与 Machine/Agent 绑定：</p>
-<figure class="diagram"><figcaption>mermaid（纯文本架构/时序图）</figcaption><pre class="mermaid"><code>sequenceDiagram
-    participant App as 外部应用 / CLI
-    participant Daemon as loop daemon (/api/local/v1)
-    participant Browser as 用户浏览器
-    participant Server as Loop Server
+<figure class="diagram">
+<svg viewBox="0 0 880 398" role="img" aria-label="OAuth 2.1 PKCE 一键登录时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <title>OAuth 2.1 + PKCE 一键登录时序图</title>
+  <desc>1. 外部应用调用 POST /api/local/v1/auth/login。2. loop daemon 向 Loop Server 动态注册回环回调并返回 loginId 与 authorizeUrl。3. 外部应用打开浏览器让用户授权。4. Loop Server 重定向回 127.0.0.1:port/oauth/callback 给 loop daemon。5. 外部应用每 1-2s 轮询 GET /api/local/v1/auth/login/:loginId。6. daemon 自动完成 token 交换、bootstrap、connectToken 换 apiKey、写 servers.yaml 并建立 WSS。7. 轮询返回 phase=connected 与完整 binding。</desc>
+  <defs>
+    <marker id="d2-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#1f2328"/>
+    </marker>
+    <marker id="d2-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#59636e"/>
+    </marker>
+  </defs>
 
-    App-&gt;&gt;Daemon: POST /api/local/v1/auth/login
-    Daemon-&gt;&gt;Server: POST /api/v1/auth/oauth/register (动态注册回环回调)
-    Server--&gt;&gt;Daemon: client_id
-    Daemon--&gt;&gt;App: 200 { loginId, phase: "authorizing", authorizeUrl }
+  <!-- Lifelines -->
+  <g stroke="#d0d7de" stroke-dasharray="4 4">
+    <line x1="100" y1="48" x2="100" y2="386"/>
+    <line x1="330" y1="48" x2="330" y2="386"/>
+    <line x1="560" y1="48" x2="560" y2="386"/>
+    <line x1="780" y1="48" x2="780" y2="386"/>
+  </g>
 
-    App-&gt;&gt;Browser: 打开 authorizeUrl
-    Browser-&gt;&gt;Server: 用户登录并确认授权工作区
-    Server--&gt;&gt;Browser: 302 重定向到 127.0.0.1:&lt;port&gt;/oauth/callback?code=...&amp;state=...
-    Browser-&gt;&gt;Daemon: GET /oauth/callback
+  <!-- Participants -->
+  <rect x="28" y="12" width="144" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="100" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">外部应用 / CLI</text>
 
-    loop 轮询直到终态 (1~2s 间隔)
-        App-&gt;&gt;Daemon: GET /api/local/v1/auth/login/:loginId
-        Daemon--&gt;&gt;App: { phase: "authorizing" | "connecting" | "connected", binding? }
-    end
+  <rect x="242" y="12" width="176" height="34" rx="5" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="330" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0550ae">loop daemon (/api/local/v1)</text>
 
-    Note over Daemon,Server: Daemon 自动完成 token 交换 -&gt; bootstrap -&gt; connectToken 换取 apiKey -&gt; 写入 servers.yaml -&gt; 建立 WSS
-    Daemon--&gt;&gt;App: 200 { phase: "connected", binding: { serverUrl, workspaceId, machineId, agentId, ownerMemberId, ... } }</code></pre></figure>
+  <rect x="492" y="12" width="136" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="560" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">用户浏览器</text>
+
+  <rect x="712" y="12" width="136" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="780" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop Server</text>
+
+  <!-- Step 1 -->
+  <line x1="100" y1="78" x2="324" y2="78" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="212" y="71" text-anchor="middle" font-size="11.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">1. POST /api/local/v1/auth/login</text>
+
+  <!-- Step 2 -->
+  <line x1="330" y1="108" x2="774" y2="108" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="552" y="101" text-anchor="middle" font-size="11.5" fill="#1f2328">2. POST /api/v1/auth/oauth/register（注册回环回调）→ client_id</text>
+
+  <!-- Step 3 -->
+  <line x1="330" y1="138" x2="106" y2="138" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d2-ret)"/>
+  <text x="218" y="131" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { loginId, phase: "authorizing", authorizeUrl }</text>
+
+  <!-- Step 4 -->
+  <line x1="100" y1="168" x2="554" y2="168" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="327" y="161" text-anchor="middle" font-size="11.5" fill="#1f2328">3. 打开 authorizeUrl</text>
+
+  <!-- Step 5 -->
+  <line x1="560" y1="196" x2="774" y2="196" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="667" y="189" text-anchor="middle" font-size="11.5" fill="#1f2328">4. 用户登录并确认授权</text>
+
+  <!-- Step 6 -->
+  <line x1="780" y1="224" x2="566" y2="224" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d2-ret)"/>
+  <text x="673" y="217" text-anchor="middle" font-size="11" fill="#59636e">302 → 127.0.0.1:&lt;port&gt;/oauth/callback?code=...</text>
+
+  <!-- Step 7 -->
+  <line x1="560" y1="252" x2="336" y2="252" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="448" y="245" text-anchor="middle" font-size="11.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">5. GET /oauth/callback?code=...&amp;state=...</text>
+
+  <!-- Daemon Note -->
+  <rect x="310" y="268" width="490" height="32" rx="4" fill="#dafbe1" stroke="#4ac26b"/>
+  <text x="555" y="288" text-anchor="middle" font-size="11.5" fill="#116329">Daemon 自动：token 交换 → bootstrap → connectToken 换 apiKey → 写 servers.yaml → 建 WSS</text>
+
+  <!-- Poll loop box -->
+  <rect x="82" y="310" width="268" height="66" rx="4" fill="none" stroke="#8c959f" stroke-dasharray="4 3"/>
+  <text x="90" y="324" font-size="10.5" font-weight="600" fill="#59636e">loop 轮询（1~2s 间隔直至终态）</text>
+  <line x1="100" y1="342" x2="324" y2="342" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2-arr)"/>
+  <text x="212" y="336" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">GET /api/local/v1/auth/login/:loginId</text>
+  <line x1="330" y1="366" x2="106" y2="366" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d2-ret)"/>
+  <text x="218" y="360" text-anchor="middle" font-size="10.5" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { phase: "connected", binding: { agentId, ... } }</text>
+</svg>
+<figcaption>图 2.2：OAuth 2.1 + PKCE 一键登录与自动建连时序图</figcaption>
+</figure>
 <hr>
 <h3 id="2-3-模式-a-外部工具主动调用流程">2.3 模式 A：外部工具主动调用流程</h3>
-<figure class="diagram"><figcaption>mermaid（纯文本架构/时序图）</figcaption><pre class="mermaid"><code>sequenceDiagram
-    participant Tool as 外部工具 / 脚本
-    participant Daemon as loop daemon (127.0.0.1)
-    participant Server as Loop Server
+<figure class="diagram">
+<svg viewBox="0 0 860 364" role="img" aria-label="模式 A 外部工具主动调用时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <title>模式 A：外部工具主动调用时序图</title>
+  <desc>1. 外部工具读取 ~/.loop/run/daemon.json。2. 调用 GET /api/local/v1/status 确认在线与能力。3. 可选调用 GET /exec/openapi.json 或 GET /agents/:agentId/exec/help 发现动作 Schema。4. 调用 POST /agents/:agentId/exec/task/create 经 daemon 代理到 Loop Server 创建任务。5. 调用 POST /agents/:agentId/messages/send 发送频道或私聊消息。</desc>
+  <defs>
+    <marker id="d3-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#1f2328"/>
+    </marker>
+    <marker id="d3-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#59636e"/>
+    </marker>
+  </defs>
 
-    Tool-&gt;&gt;Tool: 读取 ~/.loop/run/daemon.json 获取 baseURL 与 controlToken
-    Tool-&gt;&gt;Daemon: GET /api/local/v1/status (确认 daemonCapabilities 含 "local-http-api")
-    Daemon--&gt;&gt;Tool: 200 { servers: [{ id, workspaceId, machineId, state: "connected" }] }
+  <g stroke="#d0d7de" stroke-dasharray="4 4">
+    <line x1="120" y1="48" x2="120" y2="352"/>
+    <line x1="440" y1="48" x2="440" y2="352"/>
+    <line x1="740" y1="48" x2="740" y2="352"/>
+  </g>
 
-    opt 运行时自发现接口定义
-        Tool-&gt;&gt;Daemon: GET /api/local/v1/exec/openapi.json
-        Daemon--&gt;&gt;Tool: OpenAPI 3.1.0 JSON (136+ 业务动作完整 Schema)
-        Tool-&gt;&gt;Daemon: GET /api/local/v1/agents/:agentId/exec/help?domain=task&amp;action=create&amp;mode=input-schema
-        Daemon--&gt;&gt;Tool: task/create JSON Schema
-    end
+  <rect x="44" y="12" width="152" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="120" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">外部工具 / 脚本</text>
 
-    Tool-&gt;&gt;Daemon: POST /api/local/v1/agents/:agentId/exec/task/create (带 Idempotency-Key)
-    Daemon-&gt;&gt;Server: 以 Agent 身份执行业务请求
-    Server--&gt;&gt;Daemon: 任务创建结果
-    Daemon--&gt;&gt;Tool: 200 { id: "tsk_...", ... }
+  <rect x="348" y="12" width="184" height="34" rx="5" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="440" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0550ae">loop daemon (127.0.0.1)</text>
 
-    Tool-&gt;&gt;Daemon: POST /api/local/v1/agents/:agentId/messages/send
-    Daemon-&gt;&gt;Server: 投递频道/私聊/任务消息
-    Server--&gt;&gt;Daemon: 消息回执
-    Daemon--&gt;&gt;Tool: 200 { messageId, target, seq, ... }</code></pre></figure>
+  <rect x="672" y="12" width="136" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="740" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop Server</text>
+
+  <!-- Step 1: self read -->
+  <rect x="30" y="60" width="270" height="26" rx="4" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="165" y="77" text-anchor="middle" font-size="11.5" fill="#1f2328">1. 读取 ~/.loop/run/daemon.json</text>
+
+  <!-- Step 2: status -->
+  <line x1="120" y1="112" x2="434" y2="112" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d3-arr)"/>
+  <text x="277" y="105" text-anchor="middle" font-size="11.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">2. GET /api/local/v1/status</text>
+  <line x1="440" y1="136" x2="126" y2="136" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d3-ret)"/>
+  <text x="283" y="130" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { daemonCapabilities, servers: [{ state: "connected" }] }</text>
+
+  <!-- Optional discovery box -->
+  <rect x="102" y="150" width="356" height="62" rx="4" fill="none" stroke="#8c959f" stroke-dasharray="4 3"/>
+  <text x="112" y="165" font-size="10.5" font-weight="600" fill="#59636e">opt 运行时自发现接口 Schema</text>
+  <line x1="120" y1="184" x2="434" y2="184" stroke="#1f2328" stroke-width="1.3" marker-end="url(#d3-arr)"/>
+  <text x="277" y="178" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">GET /exec/openapi.json 或 /agents/:id/exec/help</text>
+  <line x1="440" y1="204" x2="126" y2="204" stroke="#59636e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#d3-ret)"/>
+  <text x="283" y="199" text-anchor="middle" font-size="10.5" fill="#59636e">OpenAPI 3.1.0 / 136+ Exec 动作 JSON Schema</text>
+
+  <!-- Step 3: exec -->
+  <line x1="120" y1="238" x2="434" y2="238" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d3-arr)"/>
+  <text x="277" y="231" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">3. POST /agents/:id/exec/task/create (Idempotency-Key)</text>
+  <line x1="440" y1="254" x2="734" y2="254" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d3-arr)"/>
+  <text x="587" y="248" text-anchor="middle" font-size="11" fill="#1f2328">以 Agent 身份代理执行业务请求</text>
+  <line x1="740" y1="274" x2="126" y2="274" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d3-ret)"/>
+  <text x="433" y="268" text-anchor="middle" font-size="11" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { id: "tsk_...", ... }</text>
+
+  <!-- Step 4: messages/send -->
+  <line x1="120" y1="306" x2="434" y2="306" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d3-arr)"/>
+  <text x="277" y="299" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">4. POST /agents/:id/messages/send</text>
+  <line x1="440" y1="322" x2="734" y2="322" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d3-arr)"/>
+  <text x="587" y="316" text-anchor="middle" font-size="11" fill="#1f2328">投递频道 / 私聊 / 任务消息</text>
+  <line x1="740" y1="342" x2="126" y2="342" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d3-ret)"/>
+  <text x="433" y="336" text-anchor="middle" font-size="11" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { messageId, target, seq, ... }</text>
+</svg>
+<figcaption>图 2.3：模式 A 外部工具主动调用时序图（纯短连接 HTTP）</figcaption>
+</figure>
 <hr>
 <h3 id="2-4-模式-b-外部-agent-双向会话与本地同步流程">2.4 模式 B：外部 Agent 双向会话与本地同步流程</h3>
-<figure class="diagram"><figcaption>mermaid（纯文本架构/时序图）</figcaption><pre class="mermaid"><code>sequenceDiagram
-    participant Agent as 外部 Agent Runtime
-    participant Daemon as loop daemon (/api/local/v1/runtimes/:runtime)
-    participant Server as Loop Server
+<figure class="diagram">
+<svg viewBox="0 0 880 486" role="img" aria-label="模式 B 外部 Agent 双向会话与本地同步时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <title>模式 B：外部 Agent 双向会话与本地同步时序图</title>
+  <desc>阶段0：外部Agent POST /attachments 注册附着并建立 GET /events SSE长连接。阶段1（云端唤醒）：Loop Server经WSS下发消息，daemon通过SSE推送 session.open、initialize、session/open、session/prompt；Agent先ACK并标记该轮 source.kind=loop-runtime，异步推理后通过 POST /frames 批量上报 session.status、session.input-surfaced、session.event 与 turn/end。阶段2（本地对话同步）：非 loop-runtime 来源且 syncMode=synced 的本地对话经 POST /local-turns 返回 202 入队，daemon 后台附带 OriginAgentFenceID 可靠投递至 Loop Server。</desc>
+  <defs>
+    <marker id="d4-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#1f2328"/>
+    </marker>
+    <marker id="d4-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#0969da"/>
+    </marker>
+    <marker id="d4-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#59636e"/>
+    </marker>
+  </defs>
 
-    Agent-&gt;&gt;Daemon: POST /attachments (HostHello + capabilities + localTurnSync)
-    Daemon--&gt;&gt;Agent: 200 { attachmentId, protocolVersion: 1, daemonInstanceId }
-    Agent-&gt;&gt;Daemon: GET /attachments/:id/events (SSE 长连接)
-    Daemon--&gt;&gt;Agent: event: ready { attachmentId, ... }
+  <g stroke="#d0d7de" stroke-dasharray="4 4">
+    <line x1="125" y1="48" x2="125" y2="474"/>
+    <line x1="455" y1="48" x2="455" y2="474"/>
+    <line x1="760" y1="48" x2="760" y2="474"/>
+  </g>
 
-    Note over Server,Daemon: 1. 云端唤醒 -&gt; 外部 Agent 执行
-    Server-&gt;&gt;Daemon: WSS 派发新消息/任务唤醒
-    Daemon--&gt;&gt;Agent: event: frame { type: "session.open", streamId, agentId, loopScopeKey, sessionId }
-    Daemon--&gt;&gt;Agent: event: frame { type: "session.rpc", streamId, envelope: initialize }
-    Agent-&gt;&gt;Daemon: POST /attachments/:id/frames (initialize result)
-    Daemon--&gt;&gt;Agent: event: frame { type: "session.rpc", streamId, envelope: session/open }
-    Agent-&gt;&gt;Daemon: POST /attachments/:id/frames (session/open result)
-    Daemon--&gt;&gt;Agent: event: frame { type: "session.rpc", streamId, envelope: session/prompt }
-    Agent-&gt;&gt;Daemon: POST /attachments/:id/frames (prompt ack: { messageId })
+  <rect x="42" y="12" width="166" height="34" rx="5" fill="#f8f9fa" stroke="#0969da"/>
+  <text x="125" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0969da">外部 Agent Runtime</text>
 
-    Note over Agent: Agent 异步推理，标记该轮 source.kind = "loop-runtime"
-    Agent-&gt;&gt;Daemon: POST /attachments/:id/frames ({ frames: [session.status running, session.input-surfaced, session.event ...] })
-    Agent-&gt;&gt;Daemon: POST /attachments/:id/frames ({ frames: [turn/end, session.status idle] })
+  <rect x="332" y="12" width="246" height="34" rx="5" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="455" y="33" text-anchor="middle" font-size="12" font-weight="600" fill="#0550ae">loop daemon (/runtimes/:runtime)</text>
 
-    Note over Agent,Server: 2. 本地对话 -&gt; 同步到 Loop (非 loop-runtime 来源且 syncMode == synced)
-    Agent-&gt;&gt;Daemon: POST /local-turns (role: user / assistant, clientMessageId)
-    Daemon--&gt;&gt;Agent: 202 { synced: false, queued: true, binding }
-    Daemon-&gt;&gt;Server: 后台可靠投递 (附带 OriginAgentFenceID 防止唤醒自己)</code></pre></figure>
+  <rect x="692" y="12" width="136" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="760" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop Server</text>
+
+  <!-- Phase 0: Attach -->
+  <line x1="125" y1="74" x2="449" y2="74" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="287" y="68" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /attachments (HostHello + capabilities + localTurnSync)</text>
+  <line x1="455" y1="96" x2="131" y2="96" stroke="#59636e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#d4-ret)"/>
+  <text x="293" y="90" text-anchor="middle" font-size="10.5" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { attachmentId, protocolVersion: 1, daemonInstanceId }</text>
+
+  <line x1="125" y1="120" x2="449" y2="120" stroke="#0969da" stroke-width="1.4" marker-end="url(#d4-blue)"/>
+  <text x="287" y="114" text-anchor="middle" font-size="11" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">GET /attachments/:id/events（建立 SSE 长连接，收到 event: ready）</text>
+
+  <!-- Phase 1 Band -->
+  <rect x="30" y="138" width="820" height="24" rx="4" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="440" y="154" text-anchor="middle" font-size="11.5" font-weight="600" fill="#0550ae">1. 云端唤醒 → 外部 Agent 执行（SSE 下行 + 批量 HTTP POST 上行）</text>
+
+  <line x1="760" y1="184" x2="461" y2="184" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="610" y="178" text-anchor="middle" font-size="11.5" fill="#1f2328">WSS 派发新消息 / 任务唤醒</text>
+
+  <line x1="455" y1="210" x2="131" y2="210" stroke="#0969da" stroke-width="1.4" marker-end="url(#d4-blue)"/>
+  <text x="293" y="204" text-anchor="middle" font-size="10.5" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">SSE frame: session.open → initialize → session/open</text>
+
+  <line x1="125" y1="234" x2="449" y2="234" stroke="#1f2328" stroke-width="1.3" marker-end="url(#d4-arr)"/>
+  <text x="287" y="228" text-anchor="middle" font-size="10.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /frames (initialize / session/open result)</text>
+
+  <line x1="455" y1="260" x2="131" y2="260" stroke="#0969da" stroke-width="1.4" marker-end="url(#d4-blue)"/>
+  <text x="293" y="254" text-anchor="middle" font-size="10.5" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">SSE frame: session/prompt { clientInputId, contentBlocks }</text>
+
+  <line x1="125" y1="284" x2="449" y2="284" stroke="#1f2328" stroke-width="1.3" marker-end="url(#d4-arr)"/>
+  <text x="287" y="278" text-anchor="middle" font-size="10.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /frames (prompt ACK: { messageId })</text>
+
+  <rect x="30" y="298" width="290" height="24" rx="4" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="175" y="314" text-anchor="middle" font-size="11" fill="#59636e">异步推理，标记该轮 source.kind = "loop-runtime"</text>
+
+  <line x1="125" y1="344" x2="449" y2="344" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="287" y="338" text-anchor="middle" font-size="10.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /frames ({ frames: [status running, input-surfaced, event...] })</text>
+
+  <line x1="125" y1="368" x2="449" y2="368" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="287" y="362" text-anchor="middle" font-size="10.5" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /frames ({ frames: [turn/end, status idle] })</text>
+
+  <!-- Phase 2 Band -->
+  <rect x="30" y="384" width="820" height="24" rx="4" fill="#dafbe1" stroke="#4ac26b"/>
+  <text x="440" y="400" text-anchor="middle" font-size="11.5" font-weight="600" fill="#116329">2. 本地对话 → 同步到 Loop（仅非 loop-runtime 来源且 syncMode == synced）</text>
+
+  <line x1="125" y1="430" x2="449" y2="430" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="287" y="424" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">POST /local-turns (role: user|assistant, clientMessageId)</text>
+
+  <line x1="455" y1="452" x2="131" y2="452" stroke="#59636e" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#d4-ret)"/>
+  <text x="293" y="446" text-anchor="middle" font-size="10.5" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">202 { synced: false, queued: true, binding }</text>
+
+  <line x1="455" y1="466" x2="754" y2="466" stroke="#116329" stroke-width="1.4" marker-end="url(#d4-arr)"/>
+  <text x="604" y="460" text-anchor="middle" font-size="11" fill="#116329">后台可靠投递（带 OriginAgentFenceID 防自唤醒）</text>
+</svg>
+<figcaption>图 2.4：模式 B 外部 Agent 双向会话与本地同步时序图</figcaption>
+</figure>
 <hr>
 <h2 id="3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</h2>
 <h3 id="3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 <code>loop daemon</code></h3>
