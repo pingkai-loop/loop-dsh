@@ -41,7 +41,7 @@ async function rpc(method, request) {
   assert.equal(r.status, 200); const d = await r.json(); assert.equal(d.result?.ok, true, d.result?.error?.message); return d.result.value;
 }
 const { chromium } = await import(pathToFileURL(resolve(process.env.DSH_PLAYWRIGHT_MODULE)).href);
-let desktop;
+let desktop, browser;
 try {
   const deadline = Date.now() + 180000;
   for (;;) {
@@ -69,10 +69,13 @@ try {
   await panel.getByRole("button", { name: "Disconnect", exact: true }).click();
   await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).waitFor();
   await panel.getByRole("button", { name: "Sign in to Loop", exact: true }).click();
-  const frame = panel.locator('iframe[title="Sign in to Loop"]');
-  await frame.waitFor();
-  assert.equal(new URL(await frame.getAttribute("src")).origin, server);
-  const auth = frame.contentFrame();
+  const link = panel.getByRole("link", { name: "Open authorization in browser" });
+  const authorization = await link.getAttribute("href");
+  assert.equal(new URL(authorization).origin, server);
+  assert.equal(await panel.locator("iframe").count(), 0);
+  browser = await chromium.launch({ channel: "chrome" });
+  const auth = await browser.newPage();
+  await auth.goto(authorization);
   const email = auth.locator('input[name="email"]');
   const allow = auth.getByRole("button", { name: "Allow connection", exact: true });
   await Promise.race([email.waitFor(), allow.waitFor()]);
@@ -84,7 +87,7 @@ try {
   await auth.getByRole("combobox").click();
   await auth.getByRole("option", { name: workspace.name, exact: false }).click();
   await auth.getByRole("button", { name: "Allow connection", exact: true }).waitFor();
-  await page.screenshot({ path: join(output, "new-workspace-oauth-consent.png") });
+  await auth.screenshot({ path: join(output, "new-workspace-oauth-consent.png") });
   await auth.getByRole("button", { name: "Allow connection", exact: true }).click();
   await panel.getByText("● Connected", { exact: true }).waitFor({ timeout: 180000 });
   const after = await json(configPath); assert.equal(after.binding.workspaceId, workspace.id);
@@ -125,5 +128,5 @@ try {
   report.newWorker = { id: worker.id, memberId: worker.memberId, name: workerName };
   report.status = "prepared-and-directory-verified"; report.remaining = "Run source-session-acceptance with this profile and name discovery to verify actual new-workspace dispatch and callbacks";
 } catch (e) { report.status = "failed"; report.error = safe(e.message); process.exitCode = 1; }
-finally { await desktop?.close(); report.finishedAt = new Date().toISOString(); await save(); }
+finally { await browser?.close(); await desktop?.close(); report.finishedAt = new Date().toISOString(); await save(); }
 console.log(JSON.stringify({ status: report.status, report: join(output, "report.json"), error: report.error }));

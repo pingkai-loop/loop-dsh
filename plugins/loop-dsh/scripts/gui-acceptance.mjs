@@ -89,32 +89,34 @@ const connected = async () => until(async () => /^●\s+Connected$/.test((await 
 const clickLogin = async () => {
   const change = panel.getByRole("button", { name: "Change server", exact: true });
   if (await change.isVisible() && await change.isEnabled()) await change.click();
+  const event = page.waitForEvent("popup");
   await panel.getByRole("button", { name: /^(Sign in to Loop|Sign in to the new server)$/ }).click();
-  const frame = panel.locator('iframe[title="Sign in to Loop"]');
-  await frame.waitFor();
-  assert.equal(new URL(await frame.getAttribute("src")).origin, loopUrl);
-  return frame.contentFrame();
+  const popup = await event;
+  await popup.waitForURL(url => url.origin === loopUrl, { timeout: 15_000 });
+  return popup;
 };
-const authorize = async auth => {
-  const email = auth.locator('input[name="email"]');
-  const allow = auth.getByRole("button", { name: "Allow connection", exact: true });
+const authorize = async popup => {
+  const email = popup.locator('input[name="email"]');
+  const allow = popup.getByRole("button", { name: "Allow connection", exact: true });
   await until(async () => await email.isVisible() || await allow.isVisible(), "sign-in or consent screen");
   if (await email.isVisible()) {
     await email.fill(account.email);
-    await auth.locator('input[name="password"]').fill(account.password);
-    await auth.getByRole("button", { name: "Sign in", exact: true }).click();
+    await popup.locator('input[name="password"]').fill(account.password);
+    await popup.getByRole("button", { name: "Sign in", exact: true }).click();
     await allow.waitFor({ timeout: 20_000 });
     report.passwordLoginExercised = true;
   }
-  const consent = await auth.locator("body").innerText();
+  const consent = await popup.locator("body").innerText();
   assert.match(consent, /register this machine/i);
   assert.match(consent, /Choose workspace/);
   assert.match(consent, /Register this machine and connect a (?:standard )?Loop Agent/);
   assert.doesNotMatch(consent, /Access\s+Read only/);
   const filename = `gui-consent-${report.cases.length + 1}.png`;
-  await page.screenshot({ path: join(evidence, filename), fullPage: true });
+  await popup.screenshot({ path: join(evidence, filename), fullPage: true });
   await allow.click();
+  assert.equal(await panel.locator("iframe").count(), 0);
   await connected();
+  await popup.close();
   return filename;
 };
 
@@ -137,8 +139,8 @@ try {
         const current = await readConfig();
         const before = identity({ binding: current.lastBinding ?? current.binding });
         if (name === "relogin") assert.ok(before, "relogin requires an existing binding");
-        const auth = await clickLogin();
-        result.consentScreenshot = await authorize(auth);
+        const popup = await clickLogin();
+        result.consentScreenshot = await authorize(popup);
         const after = identity(await readConfig());
         assert.equal(after?.isSuperAgent, true);
         if (name === "relogin") assert.deepEqual(after, before, "Reauthorization must reuse Machine and Super Agent");
@@ -180,12 +182,13 @@ try {
         } finally { await workspace.close(); }
       } else if (name === "cancel") {
         const before = identity(await readConfig());
-        await clickLogin();
+        const popup = await clickLogin();
         await panel.getByRole("button", { name: "Cancel sign-in", exact: true }).click();
         await panel.getByRole("button", { name: "Cancel sign-in", exact: true }).waitFor({ state: "hidden" });
         await until(async () => await panel.getByRole("button", {name:/^(Change server|Sign in to the new server|Sign in to Loop)$/}).first().isVisible(), "sign-in available after cancel");
         assert.deepEqual(identity(await readConfig()), before);
         assert.equal(await panel.getByRole("alert").count(), 0, "Cancellation must not display a login error");
+        await popup.close();
         result.screenshot = await screenshot(name);
       } else if (name === "invalid") {
         const before = await readConfig();

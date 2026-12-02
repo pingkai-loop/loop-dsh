@@ -12,11 +12,9 @@ const linksSource = await readFile(new URL("src/resource-links.ts", root), "utf8
 const catalogSource = (await readFile(new URL("src/catalog.ts", root), "utf8"))
   .replace(/^import \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");
 const navigationSource = await readFile(new URL("src/navigation.ts", root), "utf8");
-const panelSessionSource = await readFile(new URL("src/panel-session.ts", root), "utf8");
-const source = panelSessionSource + "\n" + linksSource + "\n" + catalogSource + "\n" + navigationSource + "\n" + clientSource
+const source = linksSource + "\n" + catalogSource + "\n" + navigationSource + "\n" + clientSource
   .replace(/^import \{[\s\S]*?\} from "\.\/catalog\.js";\n/m, "")
-  .replace(/^import \{ loopPages, loopPanelId, loopPageUrl, loopPageFrameName \} from "\.\/navigation\.js";\n/m, "")
-  .replace('import { PanelSession } from "./panel-session.js";', "")
+  .replace(/^import \{ loopPages, loopPanelId, loopPageUrl \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import type \{ LoopPage \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import \{ loopReferenceUrl, loopReferenceRule, parseLoopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "")
   .replace(/^export \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");
