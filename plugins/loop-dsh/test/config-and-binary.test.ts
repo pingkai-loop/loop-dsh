@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -6,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   ConfigStore,
@@ -363,6 +365,112 @@ test("bundled daemon supports native node:zlib .tar.zst archives alongside .tar.
           artifacts: [{ ...manifest.artifacts[0]!, archive: "loop.tar.xz" }],
         }),
       /metadata/,
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("build-release.mjs builds both universal 6-platform and --target single-platform packages with verified hashes", () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-build-release-"));
+  const buildReleaseScript = fileURLToPath(new URL("../../scripts/build-release.mjs", import.meta.url));
+  const verifyArtifactHashes = (pkgDir: string) => {
+    const manifestLines = readFileSync(join(pkgDir, "artifact.sha256"), "utf8").trim().split("\n");
+    assert.ok(manifestLines.length > 0);
+    for (const line of manifestLines) {
+      const [expectedHash, relPath] = line.split("  ");
+      assert.ok(expectedHash && relPath, `invalid artifact.sha256 line: ${line}`);
+      const actualHash = createHash("sha256").update(readFileSync(join(pkgDir, relPath))).digest("hex");
+      assert.equal(actualHash, expectedHash, `hash mismatch for ${relPath}`);
+    }
+  };
+  try {
+    const stagedDir = join(root, "staged-daemons");
+    mkdirSync(stagedDir, { recursive: true });
+    const artifacts = [];
+    for (const platform of ["darwin", "linux", "win32"] as const) {
+      for (const arch of ["x64", "arm64"] as const) {
+        const archiveName = `loop_2.1.3_${platform}_${arch}.tar.zst`;
+        const archive = buildTarZst([
+          { name: loopBinaryFilename(platform), content: Buffer.from(`bin:${platform}/${arch}`), mode: 0o755 },
+        ]);
+        writeFileSync(join(stagedDir, archiveName), archive);
+        artifacts.push({
+          platform,
+          arch,
+          version: "2.1.3",
+          archive: archiveName,
+          sha256: createHash("sha256").update(archive).digest("hex"),
+        });
+      }
+    }
+    const sourceMeta = { repository: "https://example.test/loop", commit: "deadbeef" };
+    const manifestPath = join(stagedDir, "manifest.json");
+    writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, artifacts, source: sourceMeta }, null, 2));
+
+    // 1. Default universal build bundles all 6 platforms without os/cpu restriction.
+    const universalDir = join(root, "out-universal");
+    execFileSync(process.execPath, [buildReleaseScript, universalDir, "--daemon-manifest", manifestPath, "--skip-build"], {
+      stdio: "pipe",
+    });
+    const universalPkg = JSON.parse(readFileSync(join(universalDir, "package.json"), "utf8"));
+    assert.equal(universalPkg.loopDaemonBundle, 1);
+    assert.equal(universalPkg.os, undefined);
+    assert.equal(universalPkg.cpu, undefined);
+    const universalManifest = JSON.parse(readFileSync(join(universalDir, "daemon", "manifest.json"), "utf8"));
+    assert.equal(universalManifest.artifacts.length, 6);
+    assert.deepEqual(universalManifest.source, sourceMeta);
+    assert.equal(readdirSync(join(universalDir, "daemon")).filter(name => name.endsWith(".tar.zst")).length, 6);
+    verifyArtifactHashes(universalDir);
+
+    // 2. Per-platform --target builds bundle only that target's daemon and declare os/cpu.
+    for (const [platform, arch] of [
+      ["darwin", "arm64"],
+      ["win32", "x64"],
+    ] as const) {
+      const target = `${platform}-${arch}`;
+      const targetDir = join(root, `out-${target}`);
+      execFileSync(
+        process.execPath,
+        [buildReleaseScript, targetDir, "--daemon-manifest", manifestPath, "--target", target, "--skip-build"],
+        { stdio: "pipe" },
+      );
+      const pkg = JSON.parse(readFileSync(join(targetDir, "package.json"), "utf8"));
+      assert.equal(pkg.loopDaemonBundle, 1);
+      assert.deepEqual(pkg.os, [platform]);
+      assert.deepEqual(pkg.cpu, [arch]);
+      const targetManifest = JSON.parse(readFileSync(join(targetDir, "daemon", "manifest.json"), "utf8"));
+      assert.equal(targetManifest.artifacts.length, 1);
+      assert.equal(targetManifest.artifacts[0].platform, platform);
+      assert.equal(targetManifest.artifacts[0].arch, arch);
+      assert.deepEqual(targetManifest.source, sourceMeta);
+      const daemonEntries = readdirSync(join(targetDir, "daemon")).sort();
+      assert.deepEqual(daemonEntries, [`loop_2.1.3_${platform}_${arch}.tar.zst`, "manifest.json"]);
+      verifyArtifactHashes(targetDir);
+
+      const installed = installBundledHeadlessBinary(
+        join(targetDir, "daemon"),
+        join(root, `install-${target}`),
+        platform,
+        arch,
+      );
+      assert.ok(installed);
+      assert.equal(readFileSync(installed, "utf8"), `bin:${platform}/${arch}`);
+      assert.throws(
+        () => installBundledHeadlessBinary(join(targetDir, "daemon"), join(root, `mismatch-${target}`), "linux", "arm64"),
+        /loop-dsh-linux-arm64\.tgz/,
+      );
+    }
+
+    // 3. Invalid --target is rejected cleanly.
+    assert.throws(
+      () =>
+        execFileSync(
+          process.execPath,
+          [buildReleaseScript, join(root, "out-invalid"), "--daemon-manifest", manifestPath, "--target", "freebsd-x64", "--skip-build"],
+          { stdio: "pipe" },
+        ),
+      /Unsupported --target/,
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

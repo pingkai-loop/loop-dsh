@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "engines": {
-    "node": "^24.22.3 || >=26.13.1"
+    "node": ">=24.9.0"
   },
   "scripts": {
     "bootstrap": "npm ci --prefix plugins/loop-dsh",

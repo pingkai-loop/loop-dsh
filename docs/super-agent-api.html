@@ -57,7 +57,7 @@
 <h3><span class="step">1</span>把插件安装到实际使用的 DSH Profile</h3>
 <p><strong>DSH Desktop：</strong>打开 <strong>Plugins</strong> 页面，选择 <strong>Add plugin</strong>，输入插件包的绝对路径，点击 <strong>Install</strong> 后选择 <strong>Enable now</strong>。Desktop Profile 由桌面应用管理，不能用独立 CLI 修改它。</p>
 <p>升级已有插件后，完全退出并重新打开 DSH，让宿主重新加载新包的入口；在 Plugins 页面确认版本和运行状态。若升级时仍提示旧入口文件不存在，先完成这次重启，再检查加载结果。</p>
-<p>Web / headless 使用已有 Profile 的名称，通过公有 CLI 安装：</p>
+<p>Web / headless 使用已有 Profile 的名称，通过公有 CLI 安装（可使用全平台通用包 <code>loop-dsh.tgz</code>，或更小的单平台包如 <code>loop-dsh-darwin-arm64.tgz</code>）：</p>
 <pre><code>dsh plugin --profile &lt;web-or-headless-profile&gt; add /absolute/loop-dsh.tgz</code></pre>
 <p>启动或重启对应 Web / headless Profile，使 Cordis 加载插件。独立测试使用独立 DSH Home 和 Loop config；日常使用保持实际 Desktop 的 Home。<strong>下方 Loop 配置 CLI 与运行中的 DSH 必须指向同一份插件状态目录。</strong></p>
 <h3><span class="step">2</span>明确配置目录与服务地址</h3>
@@ -74,7 +74,7 @@
   --agent-name "DSH Assistant" \
   --super-agent true</code></pre>
 <p>浏览器选择工作区并批准后，插件创建或复用 Machine 和 Agent，再通过 <code>loop connect</code> 连接工作区。插件优先复用收据中兼容的 live Daemon；需要启动时依次选用显式 binary、Loop 配置目录内的兼容 managed binary、随包提供的当前平台 headless executable。随包归档通过 SHA-256 校验并原子安装，无需额外下载 Daemon，也不需要 node-gyp。已有二进制可加 <code>--binary-path /absolute/loop</code>。无自动浏览器时使用 <code>--no-browser</code> 打印本次授权 URL。</p>
-<p>正式发行包应包含 macOS、Linux、Windows 的 x64/arm64 六个平台归档。开发构建的 <code>--platform-package</code> 只覆盖其声明的平台，不等于跨平台验收。源码开发时仍可使用 PATH 或兼容下载路径；具体发行构建见 <a href="../plugins/loop-dsh/scripts/build-release.mjs">build-release.mjs</a>。</p>
+<p>正式发布同时提供全平台通用包（<code>loop-dsh.tgz</code>，包含 macOS、Linux、Windows 的 x64/arm64 六个平台归档）与更小的单平台包（<code>loop-dsh-&lt;platform&gt;-&lt;arch&gt;.tgz</code>，如 <code>loop-dsh-darwin-arm64.tgz</code>，通过 <code>--target</code> 构建并声明对应 <code>os</code>/<code>cpu</code>）。单平台包只覆盖其声明的平台，不等于跨平台验收。源码开发时仍可使用 PATH 或兼容下载路径；具体发行构建见 <a href="../plugins/loop-dsh/scripts/build-release.mjs">build-release.mjs</a>。</p>
 <div class="callout"><strong>CLI 完成配置，真正的 DSH 进程提供 Runtime。</strong><p><code>login</code> / <code>connect</code> 不用空会话适配器抢占连接。运行中的 DSH 插件观察配置并 attach；只运行 CLI 而未启动 DSH，不会得到可执行的 DSH Runtime。</p></div>
 <h3><span class="step">4</span>检查连接并发起首次请求</h3>
 <pre><code>loop-dsh status --dsh-home /absolute/dsh-home</code></pre>

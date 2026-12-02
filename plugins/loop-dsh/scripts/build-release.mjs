@@ -4,12 +4,37 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const SUPPORTED_TARGETS = new Set([
+  "darwin-arm64",
+  "darwin-x64",
+  "linux-x64",
+  "linux-arm64",
+  "win32-x64",
+  "win32-arm64",
+]);
+
 const destination = process.argv[2];
 const manifestFlag = process.argv.indexOf("--daemon-manifest");
 const daemonManifestPath = manifestFlag < 0 ? undefined : process.argv[manifestFlag + 1];
+const targetFlag = process.argv.indexOf("--target");
+const targetValue = targetFlag < 0 ? undefined : process.argv[targetFlag + 1];
 const platformPackage = process.argv.includes("--platform-package");
-if (!destination || !isAbsolute(destination) || !daemonManifestPath || !isAbsolute(daemonManifestPath)) {
-  throw new Error("Usage: node scripts/build-release.mjs /absolute/output/dir --daemon-manifest /absolute/manifest.json [--platform-package]");
+const skipBuild = process.argv.includes("--skip-build");
+if (
+  !destination ||
+  !isAbsolute(destination) ||
+  !daemonManifestPath ||
+  !isAbsolute(daemonManifestPath) ||
+  (targetFlag >= 0 && !targetValue)
+) {
+  throw new Error(
+    "Usage: node scripts/build-release.mjs /absolute/output/dir --daemon-manifest /absolute/manifest.json [--target <platform>-<arch>] [--platform-package] [--skip-build]",
+  );
+}
+if (targetValue && !SUPPORTED_TARGETS.has(targetValue)) {
+  throw new Error(
+    `Unsupported --target "${targetValue}". Expected one of: ${[...SUPPORTED_TARGETS].join(", ")}`,
+  );
 }
 const existing = await lstat(destination).catch((error) => {
   if (error.code !== "ENOENT") throw error;
@@ -24,23 +49,62 @@ const scriptDir = dirname(fileURLToPath(import.meta.url));
 const pluginRoot = resolve(scriptDir, "..");
 const repoRoot = resolve(pluginRoot, "../..");
 
-execFileSync("npm", ["run", "build"], { cwd: pluginRoot, stdio: "inherit" });
-const { validateBundledDaemonManifest, extractLoopBinaryFromArchive, loopBinaryFilename } = await import("../dist/daemon-manager.js");
-const daemonManifest = validateBundledDaemonManifest(JSON.parse(await readFile(daemonManifestPath, "utf8")));
-if (platformPackage ? daemonManifest.artifacts.length !== 1 : daemonManifest.artifacts.length !== 6) {
-  throw new Error(platformPackage
-    ? "An explicitly scoped platform package must contain exactly one daemon artifact"
-    : "Normal releases must bundle all 6 Loop Daemon platforms; use --platform-package only for a clearly scoped platform artifact");
+if (skipBuild) {
+  const builtManager = join(pluginRoot, "dist", "daemon-manager.js");
+  const stat = await lstat(builtManager).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+    return null;
+  });
+  if (!stat?.isFile()) {
+    throw new Error(`--skip-build requires prebuilt dist output at ${builtManager}`);
+  }
+} else {
+  execFileSync("npm", ["run", "build"], { cwd: pluginRoot, stdio: "inherit" });
 }
+const { validateBundledDaemonManifest, extractLoopBinaryFromArchive, loopBinaryFilename } = await import("../dist/daemon-manager.js");
+const rawManifest = JSON.parse(await readFile(daemonManifestPath, "utf8"));
+const daemonManifest = validateBundledDaemonManifest(rawManifest);
 if (new Set(daemonManifest.artifacts.map(artifact => artifact.version)).size !== 1) {
   throw new Error("A release must use the same Loop Daemon version on every platform");
 }
+
+let selectedArtifacts;
+let isPlatformScoped;
+if (targetValue) {
+  const [targetPlatform, targetArch] = targetValue.split("-");
+  const match = daemonManifest.artifacts.find(
+    (artifact) => artifact.platform === targetPlatform && artifact.arch === targetArch,
+  );
+  if (!match) {
+    throw new Error(`Daemon manifest does not contain target ${targetValue}`);
+  }
+  selectedArtifacts = [match];
+  isPlatformScoped = true;
+} else if (platformPackage) {
+  if (daemonManifest.artifacts.length !== 1) {
+    throw new Error("An explicitly scoped platform package must contain exactly one daemon artifact");
+  }
+  selectedArtifacts = daemonManifest.artifacts;
+  isPlatformScoped = true;
+} else {
+  if (daemonManifest.artifacts.length !== 6) {
+    throw new Error("Normal releases must bundle all 6 Loop Daemon platforms; use --target <platform>-<arch> or --platform-package for a single-platform artifact");
+  }
+  selectedArtifacts = daemonManifest.artifacts;
+  isPlatformScoped = false;
+}
+
+const outputManifest = {
+  ...rawManifest,
+  schemaVersion: daemonManifest.schemaVersion,
+  artifacts: selectedArtifacts,
+};
 
 await mkdir(dirname(destination), { recursive: true });
 const stage = await mkdtemp(join(dirname(destination), ".loop-dsh-stage-"));
 try {
   await mkdir(join(stage, "daemon"));
-  for (const artifact of daemonManifest.artifacts) {
+  for (const artifact of selectedArtifacts) {
     const archivePath = join(dirname(daemonManifestPath), artifact.archive);
     if (!(await lstat(archivePath)).isFile()) throw new Error(`Daemon archive must be a regular file: ${artifact.archive}`);
     const bytes = await readFile(archivePath);
@@ -49,7 +113,7 @@ try {
     extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform));
     await cp(archivePath, join(stage, "daemon", artifact.archive));
   }
-  await writeFile(join(stage, "daemon", "manifest.json"), JSON.stringify(daemonManifest, null, 2) + "\n");
+  await writeFile(join(stage, "daemon", "manifest.json"), JSON.stringify(outputManifest, null, 2) + "\n");
   await cp(join(pluginRoot, "dist"), join(stage, "dist"), { recursive: true });
   await cp(join(pluginRoot, "cordis.patch.yml"), join(stage, "cordis.patch.yml"));
   await cp(join(pluginRoot, "README.md"), join(stage, "README.md"));
@@ -65,9 +129,9 @@ try {
   delete pkg.scripts;
   pkg.loopDaemonBundle = 1;
   pkg.files = ["dist", "daemon", "cordis.patch.yml", "skills/loop-dsh/SKILL.md", "README.md", "LICENSE", "artifact.sha256"];
-  if (platformPackage) {
-    pkg.os = [daemonManifest.artifacts[0].platform];
-    pkg.cpu = [daemonManifest.artifacts[0].arch];
+  if (isPlatformScoped) {
+    pkg.os = [selectedArtifacts[0].platform];
+    pkg.cpu = [selectedArtifacts[0].arch];
   } else {
     delete pkg.os;
     delete pkg.cpu;
