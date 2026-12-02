@@ -22,34 +22,40 @@ const mainIdentity=c=>({workspaceId:c.binding.workspaceId,machineId:c.binding.ma
 const before=await json(configPath);assert.equal(resolve(before.loopConfigDir),join(profile,'loop'));assert.equal(before.autoDownloadBinary,false);assert.ok(!before.loopBinaryPath);
 const report=restart?await json(reportPath):{startedAt:new Date().toISOString(),profile,cdpPort:port,autoDownloadBinary:false,explicitBinaryPath:false,cases:[],browserErrors:[]};
 const safe=e=>String(e).replace(/([?&](?:token|code|state|launchToken|authToken)=)[^&\s]+/gi,'$1[redacted]');
-const desktop=await chromium.connectOverCDP(`http://127.0.0.1:${port}`);let browser;
+const desktop=await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
 try {
  const page=desktop.contexts()[0].pages().find(p=>p.url().startsWith('dsh-app:'));assert.ok(page);
  page.on('pageerror',e=>report.browserErrors.push(safe(e.message)));
- let panel=page.locator('section[aria-label="Loop"]');
- if(!await panel.isVisible()){
-  await page.getByRole('button',{name:'Account menu',exact:true}).click();await page.getByText('Settings',{exact:true}).click();
-  await page.getByText('Loop',{exact:true}).waitFor({timeout:30000});await page.getByText('Loop',{exact:true}).click();
- }
+ const button = name => page.getByRole('button', { name, exact: true });
+ const openSettings = async () => {
+   await button('Account menu').click();
+   await page.getByText('Settings', { exact: true }).click();
+   await button('Loop').click();
+ };
+ const fromPanel = !restart && process.argv.includes('--from-panel');
+ if (fromPanel) await button('Tasks').click();
+ else if (!await page.getByRole('dialog', { name: 'Settings' }).isVisible()) await openSettings();
+ let panel = page.locator('.loop-settings');
  await panel.waitFor();
  if(!restart){
   assert.ok(!before.binding);await assert.rejects(stat(join(profile,'loop/dsh-daemon/bin')),{code:'ENOENT'});await assert.rejects(stat(join(profile,'loop/dsh-daemon/run/daemon.json')),{code:'ENOENT'});
   report.cases.push({name:'fresh-profile-no-daemon-no-installed-cli-no-binary-override',status:'passed'});
   await panel.getByRole('button',{name:'Sign in to Loop',exact:true}).click();
-  const link=panel.getByRole('link',{name:'Continue authorization in browser',exact:true});await link.waitFor({timeout:20000});
-  const url=await link.getAttribute('href');assert.equal(new URL(url).origin,'http://127.0.0.1:33329');await writeFile(join(profile,'authorize-url.txt'),url+'\n',{mode:0o600});
-  // The Desktop action opens the OS browser automatically. Complete the same
-  // transaction in an isolated real Chrome cookie jar so another signed-in
-  // human browser account cannot be confused with this synthetic owner.
-  browser=await chromium.launch({headless:true,channel:'chrome'});const context=await browser.newContext({viewport:{width:1400,height:1000}}),auth=await context.newPage();
-  auth.on('pageerror',e=>report.browserErrors.push(safe(e.message)));
-  await auth.goto(url,{waitUntil:'networkidle'});const account=await json(join(profile,'account.json'));
+  const frame = panel.locator('iframe[title="Sign in to Loop"]');
+  await frame.waitFor();
+  assert.equal(new URL(before.loopServerUrl).hostname, '127.0.0.1');
+  assert.equal(new URL(await frame.getAttribute('src')).origin, new URL(before.loopServerUrl).origin);
+  const auth = frame.contentFrame(), account = await json(join(profile,'account.json'));
   await auth.locator('input[name="email"]').fill(account.email);await auth.locator('input[name="password"]').fill(account.password);await auth.getByRole('button',{name:'Sign in',exact:true}).click();
   const allow=auth.getByRole('button',{name:'Allow connection',exact:true});await allow.waitFor({timeout:20000});
-  const body=await auth.locator('body').innerText();assert.match(body,/Register this machine and connect a standard Loop Agent/);assert.doesNotMatch(body,/Access\s+Read only/);
-  await auth.screenshot({path:join(root,'evidence/desktop-clean-v11-consent.png'),fullPage:true});await allow.click();
-  await auth.getByRole('heading',{name:'Loop connected to DeepSeek Harness',exact:true}).waitFor({timeout:30000});
+  const body=await auth.locator('body').innerText();assert.match(body,/Register this machine and connect a (?:standard )?Loop Agent/);assert.doesNotMatch(body,/Access\s+Read only/);
+  await page.screenshot({path:join(root,'evidence/desktop-clean-v11-consent.png'),fullPage:true});await allow.click();
   report.cases.push({name:'real-desktop-login-and-password-consent-callback',status:'passed'});
+ }
+ if (fromPanel) {
+   await page.locator('iframe[title="Loop · Tasks"]').waitFor({ timeout: 45000 });
+   await openSettings();
+   panel = page.getByRole('dialog', { name: 'Settings' }).locator('.loop-settings');
  }
  await panel.getByText('● Connected',{exact:true}).waitFor({timeout:45000});
  const after=await json(configPath),receipt=await json(join(profile,'loop/dsh-daemon/run/daemon.json'));
@@ -57,7 +63,7 @@ try {
  assert.equal(status.attached,true);assert.ok(status.daemonCapabilities.includes('host-session-admission'));
  const packageRoot=join(profile,'dsh/profiles/desktop/node_modules/@pingkai/loop-dsh');
  const installedManifest=await json(join(packageRoot,'daemon/manifest.json'));assert.equal(installedManifest.artifacts.length,6);
- report.pluginArtifactSha256=createHash('sha256').update(await readFile(join(root,'runtime/v11/pingkai-loop-dsh-2.0.0.tgz'))).digest('hex');
+ report.installedManifestSha256=createHash('sha256').update(await readFile(join(packageRoot,'artifact.sha256'))).digest('hex');
  report.installedPackagePath=packageRoot;
  const fingerprint=/^loop-dsh:[^:]+:([a-f0-9]{64})$/.exec(receipt.owner?.id);assert.ok(fingerprint);
  const binarySha256=createHash('sha256').update(await readFile(join(profile,'loop/dsh-daemon/bin',fingerprint[1],process.platform==='win32'?'loop.exe':'loop'))).digest('hex');
@@ -68,7 +74,26 @@ try {
  const mainAfter=await json(join(root,'runtime/loop-home/dsh-daemon/run/daemon.json'));assert.equal(mainAfter.pid,mainBefore.pid);assert.equal(mainAfter.instanceId,mainBefore.instanceId);assert.deepEqual(mainIdentity(await json(join(root,'runtime/dsh-home/loop-dsh/config-v3.json'))),mainIdentity(mainConfigBefore));
  report.mainInstanceAndBindingPreserved=true;assert.equal(report.browserErrors.length,0);
  await page.screenshot({path:join(root,`evidence/desktop-clean-v11-${restart?'restart':'connected'}.png`)});
+ await button('Close').click();
+ for (const name of ['Tasks', 'Inbox', 'Contacts', 'Projects', 'Workflows', 'Knowledge', 'Drive', 'DataSpaces', 'Experts & Skills', 'Connectors']) {
+   const frame = page.locator(`iframe[title="Loop · ${name}"]`);
+   if (name === 'Tasks') {
+     if (!await frame.isVisible()) await button('Tasks').click();
+   } else {
+     await button('More').click();
+     await page.getByRole('menuitem', { name, exact: true }).click();
+   }
+   const body = frame.contentFrame().locator('body');
+   await body.waitFor();
+   await (await (await frame.elementHandle()).contentFrame()).waitForFunction(
+     expected => location.pathname.startsWith(expected) && document.body.innerText.trim().length > 12 && !/^Loading/i.test(document.body.innerText.trim()),
+     '/w/' + encodeURIComponent(after.binding.workspaceId) + '/'
+   );
+   assert.equal(await body.locator('input[name="password"]').count(), 0);
+   assert.doesNotMatch(await body.innerText(), /sign in to Loop|unable to load|failed to load/i);
+   report.cases.push({ name: `authenticated-panel-${name}`, status: 'passed' });
+ }
  report.status='passed';
 }catch(error){report.status='failed';report.error=safe(error.message);process.exitCode=1;}
-finally{await browser?.close();await desktop.close();report.finishedAt=new Date().toISOString();await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');}
+finally{await desktop.close();report.finishedAt=new Date().toISOString();await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');}
 console.log(JSON.stringify(report,null,2));

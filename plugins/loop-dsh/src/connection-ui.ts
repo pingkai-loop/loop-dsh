@@ -1,3 +1,4 @@
+import { normalizeLoopServerUrl } from "./config.js";
 import type { LoopDshService, LoopDshStatusSnapshot } from "./service.js";
 import type { SessionAssociation, SessionAssociationSelection } from "./local-turn-sync.js";
 
@@ -28,7 +29,7 @@ function parseAssociation(raw: unknown, preview = false): SessionAssociationSele
 /** UI protocol is hosted by DSH's authenticated Connection, never by the daemon control port. */
 export class ConnectionUiController {
   private login: LoginView = { phase: "idle" };
-  private attempt?: { abort: AbortController; ready: Promise<string>; done: Promise<void> };
+  private attempt?: { serverUrl?: string; abort: AbortController; ready: Promise<string>; done: Promise<void> };
   private mutation?: string;
   private closed = false;
 
@@ -40,12 +41,18 @@ export class ConnectionUiController {
 
   private async startLogin(serverUrl?: string): Promise<{ authorizeUrl: string }> {
     if (this.mutation) throw new Error(`Wait for the current ${this.mutation} operation to finish`);
-    if (this.attempt) return { authorizeUrl: await this.attempt.ready };
+    const requestedServer = serverUrl && normalizeLoopServerUrl(serverUrl);
+    if (this.attempt) {
+      if (requestedServer && this.attempt.serverUrl !== requestedServer) {
+        throw new Error("Finish or cancel the current sign-in before changing Loop servers");
+      }
+      return { authorizeUrl: await this.attempt.ready };
+    }
     let resolveReady!: (url: string) => void;
     let rejectReady!: (error: unknown) => void;
     const ready = new Promise<string>((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     void ready.catch(() => {});
-    const attempt = { abort: new AbortController(), ready, done: Promise.resolve() };
+    const attempt = { serverUrl: requestedServer, abort: new AbortController(), ready, done: Promise.resolve() };
     this.attempt = attempt;
     this.login = { phase: "starting" };
     attempt.done = this.service.loginAndBootstrap({
