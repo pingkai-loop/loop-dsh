@@ -23,8 +23,23 @@ const before=await json(configPath);assert.equal(resolve(before.loopConfigDir),j
 const report=restart?await json(reportPath):{startedAt:new Date().toISOString(),profile,cdpPort:port,autoDownloadBinary:false,explicitBinaryPath:false,cases:[],browserErrors:[]};
 const safe=e=>String(e).replace(/([?&](?:token|code|state|launchToken|authToken)=)[^&\s]+/gi,'$1[redacted]');
 const desktop=await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
+const external = await chromium.launchPersistentContext(join(profile, 'test-browser'), { channel: 'chrome' });
 try {
  const page=desktop.contexts()[0].pages().find(p=>p.url().startsWith('dsh-app:'));assert.ok(page);
+ // Capture this test profile's external handoffs. Exercise the targets in our
+ // standalone Chrome profile so the ten-page sweep leaves no personal tabs.
+ await page.evaluate(origin => {
+   const open = window.open.bind(window);
+   window.loopAcceptanceTargets = [];
+   window.open = (url, ...args) => {
+     if (url && new URL(url, location.href).origin === origin) {
+       window.loopAcceptanceTargets.push(String(url));
+       return null;
+     }
+     return open(url, ...args);
+   };
+   window.restoreLoopAcceptanceOpener = () => { window.open = open; };
+ }, new URL(before.loopServerUrl).origin);
  page.on('pageerror',e=>report.browserErrors.push(safe(e.message)));
  const button = name => page.getByRole('button', { name, exact: true });
  const openSettings = async () => {
@@ -41,19 +56,23 @@ try {
   assert.ok(!before.binding);await assert.rejects(stat(join(profile,'loop/dsh-daemon/bin')),{code:'ENOENT'});await assert.rejects(stat(join(profile,'loop/dsh-daemon/run/daemon.json')),{code:'ENOENT'});
   report.cases.push({name:'fresh-profile-no-daemon-no-installed-cli-no-binary-override',status:'passed'});
   await panel.getByRole('button',{name:'Sign in to Loop',exact:true}).click();
-  const frame = panel.locator('iframe[title="Sign in to Loop"]');
-  await frame.waitFor();
+  const link = panel.getByRole('link', { name: 'Open authorization in browser' });
+  const url = await link.getAttribute('href');
   assert.equal(new URL(before.loopServerUrl).hostname, '127.0.0.1');
-  assert.equal(new URL(await frame.getAttribute('src')).origin, new URL(before.loopServerUrl).origin);
-  const auth = frame.contentFrame(), account = await json(join(profile,'account.json'));
+  assert.equal(new URL(url).origin, new URL(before.loopServerUrl).origin);
+  assert.equal(await panel.locator('iframe').count(), 0);
+  assert.equal(await page.evaluate(() => window.loopAcceptanceTargets.at(-1)), url);
+  const auth = await external.newPage();
+  await auth.goto(url);
+  const account = await json(join(profile,'account.json'));
   await auth.locator('input[name="email"]').fill(account.email);await auth.locator('input[name="password"]').fill(account.password);await auth.getByRole('button',{name:'Sign in',exact:true}).click();
   const allow=auth.getByRole('button',{name:'Allow connection',exact:true});await allow.waitFor({timeout:20000});
   const body=await auth.locator('body').innerText();assert.match(body,/Register this machine and connect a (?:standard )?Loop Agent/);assert.doesNotMatch(body,/Access\s+Read only/);
-  await page.screenshot({path:join(root,'evidence/desktop-clean-v11-consent.png'),fullPage:true});await allow.click();
+  await auth.screenshot({path:join(root,'evidence/desktop-clean-v11-consent.png'),fullPage:true});await allow.click();
   report.cases.push({name:'real-desktop-login-and-password-consent-callback',status:'passed'});
  }
  if (fromPanel) {
-   await page.locator('iframe[title="Loop · Tasks"]').waitFor({ timeout: 45000 });
+   await page.getByRole('link', { name: 'Open in browser · Tasks' }).waitFor({ timeout: 45000 });
    await openSettings();
    panel = page.getByRole('dialog', { name: 'Settings' }).locator('.loop-settings');
  }
@@ -76,24 +95,28 @@ try {
  await page.screenshot({path:join(root,`evidence/desktop-clean-v11-${restart?'restart':'connected'}.png`)});
  await button('Close').click();
  for (const name of ['Tasks', 'Inbox', 'Contacts', 'Projects', 'Workflows', 'Knowledge', 'Drive', 'DataSpaces', 'Experts & Skills', 'Connectors']) {
-   const frame = page.locator(`iframe[title="Loop · ${name}"]`);
+   const link = page.getByRole('link', { name: `Open in browser · ${name}` });
    if (name === 'Tasks') {
-     if (!await frame.isVisible()) await button('Tasks').click();
+     if (!await link.isVisible()) await button('Tasks').click();
    } else {
      await button('More').click();
      await page.getByRole('menuitem', { name, exact: true }).click();
    }
-   const body = frame.contentFrame().locator('body');
-   await body.waitFor();
-   await (await (await frame.elementHandle()).contentFrame()).waitForFunction(
-     expected => location.pathname.startsWith(expected) && document.body.innerText.trim().length > 12 && !/^Loading/i.test(document.body.innerText.trim()),
-     '/w/' + encodeURIComponent(after.binding.workspaceId) + '/'
-   );
-   assert.equal(await body.locator('input[name="password"]').count(), 0);
-   assert.doesNotMatch(await body.innerText(), /sign in to Loop|unable to load|failed to load/i);
+   const url = new URL(await link.getAttribute('href'));
+   assert.equal(url.origin, new URL(after.binding.serverUrl).origin);
+   assert.ok(url.pathname.startsWith('/w/' + encodeURIComponent(after.binding.workspaceId) + '/'));
+   assert.equal(await page.locator('.loop-page iframe').count(), 0);
+   const business = await external.newPage();
+   await business.goto(url.href);
+   await business.waitForFunction(() => document.body.innerText.trim().length > 12 && !/^Loading/i.test(document.body.innerText.trim()));
+   assert.equal(await business.locator('input[name="password"]').count(), 0);
+   await business.close();
    report.cases.push({ name: `authenticated-panel-${name}`, status: 'passed' });
  }
  report.status='passed';
 }catch(error){report.status='failed';report.error=safe(error.message);process.exitCode=1;}
-finally{await desktop.close();report.finishedAt=new Date().toISOString();await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');}
+finally{
+ const page = desktop.contexts()[0].pages().find(p => p.url().startsWith('dsh-app:'));
+ await page?.evaluate(() => window.restoreLoopAcceptanceOpener?.()).catch(() => {});
+ await external.close();await desktop.close();report.finishedAt=new Date().toISOString();await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');}
 console.log(JSON.stringify(report,null,2));
