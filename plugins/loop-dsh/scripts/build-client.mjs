@@ -9,8 +9,11 @@ const clientSource = await readFile(new URL("src/client.ts", root), "utf8");
 // One shared pure URL helper is used by the server-side reference codec too.
 // Inline this explicit browser-safe dependency; React remains host-owned.
 const linksSource = await readFile(new URL("src/resource-links.ts", root), "utf8");
+const catalogSource = (await readFile(new URL("src/catalog.ts", root), "utf8"))
+  .replace(/^import \{ loopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "");
 const navigationSource = await readFile(new URL("src/navigation.ts", root), "utf8");
-const source = linksSource + "\n" + navigationSource + "\n" + clientSource
+const source = linksSource + "\n" + catalogSource + "\n" + navigationSource + "\n" + clientSource
+  .replace(/^import \{[\s\S]*?\} from "\.\/catalog\.js";\n/m, "")
   .replace(/^import \{ loopPages, loopPanelId, loopPageUrl, loopPageFrameName \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import type \{ LoopPage \} from "\.\/navigation\.js";\n/m, "")
   .replace(/^import \{ loopReferenceUrl, loopReferenceRule, parseLoopReferenceUrl \} from "\.\/resource-links\.js";\n/m, "")

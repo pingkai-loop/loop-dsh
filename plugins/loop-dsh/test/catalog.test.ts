@@ -30,14 +30,131 @@ test("composer preserves multiple Agent IDs, knowledge references and displayed-
   assert.equal(text[0], "[Loop Agent · 同名](https://loop.example/w/ws/mentions/agent/agent-a)");
   assert.equal(text[1], "[Loop Agent · 同名](https://loop.example/w/ws/mentions/agent/agent-b)");
   const knowledge = createCatalogSource("knowledge", call);
-  for (const query of ["/loo".slice(1), "Loop", "Loop · 项目资料", "项目资料", "loony"]) await knowledge.candidates(session, { query, signal });
-  assert.deepEqual(queries.map(input => (input as { query: string }).query), ["", "", "", "项目资料", "项目资料", "loony"]);
+  assert.equal((await knowledge.candidates(session, { query: "/loo".slice(1), signal }))[0]?.name, "Loop · 项目资料");
+  const warmQueriesAfterFallback = queries.length;
+  assert.equal((await knowledge.candidates(session, { query: "Loop", signal }))[0]?.name, "Loop · 项目资料");
+  assert.equal((await knowledge.candidates(session, { query: "Loop · 项目资料", signal }))[0]?.name, "Loop · 项目资料");
+  assert.equal((await knowledge.candidates(session, { query: "项目资料", signal }))[0]?.name, "Loop · 项目资料");
+  assert.deepEqual(await knowledge.candidates(session, { query: "loony", signal }), []);
   const kb = (await knowledge.candidates(session, { query: "项目", signal }))[0]!;
   const selected = knowledge.onPick({ session, candidate: kb });
   assert.ok("insert" in selected);
   assert.match(await knowledge.codec.serialize(selected.insert.ref, signal), /\/mentions\/kb\/kb-a/);
-  assert.equal(queries.length, 7);
+  assert.equal(queries.length, warmQueriesAfterFallback, "warm complete catalog filters subsequent keystrokes locally without extra RPCs");
   assert.deepEqual(await knowledge.candidates(session, { query: "path", quoted: true, signal }), []);
+  agents.dispose();
+  knowledge.dispose();
+});
+
+test("catalog filtering prioritizes real Loop* names, supports spaceless/acronym queries, and drops server description noise", async () => {
+  const signal = new AbortController().signal;
+  const session = { sessionId: "s1" };
+  const kbPages: Record<string, CatalogPage> = {
+    "": {
+      identity,
+      entries: [
+        { id: "kb-video", name: "产品视频" },
+        { id: "kb-tims", name: "TiMS代码仓" },
+        { id: "kb-loop-mat", name: "loop 材料" },
+        { id: "kb-loop-test", name: "Loop KB test" },
+      ],
+      hasMore: true,
+      nextCursor: "100",
+    },
+    "100": {
+      identity,
+      entries: [{ id: "kb-loop-daily", name: "Loop Daily Progress" }],
+      hasMore: false,
+    },
+  };
+  let kbRpcCalls = 0;
+  const kbSource = createCatalogSource("knowledge", async <T>(_endpoint: string, payload?: object) => {
+    kbRpcCalls++;
+    const cursor = (payload as { cursor?: string }).cursor ?? "";
+    return (kbPages[cursor] ?? { identity, entries: [], hasMore: false }) as T;
+  });
+  kbSource.warm?.(session);
+  // Wait for background warm to drain both pages.
+  for (let i = 0; i < 20 && kbRpcCalls < 2; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(kbRpcCalls, 2);
+
+  // `/loop` must filter to actual Loop* KBs rather than dumping `产品视频` / `TiMS代码仓`.
+  const loopKbs = await kbSource.candidates(session, { query: "loop", signal });
+  assert.deepEqual(loopKbs.map(item => item.name), [
+    "Loop · loop 材料",
+    "Loop · Loop KB test",
+    "Loop · Loop Daily Progress",
+  ]);
+  // Spaceless mixed-script & ASCII queries (`/loop材料`, `/kbtest`) and word-start acronyms (`/lkt`, `/ldp`) match locally.
+  assert.deepEqual((await kbSource.candidates(session, { query: "loop材料", signal })).map(x => x.name), ["Loop · loop 材料"]);
+  assert.deepEqual((await kbSource.candidates(session, { query: "kbtest", signal })).map(x => x.name), ["Loop · Loop KB test"]);
+  assert.deepEqual((await kbSource.candidates(session, { query: "lkt", signal })).map(x => x.name), ["Loop · Loop KB test"]);
+  assert.deepEqual((await kbSource.candidates(session, { query: "ldp", signal })).map(x => x.name), ["Loop · Loop Daily Progress"]);
+  assert.equal(kbRpcCalls, 2, "all `/` keystrokes after warm run in memory with zero network calls");
+  kbSource.dispose();
+
+  // Large truncated agent catalog: strip description/creator noise, paginate noisy server queries, and split camelCase fallbacks.
+  const agentQueries: Array<{ query: string; cursor?: string }> = [];
+  const agentSource = createCatalogSource("agents", async <T>(_endpoint: string, payload?: object) => {
+    const input = payload as { query: string; cursor?: string };
+    agentQueries.push({ query: input.query, cursor: input.cursor });
+    if (input.query === "") {
+      return { identity, entries: [{ id: "agt-cloud", name: "Cloud_Region_SA" }], hasMore: true, nextCursor: "100" } as T;
+    }
+    if (input.query === "dsh") {
+      return {
+        identity,
+        entries: [
+          { id: "agt-cmd", name: "Commander_Agent", description: " collaborates with dsh runtime" },
+          { id: "agt-dsh", name: "DSH Assistant", description: "Super agent" },
+          { id: "agt-l7", name: "loop-7", description: "dsh helper" },
+        ],
+        hasMore: false,
+      } as T;
+    }
+    if (input.query === "test" && !input.cursor) {
+      return {
+        identity,
+        entries: [
+          { id: "agt-noise-1", name: "alphact-researcher", description: "runs unit test suites" },
+          { id: "agt-noise-2", name: "alphact-senior", description: "writes test plans" },
+          { id: "agt-xiang", name: "assistant_xiang_test", description: "helper" },
+        ],
+        hasMore: true,
+        nextCursor: "100",
+      } as T;
+    }
+    if (input.query === "test" && input.cursor === "100") {
+      return {
+        identity,
+        entries: [
+          { id: "agt-prefix", name: "test-runner", description: "runner" },
+          { id: "agt-review", name: "代码评审智能体-test", description: "reviewer" },
+        ],
+        hasMore: false,
+      } as T;
+    }
+    if (input.query === "DSHAssistant") {
+      return { identity, entries: [], hasMore: false } as T;
+    }
+    if (input.query === "Assistant") {
+      return { identity, entries: [{ id: "agt-dsh", name: "DSH Assistant" }], hasMore: false } as T;
+    }
+    return { identity, entries: [], hasMore: false } as T;
+  });
+
+  await agentSource.candidates(session, { query: "", signal });
+  // `@dsh` ranks `DSH Assistant` #1 and drops `Commander_Agent` / `loop-7` description noise.
+  assert.deepEqual((await agentSource.candidates(session, { query: "dsh", signal })).map(x => x.name), ["Loop · DSH Assistant"]);
+  // `@test` drains page 2, drops `alphact-*` description noise, and ranks prefix `test-runner` ahead of suffix matches.
+  assert.deepEqual((await agentSource.candidates(session, { query: "test", signal })).map(x => x.name), [
+    "Loop · test-runner",
+    "Loop · 代码评审智能体-test",
+    "Loop · assistant_xiang_test",
+  ]);
+  // `@DSHAssistant` splits camelCase to query `"Assistant"` on backend and matches `"DSH Assistant"` via compact exact match.
+  assert.deepEqual((await agentSource.candidates(session, { query: "DSHAssistant", signal })).map(x => x.name), ["Loop · DSH Assistant"]);
+  agentSource.dispose();
 });
 
 test("large catalogs expose bounded search results with an actionable narrowing hint", async () => {
