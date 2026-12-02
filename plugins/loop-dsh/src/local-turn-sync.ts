@@ -448,9 +448,17 @@ export class LocalTurnSyncClient {
     if (!isLocalSourceSession(owner.agentId, sessionId, bindings, this.getSessionContext?.(sessionId))) return true;
     const binding = bindings.find(item => item.agentId === owner.agentId);
     // Wait for the ordinary first-message receipt. Never create a conversation
-    // for a title, nor rename an associated Task/Project or an inbound thread.
+    // for a title, nor rename an associated Task/Project or a Loop-originated
+    // inbound thread/DM/channel (whose opening marker starts with "loop:").
     if (!binding?.scopeId) return false;
-    if (!binding.conversationOpeningId || binding.syncMode === "local_only") return true;
+    if (
+      !binding.conversationOpeningId ||
+      binding.conversationOpeningId.startsWith("loop:") ||
+      binding.syncMode === "local_only" ||
+      (binding.syncServerUrl && binding.syncServerUrl !== owner.serverUrl) ||
+      (binding.syncWorkspaceId && binding.syncWorkspaceId !== owner.workspaceId) ||
+      (binding.syncOwnerMemberId && binding.syncOwnerMemberId !== owner.ownerMemberId)
+    ) return true;
     const receipt = await this.requireReceipt();
     if (!current()) return true;
     const response = await this.fetchImpl(`${receipt.baseUrl}/api/local/v1/runtimes/deepseek-harness/sessions/title`, {

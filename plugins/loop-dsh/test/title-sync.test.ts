@@ -40,6 +40,37 @@ test("late title events coalesce without sending a turn, retain scope ID and hon
     configStore.update(c => ({ ...c, sessionSyncModes: {} }));
     binding = { ...binding, loopScopeKey: "native-inbound", conversationOpeningId: undefined };
     title("Inbound", 14); await wait(25); assert.equal(sent.length,2);
+    for (const [idx, openingId] of ["loop:root-msg-1", "loop:", "loop:channel:chn_dsh6"].entries()) {
+      binding = {
+        agentId: "agent",
+        dshSessionId: "local",
+        loopScopeKey: "sk1:YWdlbnQ::bG9jYWw:aG9zdA",
+        syncMode: "synced",
+        updatedAt: "",
+        scopeId: "scope-" + idx,
+        conversationOpeningId: openingId,
+      };
+      title("Loop-originated " + idx, 15 + idx);
+      await wait(25);
+      assert.equal(sent.length, 2, `Loop-originated ${openingId} must not POST /sessions/title`);
+      assert.equal(client.lastSyncError, undefined);
+    }
+    binding = {
+      agentId: "agent",
+      dshSessionId: "local",
+      loopScopeKey: "agent:host-session:local",
+      syncMode: "synced",
+      syncServerUrl: "https://other.loop.example",
+      syncWorkspaceId: "ws",
+      syncOwnerMemberId: "owner",
+      updatedAt: "",
+      scopeId: "thread-other-server",
+      conversationOpeningId: "opening-other",
+    };
+    title("Other server", 20);
+    await wait(25);
+    assert.equal(sent.length, 2, "sessions bound to another server must not POST /sessions/title");
+    assert.equal(client.lastSyncError, undefined);
   } finally { release?.(); dispose(); rmSync(root,{ recursive:true,force:true }); }
 });
 
