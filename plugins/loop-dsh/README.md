@@ -2,11 +2,13 @@
 
 Connect DeepSeek Harness (DSH) to Loop through the native Machine → Loop Daemon → attached Runtime → Agent path.
 
+**Requirements**: DeepSeek Harness **`>=0.2.3-alpha.3`** and Node.js **`^24.22.3 || >=26.13.1`**.
+
 - **OAuth 2.1 + PKCE Bootstrap** (`/api/v1/auth/oauth/{register,authorize,token,bootstrap/context,bootstrap}`)
-- **Shared Loop Daemon**: reuse a compatible live Desktop/CLI daemon from `~/.loop/run/daemon.json`. A normal release includes the platform headless executable, verifies its SHA-256 and atomically installs it into `~/.loop/bin`; no separate daemon download, compiler or Node native addon is needed.
-- **Attached `deepseek-harness` Runtime Bridge** (`ws://127.0.0.1:<port>/api/internal/runtimes/deepseek-harness/attach` with `X-Loop-Control-Token`)
+- **Shared Loop Daemon**: reuse a compatible live Desktop/CLI daemon from `~/.loop/run/daemon.json`. A normal release includes the platform headless executable (`.tar.zst`), verifies its SHA-256 and atomically installs it into `~/.loop/bin`; no separate daemon download, compiler or Node native addon is needed.
+- **Attached `deepseek-harness` Runtime Bridge** (pure HTTP/SSE via `http://127.0.0.1:<port>/api/local/v1/runtimes/deepseek-harness/attachments` with `X-Loop-Control-Token`)
 - **Native Loop tools**: local DSH root sessions obtain scoped Exec/MCP capabilities through daemon admission; subagents inherit their parent's authority. Loop owns business authorization and Agent attribution.
-- **Bidirectional Session Sync** (`POST /api/internal/runtimes/deepseek-harness/{bindings,local-turns}` with `synced` / `local_only` session controls and echo suppression)
+- **Bidirectional Session Sync** (`POST /api/local/v1/runtimes/deepseek-harness/{bindings,local-turns}` with `synced` / `local_only` session controls, incoming channel/thread/DM workspace mapping, and echo suppression)
 
 Open **Settings → Loop**, select the Loop server and sign in. The panel shows the current workspace, Agent, connection and sync state, with reconnect, disconnect, upgrade and workspace navigation. Use the same DSH home for CLI operations: `loop-dsh status --dsh-home /absolute/dsh-home`.
 

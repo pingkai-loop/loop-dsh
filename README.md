@@ -2,6 +2,12 @@
 
 `@pingkai/loop-dsh` integrates DeepSeek Harness (DSH) natively into Loop's unified **Machine + `loop daemon` + Attached `deepseek-harness` Runtime + Standard `Agent`** architecture.
 
+## Requirements
+
+- **DeepSeek Harness (DSH)**: **`0.2.3-alpha.3` or newer** (`engines.dsh: ">=0.2.3-alpha.3"`, `@deepseek-ai/dsh-mcp-client: "0.2.3-alpha.3"`). Earlier versions (such as `0.2.3-alpha.2` or `0.2.2-*`) must be upgraded before installing `@pingkai/loop-dsh@2.x`.
+- **Node.js**: `^24.22.3 || >=26.13.1`.
+- **Loop Server**: Loop `main` with `/api/local/v1` daemon support and external OAuth/embedded-page fixes (for incoming direct channel `@mention` mapping and machine binding deduplication, deploy Loop server including PR #6533 or newer).
+
 ## End-to-End Flow
 
 1. **Install Plugin**: In DSH Desktop, open **Plugins → Add plugin**, enter the absolute path to `loop-dsh.tgz`, then install and enable it. Desktop manages its own profile. Web/headless users can run `dsh plugin --profile <profile-name> add /absolute/loop-dsh.tgz`. Pure JavaScript/TypeScript package with zero native C/C++ addons.
@@ -16,7 +22,7 @@
 5. **Attach `deepseek-harness` Runtime & Bidirectional Session Sync**:
    - Attaches over pure HTTP/SSE to `http://127.0.0.1:<port>/api/local/v1/runtimes/deepseek-harness/attachments` using `X-Loop-Control-Token` so Loop dispatches agent turns directly into live DSH sessions with `LOOP_EXEC_*` and Loop MCP injected;
    - Admits host-created root sessions through the native daemon before first-turn tool capture, preserving their chosen model and cwd. Subagents inherit scoped parent tools; business permissions and actor attribution stay Loop-owned.
-   - Syncs local DSH user/assistant turns to `/api/local/v1/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates) and per-session `synced` / `local_only` mode controls.
+   - Syncs local DSH user/assistant turns to `/api/local/v1/runtimes/deepseek-harness/local-turns` with Origin Fencing (preventing self-echo wakes while still waking `@`-mentioned teammates), maps incoming Loop channels (direct `@mention`), threads, and DMs into matching DSH workspaces via `host.conversation.resolve`, and provides per-session `synced` / `local_only` mode controls.
 
 ## CLI Usage
 
@@ -45,7 +51,7 @@ npm run check
 npm test
 ```
 
-When `/tmp/loop-headless` (or `LOOP_HEADLESS_BIN`) is present, `npm test` also exercises a real daemon with simulated OAuth/server/host components. It covers binary provisioning, startup, WebSocket attachment and binding/sync mechanics; it is not a real DSH/model end-to-end result. Separate executable runners verify real daemon protocol, real-model business effects, Web and Desktop journeys; see [the acceptance matrix](docs/testing/daemon-runtime-acceptance.md).
+When `/tmp/loop-headless` (or `LOOP_HEADLESS_BIN`) is present, `npm test` also exercises a real daemon with simulated OAuth/server/host components. It covers binary provisioning, startup, HTTP/SSE attachment and binding/sync mechanics; it is not a real DSH/model end-to-end result. Separate executable runners verify real daemon protocol, real-model business effects, Web and Desktop journeys; see [the acceptance matrix](docs/testing/daemon-runtime-acceptance.md).
 
 ## Architecture & Specifications
 

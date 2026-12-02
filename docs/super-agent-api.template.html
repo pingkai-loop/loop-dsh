@@ -367,7 +367,7 @@ try {
     "session.event", "session.status", "subagent.lifecycle", "host.conversation.resolve"
   ]
 }</code></pre>
-<p><code>ownerMemberId</code> 来自 OAuth bootstrap 的绑定结果，用于固定同步来源的归属者，不能由模型选择或用于冒名。支持双向工作区映射的宿主声明 <code>host.conversation.resolve</code>：Daemon 以 <code>host.rpc</code> 封装 JSON-RPC <code>conversation.resolve</code>，传 serverUrl、workspaceId、agentId、ownerMemberId、scopeId、dshSessionId 及可选 channelId、channelName、title；宿主通过公开接口准备空会话，回传 <code>{dshSessionId,cwd,hostWorkspaceId?,hostWorkspaceName?}</code>。该交换不执行模型、不传正文或凭据，随后继续原有 session/open 和投递流程。</p>
+<p><code>ownerMemberId</code> 来自 OAuth bootstrap 的绑定结果，用于固定同步来源的归属者，不能由模型选择或用于冒名。支持双向工作区映射的宿主声明 <code>host.conversation.resolve</code>：当 Loop 向未映射的频道（主消息流直接 <code>@</code>）、频道话题或私聊投递时，Daemon 以 <code>host.rpc</code> 封装 JSON-RPC <code>conversation.resolve</code>，传 serverUrl、workspaceId、agentId、ownerMemberId、scopeId、dshSessionId 及可选 channelId、channelName、title（频道直 <code>@</code> 默认标题为 <code>#&lt;channelName&gt;</code>）；宿主通过公开接口准备空会话，回传 <code>{dshSessionId,cwd,hostWorkspaceId?,hostWorkspaceName?}</code>。该交换不执行模型、不传正文或凭据，随后继续原有 session/open 和投递流程；显式 <code>follow_replies</code> 仍只允许精确话题、Task 或 DM。</p>
 <pre><code>{
   "type": "session.rpc",
   "streamId": "stream_example",

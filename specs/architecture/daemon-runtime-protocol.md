@@ -222,17 +222,23 @@ without the primary `conversation`.
 
 ### Incoming destination
 
-The host may advertise `host.conversation.resolve`. For an unmapped thread/DM,
-the daemon calls native Agent `/resolve-channel` with
+The host may advertise `host.conversation.resolve`. For an unmapped channel (direct
+`@mention`), thread, or DM, the daemon calls native Agent `/resolve-channel` with
 `{purpose:"host_conversation",scopeId,expectedOwnerMemberId}`. The server returns
-`{scopeId,scopeType,target,ownerMemberId,rootMessageId?,channelId?,channelName?,title?}`; hidden
-standalone carriers have no `channelId` in this projection.
+`{scopeId,scopeType,target,ownerMemberId,rootMessageId?,channelId?,channelName?,title?}`;
+for direct channel scopes without a root message, `title` falls back to
+`#<channelName>`, while hidden standalone carriers have no `channelId` in this
+projection.
 
 The existing opening marker retains `loop:<rootMessageId>` for a server-created
-thread. Its opener lives on the parent and is delivered with child sequence
-zero. Only that exact server-confirmed opening ID may enter at watermark zero;
-ordinary replies remain after the watermark and explicit `follow_replies`
-subscriptions retain their original semantics. No message body is fabricated.
+thread and `loop:channel:<scopeId>` for a Loop-mapped channel conversation. A
+thread's opener lives on the parent and is delivered with child sequence zero;
+only that exact server-confirmed opening ID may enter at watermark zero, while
+channel messages enter at sequence `>= 1`. Exact `scopeId`-based
+`purpose:"source_reply"` revalidation authorizes mapped channels through live
+Super Agent and owner location resolution; target-based `follow_replies`
+subscriptions remain strictly limited to `thread`, `task`, or `dm` targets and
+retain their original watermark semantics. No message body is fabricated.
 
 Over the authenticated attachment, `host.rpc` carries a JSON-RPC envelope with
 method `conversation.resolve`, a unique ID, and parameters
