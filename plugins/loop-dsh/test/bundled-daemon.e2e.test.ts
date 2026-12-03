@@ -8,10 +8,64 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { ConfigStore, DaemonManager, loopBinaryFilename, sanitizeDaemonEnv } from "../src/index.js";
-import { buildTarGz } from "./helpers/tar.js";
+import { ConfigStore, DaemonManager, DaemonUpgradeRequired, loopBinaryFilename, sanitizeDaemonEnv } from "../src/index.js";
+import { buildTarGz, buildTarZst } from "./helpers/tar.js";
 
 const binary = process.env.LOOP_HEADLESS_BIN ?? "/tmp/loop-headless";
+
+test("in-place upgrade retires only a verified idle private daemon and concurrent hosts converge", {
+  skip: !existsSync(binary) ? `Compiled headless binary not found: ${binary}` : false,
+}, async () => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-upgrade-"));
+  const store = new ConfigStore(join(root, "profile with spaces"));
+  const profileId = store.machineProfileId(store.read());
+  const dir = join(root, "package", "daemon");
+  mkdirSync(dir, { recursive: true });
+  const entries = [{ name: loopBinaryFilename(), content: readFileSync(binary) }];
+  const install = (version: string, bytes: Buffer) => {
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    writeFileSync(join(dir, "loop.tar.zst"), bytes);
+    writeFileSync(join(dir, "manifest.json"), JSON.stringify({ schemaVersion: 1, artifacts: [{
+      platform: process.platform, arch: process.arch, version, archive: "loop.tar.zst", sha256,
+    }] }));
+    return `loop-dsh:${version}:${sha256}`;
+  };
+  const options = { configStore: store, bundledDaemonDir: dir };
+  const previous = new DaemonManager(options), a = new DaemonManager(options), b = new DaemonManager(options);
+  try {
+    install("2.1.7", buildTarZst(entries));
+    const old = await previous.ensureDaemonRunning();
+    const next = buildTarZst([{ ...entries[0]!, mode: 0o700 }]);
+    const expectedOwner = install("2.1.8", next);
+    await assert.rejects(a.inspectRunningDaemon(), DaemonUpgradeRequired);
+    const preserved = () => process.kill(old.receipt.pid, 0);
+    preserved();
+    const guarded = (patch: Record<string, unknown>) => new DaemonManager({ ...options, fetchImpl: async (input, init) => {
+      const res = await fetch(input, init);
+      return Response.json({ ...await res.json(), ...patch });
+    } });
+    await assert.rejects(guarded({ pid: process.pid }).ensureDaemonRunning(), /identity/);
+    await assert.rejects(guarded({ attached: true }).upgradeDaemon(), DaemonUpgradeRequired);
+    await assert.rejects(guarded({ activeStreams: 1 }).ensureDaemonRunning(), DaemonUpgradeRequired);
+    writeFileSync(join(dir, "loop.tar.zst"), "broken update");
+    await assert.rejects(a.upgradeDaemon(), /SHA-256 mismatch/);
+    preserved();
+    writeFileSync(join(dir, "loop.tar.zst"), next);
+    const [started, upgraded] = await Promise.all([a.ensureDaemonRunning(), b.upgradeDaemon()]);
+    assert.equal(upgraded.ok, true);
+    assert.equal(started.receipt.ownerId, expectedOwner);
+    assert.equal((await b.inspectRunningDaemon())?.receipt.instanceId, started.receipt.instanceId);
+    assert.notEqual(started.receipt.pid, old.receipt.pid);
+    assert.throws(preserved, /ESRCH/);
+    assert.equal(store.machineProfileId(store.read()), profileId);
+    install("2.1.7", next);
+    await assert.rejects(previous.ensureDaemonRunning(), /different plugin daemon/);
+    process.kill(started.receipt.pid, 0);
+  } finally {
+    await Promise.all([previous.stopOwnedDaemon(), a.stopOwnedDaemon(), b.stopOwnedDaemon()]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test("packaged real Daemon starts from an empty home without binary PATH or downloads and is reused", {
   skip: !existsSync(binary) ? `Compiled headless binary not found: ${binary}` : false,

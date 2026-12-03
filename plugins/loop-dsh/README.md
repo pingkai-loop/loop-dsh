@@ -14,6 +14,6 @@ Open **Settings → Loop**, select the Loop server and sign in. The panel shows 
 
 The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows). Universal releases include all six supported OS/CPU targets. A platform archive includes the daemon for that target.
 
-Update the plugin to install a new daemon bundle. If different bundles are active in the same DSH profile, align the plugin versions and restart the computer. Older shared-profile installs require one new sign-in.
+Install the update directly in Settings → Plugins. When the updated plugin loads, it automatically replaces an idle older private daemon and reconnects using the saved Machine. If another DSH host still uses that profile, close it after its work finishes. The connected profile retries automatically. You can also select **Upgrade Loop Daemon** in Settings → Loop or run `loop-dsh upgrade`.
 
 OAuth tokens only authorize login/bootstrap. Workspace, message, task, knowledge and MCP operations run through Loop Daemon under the Agent's own identity. `local_only` prevents local transcript upload; disconnect disables this plugin's attachment without deleting shared Machine credentials or stopping the shared daemon. A queued sync receipt does not prove server delivery.

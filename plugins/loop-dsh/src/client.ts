@@ -34,7 +34,8 @@ export const en = {
   serverUnknown: "Local runtime attached; Loop server connection is not confirmed",
   openWorkspace: "Open Loop workspace",
   openingResource: "Opening Loop resource…", resourceUnavailable: "Could not open this Loop resource.",
-  upgrade: "Upgrade Loop Daemon", upgradeHelp: "Activate the daemon packaged with this plugin, then reconnect.",
+  upgrade: "Upgrade Loop Daemon", upgradePending: "Waiting for daemon update",
+  upgradeHelp: "If another DSH host uses this profile, finish its work and close it. Loop will reconnect after the update.",
   cancelled: "Sign-in cancelled", error: "Connection failed", workspace: "Workspace", agent: "Agent", machine: "Machine", superAgent: "Super Agent", untitledSession: "New session",
   sync: "New sessions sync to Loop. Sessions set to local only: {count}.",
   inactive: "Synchronization is paused while disconnected.",
@@ -74,7 +75,8 @@ export const zh: Record<keyof typeof en, string> = {
   serverUnknown: "正在确认连接状态",
   openWorkspace: "打开 Loop 工作区",
   openingResource: "正在打开 Loop 资源…", resourceUnavailable: "无法打开此 Loop 资源。",
-  upgrade: "更新连接组件", upgradeHelp: "本机连接组件需要更新，完成后会自动重连。更新期间 Loop 连接会短暂中断。",
+  upgrade: "更新连接组件", upgradePending: "等待更新连接组件",
+  upgradeHelp: "如果其他 DSH 实例正在使用同一份配置，请等任务完成后关闭那些实例。更新完成后，Loop 会自动重连。",
   cancelled: "已取消登录", error: "连接失败", workspace: "工作区", agent: "Agent", machine: "设备", superAgent: "超级智能体", untitledSession: "新会话",
   sync: "新会话默认同步到 Loop。已设置为仅本地的会话：{count}。",
   inactive: "断开连接期间暂停同步。",
@@ -211,6 +213,7 @@ export function connectionPresentation(view?: ConnectionView): { label: LocaleKe
   if (!view) return { label: "loading", connected: false };
   const { status, login } = view;
   if (["starting", "authorizing", "connecting"].includes(login.phase)) return { label: login.phase as LocaleKey, connected: false };
+  if (status.daemonUpgradeRequired) return { label: "upgradePending", connected: false };
   const attached = status.config.enabled !== false && status.bridgeConnected && status.bridgeStatus?.attached;
   if (attached) {
     const server = status.bridgeStatus?.serverConnection;
@@ -366,7 +369,7 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
   const binding = status?.config.binding;
   const needsLogin = !binding || status?.config.enabled === false || label === "serverRevoked";
   const statusTone = connected ? "good" : visibleError || label === "serverRevoked" ? "bad" : binding || pendingLogin ? "waiting" : "neutral";
-  const showServerForm = !pendingLogin && (needsLogin || editingServer || (pageEntry && !connected));
+  const showServerForm = !pendingLogin && (needsLogin || editingServer || (pageEntry && !connected && !status?.daemonUpgradeRequired));
   const workspaceUrl = binding ? `${binding.serverUrl.replace(/\/+$/, "")}/w/${encodeURIComponent(binding.workspaceId)}` : undefined;
   return h("section", { "aria-label": t("title"), className: "loop-settings" },
     h("style", null, loopUiStyles),

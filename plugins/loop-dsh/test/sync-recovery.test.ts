@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigStore } from "../src/config.js";
 import { LocalTurnSyncClient } from "../src/local-turn-sync.js";
-import { DaemonDrainingError, type DaemonReceipt } from "../src/daemon-manager.js";
+import { DaemonDrainingError, DaemonUpgradeRequired, type DaemonReceipt } from "../src/daemon-manager.js";
 
 const receipt: DaemonReceipt = { schemaVersion: 1, desktopApiVersion: 2, instanceId: "test", pid: process.pid, baseUrl: "http://127.0.0.1:12345", controlToken: "test" };
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-for (const outage of ["http", "live-unavailable", "absent"] as const) {
+for (const outage of ["http", "live-unavailable", "upgrade", "absent"] as const) {
 test(`a prolonged ${outage} daemon outage retains input order and message IDs, exposes waiting state, and recovers`, async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-sync-recovery-"));
   const configStore = new ConfigStore(root);
@@ -22,6 +22,7 @@ test(`a prolonged ${outage} daemon outage retains input order and message IDs, e
   const client = new LocalTurnSyncClient({ configStore, resolveReceipt: () => {
     discoveryAttempts++;
     if (unavailable && outage === "live-unavailable") throw new DaemonDrainingError(receipt);
+    if (unavailable && outage === "upgrade") throw new DaemonUpgradeRequired(receipt, "a".repeat(64));
     if (unavailable && outage === "absent") return null;
     return receipt;
   }, retryDelaysMs: [2], onError: error => errors.push(error), fetchImpl: async (_url, options) => {

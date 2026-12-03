@@ -36,6 +36,10 @@ test("connection UI distinguishes local attachment from the selected server's re
   view.status.bridgeStatus!.serverConnection = { serverUrl: "https://loop.example/prefix", workspaceId: "other-workspace", state: "connected" };
   assert.equal(connectionPresentation(view).label, "serverUnknown");
   view.status.bridgeConnected = false; assert.equal(connectionPresentation(view).label, "daemonReady");
+  view.status.daemonUpgradeRequired = true;
+  assert.deepEqual(connectionPresentation(view), { connected: false, label: "upgradePending" });
+  assert.ok(en.upgradePending && zh.upgradePending);
+  delete view.status.daemonUpgradeRequired;
   view.status.config.enabled = false; assert.equal(connectionPresentation(view).label, "disconnected");
 });
 

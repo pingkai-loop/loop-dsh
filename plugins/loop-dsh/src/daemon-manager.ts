@@ -8,6 +8,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   unlinkSync,
   unwatchFile,
@@ -43,6 +44,7 @@ export interface DaemonReceipt {
   baseUrl: string;
   controlToken: string;
   ownerId?: string;
+  processStartedAt?: string;
 }
 
 export interface HostRuntimeBridgeStatus {
@@ -74,6 +76,14 @@ export class DaemonDrainingError extends Error {
   constructor(readonly receipt: DaemonReceipt) {
     super("Loop Daemon is temporarily unavailable or finishing shutdown; waiting for an available instance");
     this.name = "DaemonDrainingError";
+  }
+}
+
+export class DaemonUpgradeRequired extends DaemonCompatibilityError {
+  constructor(receipt: DaemonReceipt, readonly previousChecksum: string) {
+    super(receipt);
+    this.name = "DaemonUpgradeRequired";
+    this.message = "An older Loop for DSH daemon is running. Close other DSH hosts using this profile to let the plugin update it.";
   }
 }
 
@@ -169,7 +179,7 @@ export function readDaemonReceipt(configDir: string): DaemonReceipt | null {
     if (!baseUrlRaw || !controlToken || !instanceId || !Number.isInteger(pid) || pid <= 0 || schemaVersion !== 1 || desktopApiVersion !== 2) {
       return null;
     }
-    const owner = raw.owner as { kind?: string; id?: string; pid?: number } | undefined;
+    const owner = raw.owner as { kind?: string; id?: string; pid?: number; processStartedAt?: string } | undefined;
     return {
       schemaVersion,
       desktopApiVersion,
@@ -177,12 +187,45 @@ export function readDaemonReceipt(configDir: string): DaemonReceipt | null {
       pid,
       ...(owner?.kind === "cli" && owner.pid === pid && typeof owner.id === "string"
         ? { ownerId: owner.id } : {}),
+      ...(typeof raw.processStartedAt === "string" && raw.processStartedAt === owner?.processStartedAt
+        ? { processStartedAt: raw.processStartedAt } : {}),
       baseUrl: normalizeDaemonBaseUrl(baseUrlRaw),
       controlToken,
     };
   } catch {
     return null;
   }
+}
+
+// Old packages have no shutdown RPC for CLI owners. Verify the private executable
+// and its exact launch arguments before contacting a previous bundle.
+async function matchesPluginProcess(configDir: string, receipt: DaemonReceipt, checksum: string): Promise<boolean> {
+  if (!receipt.processStartedAt || !Number.isFinite(Date.parse(receipt.processStartedAt)) || receipt.pid === process.pid) return false;
+  const path = join(resolve(configDir), "bin", checksum, loopBinaryFilename());
+  const args = `daemon --owner-kind cli --owner-id ${receipt.ownerId}`;
+  try {
+    if (!lstatSync(path).isFile() || !lstatSync(dirname(path)).isDirectory() ||
+        !lstatSync(join(configDir, "bin")).isDirectory()) return false;
+    if (process.platform === "linux") {
+      const proc = `/proc/${receipt.pid}`;
+      return realpathSync(proc + "/exe") === realpathSync(path) &&
+        readFileSync(proc + "/cmdline", "utf8") === [path, ...args.split(" "), ""].join("\0");
+    }
+    if (process.platform === "darwin") {
+      const { stdout } = await execFileAsync("/bin/ps", ["-ww", "-p", String(receipt.pid), "-o", "command="], { timeout: 3000 });
+      return stdout.trim() === `${path} ${args}`;
+    }
+    if (process.platform === "win32") {
+      const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const { stdout } = await execFileAsync(powershell, ["-NoProfile", "-NonInteractive", "-Command",
+        `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter 'ProcessId=${receipt.pid}' | Select-Object ExecutablePath,CommandLine | ConvertTo-Json -Compress`,
+      ], { timeout: 5000, windowsHide: true });
+      const info = JSON.parse(stdout);
+      return info.ExecutablePath?.toLowerCase() === path.toLowerCase() &&
+        [`${path} ${args}`, `"${path}" ${args}`].includes(info.CommandLine);
+    }
+  } catch { /* An exited or unverifiable process cannot be signalled. */ }
+  return false;
 }
 
 export async function probeDaemonStatus(
@@ -608,7 +651,11 @@ export class DaemonManager {
     if (receipt.ownerId !== this.bundleOwnerId()) {
       if (!isReceiptProcessAlive(receipt)) return null;
       if (receipt.ownerId?.startsWith("loop-dsh:")) {
-        throw new Error("A different plugin daemon is active. Update all DSH hosts using this profile, then restart the computer to activate the new bundle.");
+        const previous = /^loop-dsh:([^:]+):([0-9a-f]{64})$/.exec(receipt.ownerId);
+        if (previous && compareDaemonVersions(previous[1]!, this.bundleArtifact().version) === -1) {
+          throw new DaemonUpgradeRequired(receipt, previous[2]!);
+        }
+        throw new Error("A different plugin daemon is active. Update this DSH host to the same plugin package as the other hosts using this profile.");
       }
       throw new Error("Another process owns the private DSH daemon directory. Select an unused private directory in loop-dsh configure.");
     }
@@ -668,7 +715,12 @@ export class DaemonManager {
     const operation = this.guardOperation(config, options);
     try {
       operation.assertCurrent();
-      const existing = await this.waitForAvailableDaemon(config, operation);
+      let prepared: string | undefined;
+      const prepare = async () => {
+        prepared ??= await this.ensureBinary(config, artifactHint, operation);
+        return prepared;
+      };
+      const existing = await this.waitForAvailableDaemon(config, operation, prepare);
       operation.assertCurrent();
       if (existing) {
         return {
@@ -678,8 +730,9 @@ export class DaemonManager {
         };
       }
 
-      const binaryPath = await this.ensureBinary(config, artifactHint, operation);
+      const binaryPath = await prepare();
       operation.assertCurrent();
+      if (binaryPath !== this.bundledBinaryPath()) throw new Error("Loop for DSH changed during startup. Retry with the current plugin.");
       const configDir = this.resolveConfigDir(config);
       mkdirSync(configDir, { recursive: true, mode: 0o700 });
       const childEnv = sanitizeDaemonEnv(this.env, configDir);
@@ -729,7 +782,50 @@ export class DaemonManager {
     } finally { operation.dispose(); }
   }
 
-  private async waitForAvailableDaemon(config: LoopDshConfig, operation: DaemonOperationOptions) {
+  private async retirePreviousDaemon(
+    upgrade: DaemonUpgradeRequired, config: LoopDshConfig, operation: DaemonOperationOptions, prepare: () => Promise<string>,
+  ): Promise<void> {
+    const { receipt, previousChecksum } = upgrade;
+    const configDir = this.resolveConfigDir(config);
+    const target = this.bundleOwnerId();
+    if (!await matchesPluginProcess(configDir, receipt, previousChecksum)) {
+      throw new Error("Cannot verify the previous Loop for DSH process. Close the old DSH host and retry the update.");
+    }
+    assertOperationCurrent(operation);
+    const response = await this.fetchImpl(receipt.baseUrl + "/api/internal/control/v2/identity", {
+      method: "GET", redirect: "error", headers: { "X-Loop-Control-Token": receipt.controlToken },
+      signal: AbortSignal.timeout(3000),
+    });
+    const identity = response.ok ? await response.json() : null;
+    if (!identity || identity.instanceId !== receipt.instanceId || identity.pid !== receipt.pid ||
+        identity.processStartedAt !== receipt.processStartedAt || identity.ownerKind !== "cli" ||
+        identity.desktopApiVersion !== receipt.desktopApiVersion || identity.baseURL !== receipt.baseUrl) {
+      throw new Error("The previous Loop for DSH daemon identity could not be confirmed. Retry the update.");
+    }
+    if (identity.draining !== false) throw new DaemonDrainingError(receipt);
+    // Avoid extracting a large archive on every retry while another host is attached.
+    const initial = await probeDaemonStatus(receipt, this.fetchImpl);
+    if (!initial) throw new DaemonDrainingError(receipt);
+    if (initial.attached || initial.activeStreams !== 0) throw upgrade;
+    const binary = await prepare();
+    assertOperationCurrent(operation);
+    // A host can attach during checksum verification and extraction.
+    const status = await probeDaemonStatus(receipt, this.fetchImpl);
+    if (!status) throw new DaemonDrainingError(receipt);
+    if (status.attached || status.activeStreams !== 0) throw upgrade;
+    const matches = await matchesPluginProcess(configDir, receipt, previousChecksum);
+    assertOperationCurrent(operation);
+    const current = readDaemonReceipt(configDir);
+    if (!matches || !current || current.instanceId !== receipt.instanceId || current.pid !== receipt.pid ||
+        current.processStartedAt !== receipt.processStartedAt || current.ownerId !== receipt.ownerId ||
+        current.controlToken !== receipt.controlToken || current.baseUrl !== receipt.baseUrl ||
+        this.bundleOwnerId() !== target || binary !== this.bundledBinaryPath()) {
+      throw new Error("Loop for DSH changed during the update. Retry with the current plugin.");
+    }
+    process.kill(receipt.pid, "SIGTERM");
+  }
+
+  private async waitForAvailableDaemon(config: LoopDshConfig, operation: DaemonOperationOptions, prepare: () => Promise<string>) {
     const deadline = Date.now() + this.startupTimeoutMs;
     let draining: DaemonReceipt | undefined;
     for (;;) {
@@ -751,8 +847,19 @@ export class DaemonManager {
           if (performance.now() - previous.unavailableSince >= this.reconnectGraceMs) return null;
         }
       } catch (error) {
-        if (!(error instanceof DaemonDrainingError)) throw error;
-        draining = error.receipt;
+        if (error instanceof DaemonUpgradeRequired) {
+          if (draining?.instanceId !== error.receipt.instanceId) {
+            try {
+              await this.retirePreviousDaemon(error, config, operation, prepare);
+            } catch (failure) {
+              // Another host may already have retired this exact instance.
+              if (!(failure instanceof DaemonDrainingError) && isReceiptProcessAlive(error.receipt)) throw failure;
+            }
+            draining = error.receipt;
+          }
+        } else if (error instanceof DaemonDrainingError) {
+          draining = error.receipt;
+        } else throw error;
       }
       if (Date.now() >= deadline) throw new Error("Loop Daemon is still shutting down or unavailable. Its existing process was preserved; reconnect when it becomes ready.");
       await new Promise(resolve => setTimeout(resolve, 150));
