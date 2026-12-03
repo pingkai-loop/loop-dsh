@@ -198,7 +198,7 @@ li { margin: 5px 0; }
 <a class="nav-h2" href="#1-接入定位与两种模式">1. 接入定位与两种模式</a>
 <a class="nav-h2" href="#2-系统架构与核心交互图">2. 系统架构与核心交互图</a>
 <a class="nav-h3" href="#2-1-总体架构图">2.1 总体架构图</a>
-<a class="nav-h3" href="#2-2-oauth-2-1-pkce-一键登录流程">2.2 OAuth 2.1 + PKCE 一键登录流程</a>
+<a class="nav-h3" href="#2-2-认证与登录流程">2.2 认证与登录流程（Access Token 与 OAuth 2.1）</a>
 <a class="nav-h3" href="#2-3-模式-a-外部工具主动调用流程">2.3 模式 A：外部工具主动调用流程</a>
 <a class="nav-h3" href="#2-4-模式-b-外部-agent-双向会话与本地同步流程">2.4 模式 B：外部 Agent 双向会话与本地同步流程</a>
 <a class="nav-h2" href="#3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</a>
@@ -277,7 +277,7 @@ li { margin: 5px 0; }
 
   <rect x="298" y="96" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
   <text x="462" y="116" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/api/local/v1/status · /auth/*</text>
-  <text x="462" y="134" text-anchor="middle" font-size="11" fill="#59636e">实例状态 · OAuth 2.1 PKCE 登录 · Machine 建连</text>
+  <text x="462" y="134" text-anchor="middle" font-size="11" fill="#59636e">实例状态 · Agent Token / OAuth 2.1 登录 · 建连</text>
 
   <rect x="298" y="152" width="328" height="46" rx="5" fill="#ffffff" stroke="#d0d7de"/>
   <text x="462" y="172" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/exec/* · /messages/* · /notifications/*</text>
@@ -301,7 +301,7 @@ li { margin: 5px 0; }
   <text x="706" y="34" font-size="12.5" font-weight="700" fill="#1f2328">Loop Server (云端/私有)</text>
 
   <rect x="706" y="54" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
-  <text x="791" y="80" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">OAuth 2.1 + PKCE</text>
+  <text x="791" y="80" text-anchor="middle" font-size="12" font-weight="600" fill="#1f2328">Agent Token / OAuth 2.1</text>
   <text x="791" y="100" text-anchor="middle" font-size="11" fill="#59636e" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">/api/v1/auth/oauth/*</text>
 
   <rect x="706" y="138" width="170" height="66" rx="5" fill="#ffffff" stroke="#d0d7de"/>
@@ -341,8 +341,60 @@ li { margin: 5px 0; }
 <p><strong>职责边界一览</strong>：</p>
 <ul><li><strong>外部开发者程序</strong>：只与本地 <code>http://127.0.0.1:&lt;port&gt;/api/local/v1/*</code> 通信；负责自身业务逻辑或本地模型推理循环。</li><li><strong><code>loop daemon</code></strong>：唯一本地持有 <code>~/.loop/servers.yaml</code> 凭证与 <code>.daemon-state.json</code> 投递/本地同步队列；保证本机单实例运行；统一代理 Exec、MCP 消息、文件上传下载与 MaaS 模型请求。</li><li><strong>Loop Server</strong>：唯一权限裁决者（RBAC / Workspace 边界 / Super Agent 归属 / <code>OriginAgentFenceID</code> 防自唤醒）。</li></ul>
 <hr>
-<h3 id="2-2-oauth-2-1-pkce-一键登录流程">2.2 OAuth 2.1 + PKCE 一键登录流程</h3>
-<p>外部应用无需自己实现 PKCE、本地回调服务器或 <code>servers.yaml</code> 写入，直接委托 <code>loop daemon</code> 完成整套 OAuth 2.1 授权与 Machine/Agent 绑定：</p>
+<h3 id="2-2-认证与登录流程">2.2 认证与登录流程（Access Token 与 OAuth 2.1）</h3>
+<p><code>loop daemon</code> 的 <code>POST /api/local/v1/auth/login</code> 统一支持两种认证接入方式，两者最终都会在本地完成 Machine 凭证换取、<code>servers.yaml</code> 写入与 WSS 建连，对外暴露完全一致的 <code>/api/local/v1/*</code> 能力：</p>
+<div class="table-wrap"><table><thead><tr><th>认证方式</th><th>适用场景</th><th>交互形态</th><th>身份作用域与安全边界</th></tr></thead><tbody><tr><td><strong>Agent Access Token（推荐用于无浏览器工具）</strong></td><td>CLI、自动化脚本、CI/CD、无头服务器、远端 SSH 环境、不想跳转浏览器的自定义 Agent</td><td><strong>同步一次请求</strong>（传入 <code>accessToken</code>，直接返回 <code>phase: "connected"</code>，无需浏览器与轮询）</td><td>在 Loop Web 的 <strong>Agent 设置 → 访问令牌（Access Tokens）</strong> 签发，严格绑定到<strong>单个目标 Agent</strong>（含所属工作区、所有者与既有 Super Agent 权限），仅用于本次引导登录，不持久化保存</td></tr><tr><td><strong>OAuth 2.1 + S256 PKCE</strong></td><td>带桌面浏览器的图形化应用（如 IDE 插件、桌面客户端），首次引导创建或复用 Agent</td><td><strong>异步浏览器授权 + 轮询</strong>（打开 <code>authorizeUrl</code>，轮询 <code>GET /auth/login/:loginId</code> 直至 <code>connected</code>）</td><td>用户登录确认授权，可按需新建或复用外部附着型 Runtime 对应的 Machine 与 Agent</td></tr></tbody></table></div>
+<h4 id="2-2-1-agent-access-token-无浏览器同步建连流程">2.2.1 Agent Access Token 无浏览器同步建连流程</h4>
+<figure class="diagram">
+<svg viewBox="0 0 880 284" role="img" aria-label="Agent Access Token 无浏览器同步建连时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
+  <title>Agent Access Token 无浏览器同步建连时序图</title>
+  <desc>1. 用户在 Loop Web 的 Agent 设置中签发一次性明文展示的访问令牌。2. 外部应用或 CLI 调用 POST /api/local/v1/auth/login 传入 serverUrl 与 accessToken。3. loop daemon 持该 Bearer 令牌调用 Loop Server 的 GET /api/v1/auth/oauth/bootstrap/context 与 POST /api/v1/auth/oauth/bootstrap 获取目标 Agent 绑定与一次性 connectToken。4. loop daemon 用 connectToken 调 POST /api/v1/machine-connect-exchanges 换取 Machine apiKey，写入 servers.yaml 并建立 WSS。5. 同步返回 HTTP 200 { loginId, phase: "connected", binding }。</desc>
+  <defs>
+    <marker id="d2a-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#1f2328"/>
+    </marker>
+    <marker id="d2a-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M1,1 L9,5 L1,9 z" fill="#59636e"/>
+    </marker>
+  </defs>
+
+  <g stroke="#d0d7de" stroke-dasharray="4 4">
+    <line x1="120" y1="48" x2="120" y2="272"/>
+    <line x1="430" y1="48" x2="430" y2="272"/>
+    <line x1="740" y1="48" x2="740" y2="272"/>
+  </g>
+
+  <rect x="34" y="12" width="172" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="120" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">外部应用 / 脚本 / CLI</text>
+
+  <rect x="336" y="12" width="188" height="34" rx="5" fill="#ddf4ff" stroke="#54aeff"/>
+  <text x="430" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#0550ae">loop daemon (/api/local/v1)</text>
+
+  <rect x="672" y="12" width="136" height="34" rx="5" fill="#f8f9fa" stroke="#d0d7de"/>
+  <text x="740" y="33" text-anchor="middle" font-size="12.5" font-weight="600" fill="#1f2328">Loop Server</text>
+
+  <rect x="34" y="58" width="320" height="26" rx="4" fill="#fff8c5" stroke="#d4a72c"/>
+  <text x="194" y="75" text-anchor="middle" font-size="11" fill="#633c01">前置：在 Loop Web「Agent 设置 → 访问令牌」签发令牌（loop_at_...）</text>
+
+  <line x1="120" y1="112" x2="424" y2="112" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2a-arr)"/>
+  <text x="272" y="105" text-anchor="middle" font-size="11" fill="#1f2328" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">1. POST /api/local/v1/auth/login { serverUrl, accessToken }</text>
+
+  <line x1="430" y1="142" x2="734" y2="142" stroke="#1f2328" stroke-width="1.4" marker-end="url(#d2a-arr)"/>
+  <text x="582" y="135" text-anchor="middle" font-size="11" fill="#1f2328">2. GET /oauth/bootstrap/context + POST /oauth/bootstrap（Bearer loop_at_...）</text>
+
+  <line x1="740" y1="168" x2="436" y2="168" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d2a-ret)"/>
+  <text x="588" y="162" text-anchor="middle" font-size="11" fill="#59636e">200 { machine: { id, connectToken }, agent: { id, runtime, ... } }</text>
+
+  <rect x="366" y="184" width="444" height="32" rx="4" fill="#dafbe1" stroke="#4ac26b"/>
+  <text x="588" y="204" text-anchor="middle" font-size="11.5" fill="#116329">3. POST /api/v1/machine-connect-exchanges → 写 servers.yaml → 建 WSS</text>
+
+  <line x1="430" y1="246" x2="126" y2="246" stroke="#59636e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d2a-ret)"/>
+  <text x="278" y="239" text-anchor="middle" font-size="11" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { loginId, phase: "connected", binding: { agentId, ... } }</text>
+</svg>
+<figcaption>图 2.2a：Agent Access Token 无浏览器同步建连时序图（单次请求即完成连接）</figcaption>
+</figure>
+<h4 id="2-2-2-oauth-2-1-pkce-一键登录流程">2.2.2 OAuth 2.1 + PKCE 浏览器一键登录流程</h4>
+<p>若希望引导终端用户在浏览器中登录授权，外部应用无需自己实现 PKCE、本地回调服务器或 <code>servers.yaml</code> 写入，直接省略 <code>accessToken</code> 委托 <code>loop daemon</code> 完成整套 OAuth 2.1 授权与 Machine/Agent 绑定：</p>
 <figure class="diagram">
 <svg viewBox="0 0 880 398" role="img" aria-label="OAuth 2.1 PKCE 一键登录时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
   <title>OAuth 2.1 + PKCE 一键登录时序图</title>
@@ -417,7 +469,7 @@ li { margin: 5px 0; }
   <line x1="330" y1="366" x2="106" y2="366" stroke="#59636e" stroke-width="1.3" stroke-dasharray="4 3" marker-end="url(#d2-ret)"/>
   <text x="218" y="360" text-anchor="middle" font-size="10.5" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { phase: "connected", binding: { agentId, ... } }</text>
 </svg>
-<figcaption>图 2.2：OAuth 2.1 + PKCE 一键登录与自动建连时序图</figcaption>
+<figcaption>图 2.2b：OAuth 2.1 + PKCE 一键登录与自动建连时序图</figcaption>
 </figure>
 <hr>
 <h3 id="2-3-模式-a-外部工具主动调用流程">2.3 模式 A：外部工具主动调用流程</h3>
@@ -573,49 +625,80 @@ li { margin: 5px 0; }
 <hr>
 <h2 id="3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</h2>
 <h3 id="3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 <code>loop daemon</code></h3>
-<ol><li><strong>确保本机已运行 <code>loop daemon</code></strong>（支持以下任意一种方式）：<ul><li>运行 Loop Desktop 客户端（内置兼容的 <code>loop daemon</code>）；</li><li>运行独立无头守护进程：<code>loop daemon</code>（可通过 <code>loop --version -f json</code> 确认 <code>daemonCapabilities</code> 包含 <code>"local-http-api"</code>）；</li><li>若用户已安装 <code>@pingkai/loop-dsh</code>，其内置二进制位于 <code>~/.loop/bin/loop</code>。</li></ul></li><li><strong>读取运行时凭证文件（Receipt）</strong>：<ul><li>默认路径：<code>~/.loop/run/daemon.json</code>（若设置了环境变量 <code>LOOP_CONFIG_DIR</code>，则为 <code>$LOOP_CONFIG_DIR/run/daemon.json</code>）。</li><li>文件内容示例：</li></ul></li></ol>
+<ol><li><strong>确保本机已运行 <code>loop daemon</code></strong>（支持以下任意一种方式）：<ul><li>运行 Loop Desktop 客户端或系统服务（标准二进制默认位于 <code>~/.loop/bin/loop</code>，receipt 位于 <code>~/.loop/run/daemon.json</code>）；</li><li>手动运行独立无头守护进程：<code>loop daemon</code>（可通过 <code>loop --version -f json</code> 确认 <code>daemonCapabilities</code> 包含 <code>"local-http-api"</code>）；</li><li>若通过 <code>@pingkai/loop-dsh</code> 插件运行，其内置隔离的私有 daemon 二进制位于 <code>~/.dsh/loop-dsh/daemon/bin/&lt;sha256&gt;/loop</code>，对应 receipt 位于 <code>~/.dsh/loop-dsh/daemon/run/daemon.json</code>（常规外部工具请优先连接标准的 <code>~/.loop/run/daemon.json</code>）。</li></ul></li><li><strong>读取运行时凭证文件（Receipt）</strong>：<ul><li>默认路径：<code>~/.loop/run/daemon.json</code>（若设置了环境变量 <code>LOOP_CONFIG_DIR</code>，则为 <code>$LOOP_CONFIG_DIR/run/daemon.json</code>）。</li><li>文件内容示例：</li></ul></li></ol>
 <pre><code class="lang-json">{
   "schemaVersion": 1,
   "desktopApiVersion": 2,
-  "instanceId": "inst_01JXYZ...",
+  "instanceId": "ins_01JXYZ...",
   "pid": 48291,
-  "processStartedAt": "2026-12-02T00:10:00Z",
+  "processStartedAt": "2026-12-03T08:10:00+08:00",
   "baseURL": "http://127.0.0.1:53142",
-  "owner": "loop-daemon",
+  "owner": {
+    "kind": "service",
+    "id": "cn.pingkai.loop.daemon",
+    "pid": 48291,
+    "processStartedAt": "2026-12-03T08:10:00+08:00"
+  },
   "controlToken": "b7f9c1..."
 }</code></pre>
-<div class="table-wrap"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>schemaVersion</code></td><td><code>number</code></td><td>凭证文件版本，当前为 <code>1</code></td></tr><tr><td><code>desktopApiVersion</code></td><td><code>number</code></td><td>控制面 API 版本，当前为 <code>2</code></td></tr><tr><td><code>instanceId</code></td><td><code>string</code></td><td>本次 daemon 进程的唯一实例 ID（重启后会变化）</td></tr><tr><td><code>pid</code></td><td><code>number</code></td><td>daemon 进程 PID</td></tr><tr><td><code>processStartedAt</code></td><td><code>string</code></td><td>daemon 启动时间（RFC3339）</td></tr><tr><td><code>baseURL</code></td><td><code>string</code></td><td><strong>数值回环基址</strong>，例如 <code>http://127.0.0.1:&lt;port&gt;</code>（兼容读取 <code>baseUrl</code> / <code>base_url</code>）</td></tr><tr><td><code>owner</code></td><td><code>string</code></td><td>启动者标识（如 <code>loop-desktop</code>、<code>loop-daemon</code>）</td></tr><tr><td><code>controlToken</code></td><td><code>string</code></td><td>本次实例的随机控制令牌，用于 <code>X-Loop-Control-Token</code> 请求头</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>字段名</th><th>类型</th><th>说明</th></tr></thead><tbody><tr><td><code>schemaVersion</code></td><td><code>number</code></td><td>凭证文件版本，当前为 <code>1</code></td></tr><tr><td><code>desktopApiVersion</code></td><td><code>number</code></td><td>控制面 API 版本，当前为 <code>2</code></td></tr><tr><td><code>instanceId</code></td><td><code>string</code></td><td>本次 daemon 进程的唯一实例 ID（重启后会变化）</td></tr><tr><td><code>pid</code></td><td><code>number</code></td><td>daemon 进程 PID</td></tr><tr><td><code>processStartedAt</code></td><td><code>string</code></td><td>daemon 启动时间（RFC3339）</td></tr><tr><td><code>baseURL</code></td><td><code>string</code></td><td><strong>数值回环基址</strong>，例如 <code>http://127.0.0.1:&lt;port&gt;</code>（兼容读取 <code>baseUrl</code> / <code>base_url</code>）</td></tr><tr><td><code>owner</code></td><td><code>object</code></td><td>启动者元数据对象（包含 <code>kind</code> 如 <code>"service"</code> / <code>"desktop"</code> / <code>"cli"</code>，以及 <code>id</code>、<code>pid</code>、<code>processStartedAt</code>）</td></tr><tr><td><code>controlToken</code></td><td><code>string</code></td><td>本次实例的随机控制令牌，用于 <code>X-Loop-Control-Token</code> 请求头</td></tr></tbody></table></div>
 <h3 id="3-2-鉴权与安全约束">3.2 鉴权与安全约束</h3>
 <p>调用<strong>所有</strong> <code>/api/local/v1/*</code> 接口必须同时满足以下四条铁律：</p>
 <ol><li><strong>仅连数值回环地址</strong>：必须直接请求 <code>daemon.json</code> 中的 <code>baseURL</code>（如 <code>http://127.0.0.1:&lt;port&gt;</code>），不要改写成域名或 <code>localhost</code>。</li><li><strong>携带控制令牌</strong>：每个请求必须带请求头 <code>X-Loop-Control-Token: &lt;controlToken&gt;</code>；缺失或错误返回 <code>401 Unauthorized</code>。</li><li><strong>禁止携带 <code>Origin</code> 请求头</strong>：<code>loop daemon</code> 会拒绝一切带 <code>Origin</code> 头的请求（返回 <code>403 Forbidden</code>），用于防御浏览器跨站请求伪造。前端 Web 页面不能直连本接口，应通过后端/桌面主进程中转。</li><li><strong><code>:runtime</code> 标识规范</strong>：路径参数 <code>:runtime</code> 必须严格匹配正则 <code>^[a-z0-9_-]{1,64}$</code>（例如 <code>deepseek-harness</code>、<code>my-custom-agent</code>），非法值返回 <code>400 Bad Request</code>。</li></ol>
-<h3 id="3-3-最小可运行示例-curl-python">3.3 最小可运行示例（curl &amp; Python）</h3>
-<h4 id="shell-curl-快速验活与调用">Shell (<code>curl</code>) 快速验活与调用</h4>
-<pre><code class="lang-bash"># 1. 从 daemon.json 解析 baseURL 与 controlToken
+<h3 id="3-3-最小可运行示例-curl-python">3.3 最小可运行示例（CLI / curl / Python）</h3>
+<h4 id="cli-使用-agent-access-token-一键建连-无浏览器推荐">CLI 使用 Agent Access Token 一键建连（无浏览器推荐）</h4>
+<p>先在 Loop Web 中进入目标外部 Agent 的 <strong>设置 → 访问令牌（Access Tokens）</strong>（或新建外部接入 Agent 后的引导弹窗）签发一条 <code>loop_at_...</code> 令牌，再通过标准输入传给 <code>loop auth login</code>（避免令牌留在 Shell 历史或 <code>ps</code> 参数中）：</p>
+<pre><code class="lang-bash"># 推荐：通过 stdin 传入令牌（bash / zsh 通用）
+export LOOP_SERVER_URL="https://loop.pingkai.cn"
+export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxxxxxxxxxx"
+
+printf '%s' "$LOOP_ACCESS_TOKEN" | loop auth login \
+  --server-url "$LOOP_SERVER_URL" \
+  --access-token-stdin
+
+# 或省略 --access-token-stdin，直接由 loop auth login 自动读取环境变量 LOOP_ACCESS_TOKEN
+# loop auth login --server-url "$LOOP_SERVER_URL"
+unset LOOP_ACCESS_TOKEN</code></pre>
+<h4 id="shell-curl-快速验活与调用">Shell (<code>curl</code>) 快速验活、Access Token 建连与调用</h4>
+<pre><code class="lang-bash"># 1. 从 daemon.json 解析 baseURL 与 controlToken（bash / zsh 通用）
 RECEIPT="${LOOP_CONFIG_DIR:-$HOME/.loop}/run/daemon.json"
 BASE_URL=$(jq -r '.baseURL // .baseUrl' "$RECEIPT")
 TOKEN=$(jq -r '.controlToken' "$RECEIPT")
 
 # 2. 检查 daemon 状态与已连接的工作区
-curl -sS "$BASE_URL/api/local/v1/status" \
+curl -fsS "$BASE_URL/api/local/v1/status" \
   -H "X-Loop-Control-Token: $TOKEN" | jq .
 
-# 3. 发起 OAuth PKCE 登录（如尚未连接）
-LOGIN_JSON=$(curl -sS -X POST "$BASE_URL/api/local/v1/auth/login" \
-  -H "X-Loop-Control-Token: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"serverUrl":"https://loop.pingkai.cn","runtime":"my-bot","clientName":"My External Bot"}')
-echo "$LOGIN_JSON" | jq .
+# 3a. 方式一（无浏览器推荐）：使用 Agent Access Token 同步登录并拿到 AGENT_ID
+#     前置：export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxx"
+AGENT_ID=$(
+  printf '%s' "$LOOP_ACCESS_TOKEN" | jq -Rs \
+    --arg serverUrl "${LOOP_SERVER_URL:-https://loop.pingkai.cn}" \
+    '{serverUrl: $serverUrl, accessToken: .}' |
+  curl -fsS -X POST "$BASE_URL/api/local/v1/auth/login" \
+    -H "X-Loop-Control-Token: $TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @- | jq -er 'select(.phase == "connected").binding.agentId'
+)
+unset LOOP_ACCESS_TOKEN
+echo "Connected Agent ID: $AGENT_ID"
+
+# 3b. 方式二（带浏览器交互）：发起 OAuth 2.1 + PKCE 登录（如不使用 Access Token）
+# LOGIN_JSON=$(curl -fsS -X POST "$BASE_URL/api/local/v1/auth/login" \
+#   -H "X-Loop-Control-Token: $TOKEN" \
+#   -H "Content-Type: application/json" \
+#   -d '{"serverUrl":"https://loop.pingkai.cn","runtime":"my-bot","clientName":"My External Bot"}')
+# echo "$LOGIN_JSON" | jq .
 # 在浏览器打开 authorizeUrl，然后轮询 GET /api/local/v1/auth/login/&lt;loginId&gt; 获取 binding.agentId
 
-# 4. 使用拿到的 agentId 调用 Exec（示例：列出工作区成员）
-AGENT_ID="agt_xxxxxxxx"
-curl -sS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/exec/workspace/list" \
+# 4. 使用拿到的 AGENT_ID 调用 Exec（示例：列出工作区人类成员）
+curl -fsS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/exec/workspace/list" \
   -H "X-Loop-Control-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"kind":"humans"}' | jq .
 
 # 5. 向频道发送一条消息
-curl -sS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/messages/send" \
+curl -fsS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/messages/send" \
   -H "X-Loop-Control-Token: $TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"target":"#general","content":"Hello from external tool!"}' | jq .</code></pre>
@@ -642,7 +725,21 @@ class LoopLocalClient:
             raw = resp.read().decode("utf-8")
             return json.loads(raw) if "application/json" in resp.headers.get("Content-Type", "") else raw
 
-    def login_interactive(self, server_url="https://loop.pingkai.cn", runtime="my-python-agent") -&gt; dict:
+    def login_with_access_token(
+        self,
+        access_token: str,
+        server_url: str = "https://loop.pingkai.cn",
+        runtime: str | None = None,
+    ) -&gt; dict:
+        payload = {"serverUrl": server_url, "accessToken": access_token.strip()}
+        if runtime:
+            payload["runtime"] = runtime
+        result = self.request("POST", "/api/local/v1/auth/login", payload)
+        if result.get("phase") != "connected":
+            raise RuntimeError(f"Agent access token login did not complete: {result}")
+        return result["binding"]
+
+    def login_interactive(self, server_url: str = "https://loop.pingkai.cn", runtime: str = "my-python-agent") -&gt; dict:
         started = self.request("POST", "/api/local/v1/auth/login", {
             "serverUrl": server_url,
             "runtime": runtime,
@@ -667,7 +764,14 @@ class LoopLocalClient:
 
 if __name__ == "__main__":
     client = LoopLocalClient()
-    print("Daemon status:", client.request("GET", "/api/local/v1/status"))</code></pre>
+    print("Daemon status:", json.dumps(client.request("GET", "/api/local/v1/status"), ensure_ascii=False))
+    token = os.environ.get("LOOP_ACCESS_TOKEN", "").strip()
+    if token:
+        server = os.environ.get("LOOP_SERVER_URL", "https://loop.pingkai.cn")
+        binding = client.login_with_access_token(token, server_url=server)
+        agent_id = binding["agentId"]
+        print("Connected Agent:", agent_id, "Workspace:", binding["workspaceId"])
+        print("Humans:", json.dumps(client.exec(agent_id, "workspace", "list", {"kind": "humans"}), ensure_ascii=False))</code></pre>
 <hr>
 <h2 id="4-api-完整参考-参数级">4. API 完整参考（参数级）</h2>
 <h3 id="4-0-端点总览速查表">4.0 端点总览速查表</h3>
@@ -731,28 +835,50 @@ if __name__ == "__main__":
 <ul><li><strong>常见错误</strong>：<code>400</code>（参数缺失/同时传入两者/非法 URL）、<code>409</code>（本地配置冲突）、<code>502</code>（上游 Loop Server 换取凭证失败）。</li></ul>
 <hr>
 <h4 id="4-1-3-post-api-local-v1-auth-login">4.1.3 <code>POST /api/local/v1/auth/login</code></h4>
-<p>无浏览器接入时，在 Loop Web 中打开目标 Agent 的<strong>设置 → 访问令牌（Access Tokens）</strong>，创建并复制仅展示一次的令牌。向此端点提交一次 <code>accessToken</code>，daemon 同步返回 HTTP 200、<code>phase: "connected"</code> 和 <code>binding</code>。直接读取 <code>binding.agentId</code> 即可通过 daemon 使用该 Agent 的能力。令牌绑定工作区、所有者和 Agent，名称与 Super Agent 权限由服务端设置决定。令牌模式下省略 <code>runtime</code> 可保留 Agent 已配置的运行时；DSH 指定 <code>deepseek-harness</code>。</p>
-<p>以下 curl 示例沿用 §3.3 从本地 receipt 读取的 <code>BASE_URL</code> 与 <code>TOKEN</code>（daemon 控制令牌）。Agent 访问令牌从标准输入进入请求体。令牌过期、被撤销或授权失效可能返回 401 或 403。撤销令牌会阻止后续登录；已连接的 Machine 可在设备设置中单独管理。</p>
-<pre><code class="lang-bash"># Bash
-read -rs -p "Agent Access Token: " AGENT_TOKEN
-printf '%s' "$AGENT_TOKEN" | jq -Rs '{serverUrl:"https://loop.pingkai.cn",accessToken:.}' |
-  curl -fsS "$BASE_URL/api/local/v1/auth/login" -H "X-Loop-Control-Token: $TOKEN" \
-    -H "Content-Type: application/json" --data-binary @- | jq -er 'select(.phase == "connected").binding.agentId'
-unset AGENT_TOKEN</code></pre>
-<p>Python 示例复用 §3.3 的 <code>LoopLocalClient</code>。</p>
+<p><strong>方式 A（Agent Access Token，无浏览器同步建连）</strong>：在 Loop Web 中打开目标 Agent 的<strong>设置 → 访问令牌（Access Tokens）</strong>，创建并复制仅展示一次的 <code>loop_at_...</code> 令牌。向此端点提交一次 <code>accessToken</code>，daemon 会同步完成服务端 Bootstrap、一次性 <code>connectToken</code> 换取 Machine 凭证、<code>servers.yaml</code> 写入与 WSS 建连，直接返回 HTTP <code>200 OK</code>、<code>phase: "connected"</code> 与完整 <code>binding</code>（无需打开浏览器或轮询 <code>GET /auth/login/:loginId</code>）。令牌严格绑定到目标工作区、所有者与单个 Agent，名称与 Super Agent 权限均由服务端设置决定；令牌模式下省略 <code>runtime</code> 会保留该 Agent 已配置的运行时，DSH 接入时指定 <code>deepseek-harness</code>。</p>
+<p>以下示例沿用 §3.3 从本地 receipt 读取的 <code>BASE_URL</code> 与 <code>TOKEN</code>（daemon 控制令牌），兼容 macOS <code>zsh</code> 与 Linux <code>bash</code>；令牌通过环境变量经管道写入请求体，不留在进程参数或历史记录中。撤销令牌会立即阻止后续登录；已连接的 Machine 会话需在设备管理中单独撤销（若该 Agent 被删除或重新指派给其他主机，其专属 Machine 会自动吊销）。</p>
+<pre><code class="lang-bash"># Shell (bash / zsh 通用)：读取环境变量 LOOP_ACCESS_TOKEN 同步建连
+# export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxx"
+printf '%s' "$LOOP_ACCESS_TOKEN" | jq -Rs \
+  --arg serverUrl "${LOOP_SERVER_URL:-https://loop.pingkai.cn}" \
+  '{serverUrl: $serverUrl, accessToken: .}' |
+  curl -fsS -X POST "$BASE_URL/api/local/v1/auth/login" \
+    -H "X-Loop-Control-Token: $TOKEN" \
+    -H "Content-Type: application/json" \
+    --data-binary @- | jq -er 'select(.phase == "connected").binding.agentId'
+unset LOOP_ACCESS_TOKEN</code></pre>
+<p>Python 示例复用 §3.3 的 <code>LoopLocalClient</code>：</p>
 <pre><code class="lang-python">from getpass import getpass
 
-result = LoopLocalClient().request("POST", "/api/local/v1/auth/login", {
-    "serverUrl": "https://loop.pingkai.cn",
-    "accessToken": getpass("Agent Access Token: ").strip(),
-})
-if result["phase"] != "connected":
-    raise RuntimeError("Agent sign-in did not complete")
-print(result["binding"]["agentId"])</code></pre>
-<p>省略 <code>accessToken</code> 时发起一次完整的浏览器 OAuth 2.1 + S256 PKCE 登录。<code>loop daemon</code> 会自动起临时回环回调端口、注册公共客户端、生成 PKCE Challenge，并在用户完成浏览器授权后自动执行 Bootstrap 创建或复用 Machine 与 Agent、完成 <code>servers.yaml</code> 写入与 WSS 建连（单次登录有效期 <strong>10 分钟</strong>）。</p>
+binding = LoopLocalClient().login_with_access_token(
+    access_token=getpass("Agent Access Token: "),
+    server_url="https://loop.pingkai.cn",
+)
+print(binding["agentId"])</code></pre>
+<p><strong>方式 B（浏览器 OAuth 2.1 + S256 PKCE）</strong>：省略 <code>accessToken</code> 时发起一次完整的浏览器 OAuth 2.1 + S256 PKCE 登录。<code>loop daemon</code> 会自动起临时回环回调端口、注册公共客户端、生成 PKCE Challenge，并在用户完成浏览器授权后自动执行 Bootstrap 创建或复用 Machine 与 Agent、完成 <code>servers.yaml</code> 写入与 WSS 建连（单次登录有效期 <strong>10 分钟</strong>）。</p>
 <ul><li><strong>请求体（JSON，上限 32 KiB，全部字段可选，可传 <code>{}</code>）</strong>：</li></ul>
-<div class="table-wrap"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>默认值</th><th>说明</th></tr></thead><tbody><tr><td><code>accessToken</code></td><td><code>string</code></td><td>否</td><td>空</td><td>目标 Agent 设置中签发的访问令牌，只用于本次引导登录</td></tr><tr><td><code>serverUrl</code></td><td><code>string</code></td><td>否</td><td><code>https://loop.pingkai.cn</code></td><td>目标 Loop Server 基址</td></tr><tr><td><code>runtime</code></td><td><code>string</code></td><td>否</td><td><code>"deepseek-harness"</code></td><td>要创建/复用的外部附着型 Runtime 标识（需符合 <code>^[a-z0-9_-]{1,64}$</code> 且不可使用 <code>codex</code> / <code>claude</code> / <code>builtin</code> / <code>opencode</code> 等内置 Runtime 名称，否则返回 <code>400</code>）</td></tr><tr><td><code>machineName</code></td><td><code>string</code></td><td>否</td><td>本机 <code>hostname</code></td><td>在工作区中展示的 Machine 名称</td></tr><tr><td><code>existingMachineId</code></td><td><code>string</code></td><td>否</td><td>自动按 hostname/name 复用</td><td>显式指定要复用的已有 Machine ID</td></tr><tr><td><code>agentName</code></td><td><code>string</code></td><td>否</td><td>服务端默认</td><td>新建 Agent 的名称</td></tr><tr><td><code>existingAgentId</code></td><td><code>string</code></td><td>否</td><td>自动按 runtime+machine 复用</td><td>显式指定要复用的已有 Agent ID</td></tr><tr><td><code>isSuperAgent</code></td><td><code>boolean</code></td><td>否</td><td><code>true</code></td><td>是否创建为当前用户的 Super Agent</td></tr><tr><td><code>workDir</code></td><td><code>string</code></td><td>否</td><td>空</td><td>Agent 默认工作目录绝对路径</td></tr><tr><td><code>clientName</code></td><td><code>string</code></td><td>否</td><td><code>"Loop Local Client"</code></td><td>在 OAuth 授权确认页展示的应用名称</td></tr><tr><td><code>hostSource</code></td><td><code>string</code></td><td>否</td><td>空</td><td>来源标识（附加到授权页查询参数 <code>host_source</code>）</td></tr></tbody></table></div>
-<ul><li><strong>浏览器登录响应 <code>200 OK</code></strong>：</li></ul>
+<div class="table-wrap"><table><thead><tr><th>参数</th><th>类型</th><th>必填</th><th>默认值</th><th>说明</th></tr></thead><tbody><tr><td><code>accessToken</code></td><td><code>string</code></td><td>否</td><td>空</td><td>目标 Agent 设置中签发的访问令牌（<code>loop_at_...</code>）；传入即走同步 Token 模式，仅用于本次引导登录，不持久化保存</td></tr><tr><td><code>serverUrl</code></td><td><code>string</code></td><td>否</td><td><code>https://loop.pingkai.cn</code></td><td>目标 Loop Server 基址（仅允许 <code>https://</code> 或回环 <code>http://127.0.0.1</code> / <code>http://[::1]</code> / <code>http://localhost</code>）</td></tr><tr><td><code>runtime</code></td><td><code>string</code></td><td>否</td><td>OAuth：<code>"deepseek-harness"</code>；Token：保留 Agent 已配置值</td><td>外部附着型 Runtime 标识（需符合 <code>^[a-z0-9_-]{1,64}$</code> 且不可使用 <code>codex</code> / <code>claude</code> / <code>builtin</code> / <code>opencode</code> 等内置 Runtime 名称，否则返回 <code>400</code>）</td></tr><tr><td><code>machineName</code></td><td><code>string</code></td><td>否</td><td>本机 <code>hostname</code></td><td>在工作区中展示的 Machine 名称</td></tr><tr><td><code>existingMachineId</code></td><td><code>string</code></td><td>否</td><td>自动按规则复用或新建</td><td>显式指定要复用的已有 Machine ID（Token 模式复用已有共享 Machine 时由 daemon 自动附带本机 <code>servers.yaml</code> 中的 <code>apiKey</code> 证明持有权）</td></tr><tr><td><code>agentName</code></td><td><code>string</code></td><td>否</td><td>服务端默认</td><td><em>仅 OAuth 模式</em>：新建 Agent 的名称（Token 模式忽略）</td></tr><tr><td><code>existingAgentId</code></td><td><code>string</code></td><td>否</td><td>OAuth 自动复用；Token 固定为令牌目标 Agent</td><td>显式指定 Agent ID（Token 模式下若传入必须与令牌绑定的 Agent 一致，否则拒绝）</td></tr><tr><td><code>isSuperAgent</code></td><td><code>boolean</code></td><td>否</td><td><code>true</code></td><td><em>仅 OAuth 模式</em>：是否创建为当前用户的 Super Agent（Token 模式由服务端 Agent 自身配置决定并忽略该字段）</td></tr><tr><td><code>workDir</code></td><td><code>string</code></td><td>否</td><td>空</td><td>Agent 默认工作目录绝对路径</td></tr><tr><td><code>clientName</code></td><td><code>string</code></td><td>否</td><td><code>"Loop Local Client"</code></td><td><em>仅 OAuth 模式</em>：在 OAuth 授权确认页展示的应用名称</td></tr><tr><td><code>hostSource</code></td><td><code>string</code></td><td>否</td><td>空</td><td>宿主来源标识（OAuth 模式附加到授权页 <code>host_source</code>；Token 模式随 Bootstrap 上报）</td></tr></tbody></table></div>
+<ul><li><strong>Access Token 模式响应 <code>200 OK</code></strong>（同步完成，不含 <code>authorizeUrl</code>）：</li></ul>
+<pre><code class="lang-json">{
+  "loginId": "login_550e8400-e29b-41d4-a716-446655440000",
+  "phase": "connected",
+  "binding": {
+    "serverUrl": "https://loop.pingkai.cn",
+    "workspaceId": "ws_01...",
+    "workspaceName": "Acme Engineering",
+    "workspaceSlug": "acme",
+    "machineId": "mac_01...",
+    "machineName": "MacBook-Pro",
+    "agentId": "agt_01...",
+    "agentName": "my-agent",
+    "displayName": "My Agent",
+    "memberId": "mem_agent_01...",
+    "ownerMemberId": "mem_human_01...",
+    "isSuperAgent": true,
+    "runtime": "deepseek-harness"
+  }
+}</code></pre>
+<ul><li><strong>Access Token 模式常见错误</strong>：<code>400</code>（非法参数 / 内置 runtime 冲突）、<code>401</code>（令牌无效、已过期或已撤销）、<code>403</code>（权限不足或目标 Agent 不可接入）、<code>502</code>（上游网络或换取凭证异常）。错误响应统一返回 <code>{"error":"Agent access token login failed"}</code>，不会在错误体或日志中回显令牌明文。</li><li><strong>浏览器 OAuth 模式响应 <code>200 OK</code></strong>（异步，需打开 <code>authorizeUrl</code> 并轮询 §4.1.4）：</li></ul>
 <pre><code class="lang-json">{
   "loginId": "login_550e8400-e29b-41d4-a716-446655440000",
   "phase": "authorizing",
@@ -1089,6 +1215,16 @@ async function api(method, p, body) {
   return res.json();
 }
 
+// 1.5 可选：若传入 LOOP_ACCESS_TOKEN，先用 Agent Access Token 一步建连（无浏览器）
+if (process.env.LOOP_ACCESS_TOKEN?.trim()) {
+  const login = await api("POST", "/api/local/v1/auth/login", {
+    serverUrl: process.env.LOOP_SERVER_URL || "https://loop.pingkai.cn",
+    accessToken: process.env.LOOP_ACCESS_TOKEN.trim(),
+    runtime: RUNTIME,
+  });
+  console.log("Connected via Access Token:", login.binding.agentId, login.binding.workspaceId);
+}
+
 // 2. 注册附着
 const { attachmentId } = await api("POST", `/api/local/v1/runtimes/${RUNTIME}/attachments`, {
   type: "host.hello",
@@ -1115,7 +1251,8 @@ async function handleFrame(frame) {
   if (frame.type !== "session.rpc") return;
 
   const { streamId, envelope } = frame;
-  const st = streams.get(streamId);
+  const st = streams.get(streamId) || { sessionId: envelope.params?.sessionId || "", seq: 0 };
+  streams.set(streamId, st);
   const reply = (result) =&gt; sendFrames([{ type: "session.rpc", streamId, envelope: { jsonrpc: "2.0", id: envelope.id, result } }]);
   const notify = (method, params) =&gt; ({ type: "session.rpc", streamId, envelope: { jsonrpc: "2.0", method, params } });
 
@@ -1126,7 +1263,8 @@ async function handleFrame(frame) {
     case "session/open":
       await reply({ sessionId: envelope.params.sessionId, mode: envelope.params.mode });
       break;
-    case "session/prompt": {
+    case "session/prompt":
+    case "session/interrupt": {
       const { sessionId, clientInputId, contentBlocks } = envelope.params;
       const messageId = `msg_${clientInputId}`;
       await reply({ sessionId, clientInputId, messageId }); // 先落盘 ACK
@@ -1166,6 +1304,9 @@ async function handleFrame(frame) {
 const sse = await fetch(`${baseURL}/api/local/v1/runtimes/${RUNTIME}/attachments/${attachmentId}/events`, {
   headers: { "X-Loop-Control-Token": receipt.controlToken, Accept: "text/event-stream" },
 });
+if (!sse.ok || !sse.body) {
+  throw new Error(`SSE connect failed: HTTP ${sse.status}: ${await sse.text()}`);
+}
 const reader = sse.body.getReader();
 const decoder = new TextDecoder();
 let buf = "";
@@ -1173,20 +1314,21 @@ while (true) {
   const { done, value } = await reader.read();
   if (done) break;
   buf += decoder.decode(value, { stream: true });
-  for (const block of buf.split("\n\n").slice(0, -1)) {
-    const lines = block.split("\n");
+  const blocks = buf.split(/\r?\n\r?\n/);
+  buf = blocks.pop() ?? "";
+  for (const block of blocks) {
+    const lines = block.split(/\r?\n/);
     const ev = lines.find((l) =&gt; l.startsWith("event:"))?.slice(6).trim();
     const data = lines.filter((l) =&gt; l.startsWith("data:")).map((l) =&gt; l.slice(5).trim()).join("\n");
     if (ev === "frame" &amp;&amp; data) await handleFrame(JSON.parse(data));
   }
-  buf = buf.slice(buf.lastIndexOf("\n\n") + 2);
 }</code></pre>
 <hr>
 <h2 id="6-最佳实践与排错清单">6. 最佳实践与排错清单</h2>
 <h3 id="6-1-工程防坑-5-条原则">6.1 工程防坑 5 条原则</h3>
 <ol><li><strong>严格的双向回声隔离</strong>：<ul><li>通过 <code>session/prompt</code> 进入的 Loop 消息必须在本地打标（如 <code>source.kind = "loop-runtime"</code>），本轮用户输入与助手回复<strong>绝不能</strong>再调用 <code>POST /local-turns</code> 回传，否则会产生重复消息。</li><li>本地主动发言通过 <code>POST /local-turns</code> 上传时，服务端会自动加 <code>OriginAgentFenceID = agentId</code> 防止唤醒自己，同时保留对 <code>@</code> 提及队友的正常唤醒。</li></ul></li><li><strong><code>local_only</code> 隐私铁律</strong>：<ul><li>会话设为 <code>local_only</code> 时，外部程序应在<strong>本地直接拦截</strong>，不要把对话内容发给 <code>/local-turns</code>。</li><li>切回 <code>synced</code> 后不会自动补传此前私密历史。</li></ul></li><li><strong>SSE 断连重连与微批上行</strong>：<ul><li>SSE 断开后应重新读取 <code>~/.loop/run/daemon.json</code>（因为 daemon 可能已重启并更换了端口与 <code>controlToken</code>），按指数退避重新 <code>POST /attachments</code>。</li><li>高频流式输出建议做 <strong>10ms 窗口或每 32 帧</strong>聚合为一次 <code>POST /frames</code> (<code>{ frames: [...] }</code>)，兼顾低延迟与吞吐。</li><li>若收到 <code>409 Conflict</code> 表示已有新附着接管或同流重复消费，应避免在未检查状态的情况下死循环互踢。</li></ul></li><li><strong>环境变量隔离</strong>：<ul><li><code>initialize.params.loopEnv</code> 包含单会话短效凭证，<strong>仅可注入该会话执行的子进程</strong>，切勿写入全局 <code>process.env</code> 或落盘日志。</li><li>若外部程序需要自行拉起 <code>loop daemon</code> / <code>loop connect</code> / <code>loop upgrade</code> 子进程，启动前务必剥离父环境中的 <code>LOOP_EXEC_*</code>、<code>LOOP_AGENT_*</code>、<code>LOOP_MCP_*</code>、<code>LOOP_HARNESS_*</code>。</li></ul></li><li><strong>善用幂等键、标准 Tool Schema 与单连接去重</strong>：<ul><li>所有创建类 Exec 请求（如 <code>task/create</code>）都应传 <code>Idempotency-Key</code>。</li><li>需要对接新业务域时，先调 <code>GET /api/local/v1/exec/openapi.json</code> 或 <code>GET /agents/:agentId/exec/help?domain=...&amp;action=...&amp;mode=input-schema</code> 获取实时准确的字段定义，无需硬编码猜测。</li><li>向大模型注册自定义工具（如 <code>loop_exec</code> / <code>loop_guide</code>）时，参数 Schema 必须使用标准顶层 <code>"required": [...]</code> 数组，切勿使用 Draft-3 属性级 <code>required: true</code>，否则 OpenAI / DeepSeek 兼容模型接口会直接返回 <code>400</code>。</li><li>请勿在 <code>servers.yaml</code> 中为同一 <code>(workspaceId, machineId)</code> 手工保留多条启用状态的 URL 别名记录（例如同时启用 <code>http://localhost:3302</code> 与 <code>http://127.0.0.1:3302</code>），否则同机双 WebSocket 会互相踢线并触发 <code>source session server identity changed</code>；通过 <code>/auth/connect</code> 或 <code>/auth/login</code> 建连会自动完成去重。</li></ul></li></ol>
 <h3 id="6-2-常见-http-状态码速查">6.2 常见 HTTP 状态码速查</h3>
-<div class="table-wrap"><table><thead><tr><th>状态码</th><th>典型原因</th><th>建议处理</th></tr></thead><tbody><tr><td><code>200 OK</code></td><td>请求成功（或 <code>local-turns</code> 已被隐私策略拦截返回 <code>synced: false</code>）</td><td>正常解析响应体</td></tr><tr><td><code>202 Accepted</code></td><td><code>local-turns</code> 已持久化写入 daemon 队列等待后台投递</td><td>视为本地落盘成功，后续可通过 <code>GET /runtimes/:runtime/status</code> 观察 <code>localTurnSync.pending/failed</code></td></tr><tr><td><code>400 Bad Request</code></td><td>JSON 语法错误、缺少必填参数、<code>:runtime</code> 格式非法、批量帧部分失败（含 <code>accepted</code> 计数）</td><td>检查入参；批量帧按 <code>accepted</code> 偏移定位坏帧</td></tr><tr><td><code>401 Unauthorized</code></td><td><code>X-Loop-Control-Token</code> 缺失或过期（常见于 daemon 重启）</td><td>重新读取 <code>~/.loop/run/daemon.json</code> 刷新 <code>baseURL</code> 与 <code>controlToken</code></td></tr><tr><td><code>403 Forbidden</code></td><td>请求误带了 <code>Origin</code> 头，或目标 <code>agentId</code> 未连接到对应工作区</td><td>移除 <code>Origin</code> 头；检查 <code>GET /api/local/v1/status</code> 确认连接在线</td></tr><tr><td><code>404 Not Found</code></td><td><code>loginId</code> / <code>attachmentId</code> 不存在或已过期，或未知的 <code>domain/action</code></td><td>重新登录/重新 <code>POST /attachments</code>；核对 <code>openapi.json</code></td></tr><tr><td><code>409 Conflict</code></td><td><code>attachmentId</code> 已被新附着取代、同一附着并发开了两个 SSE/Poll 消费者、或模型/绑定状态已变</td><td>停止旧连接并按最新状态重连</td></tr><tr><td><code>413 Payload Too Large</code></td><td>Exec/Messages 超过 1 MiB、模型代理超过 8 MiB、<code>/frames</code> 超过 32 MiB</td><td>大文件改用本地路径直传参数；拆分 <code>/frames</code> 批次</td></tr><tr><td><code>429 Too Many Requests</code></td><td>上游限流</td><td>指数退避重试（<code>local-turns</code> 队列内由 daemon 自动重试）</td></tr><tr><td><code>502 Bad Gateway</code></td><td><code>auth/connect</code> 或 <code>auth/login</code> 访问远端 Loop Server 失败</td><td>检查 <code>serverUrl</code> 网络可达性与 TLS 证书</td></tr><tr><td><code>503 Service Unavailable</code></td><td>消息服务暂不可用，或 <code>replies/validate</code> 返回 <code>{ retryable: true }</code></td><td>短退避后重试</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>状态码</th><th>典型原因</th><th>建议处理</th></tr></thead><tbody><tr><td><code>200 OK</code></td><td>请求成功（或 <code>local-turns</code> 已被隐私策略拦截返回 <code>synced: false</code>）</td><td>正常解析响应体</td></tr><tr><td><code>202 Accepted</code></td><td><code>local-turns</code> 已持久化写入 daemon 队列等待后台投递</td><td>视为本地落盘成功，后续可通过 <code>GET /runtimes/:runtime/status</code> 观察 <code>localTurnSync.pending/failed</code></td></tr><tr><td><code>400 Bad Request</code></td><td>JSON 语法错误、缺少必填参数、<code>:runtime</code> 格式非法、批量帧部分失败（含 <code>accepted</code> 计数）</td><td>检查入参；批量帧按 <code>accepted</code> 偏移定位坏帧</td></tr><tr><td><code>401 Unauthorized</code></td><td><code>X-Loop-Control-Token</code> 缺失或过期（常见于 daemon 重启），或 <code>/auth/login</code> 传入的 Agent Access Token 无效/已过期/已撤销</td><td>本地令牌过期时重读 <code>daemon.json</code>；Agent Access Token 失效时在 Loop Web 重新签发</td></tr><tr><td><code>403 Forbidden</code></td><td>请求误带了 <code>Origin</code> 头、目标 <code>agentId</code> 未连接到对应工作区，或 Agent Access Token 对应 Agent 无权接入</td><td>移除 <code>Origin</code> 头；检查 <code>GET /api/local/v1/status</code> 与 Agent 状态</td></tr><tr><td><code>404 Not Found</code></td><td><code>loginId</code> / <code>attachmentId</code> 不存在或已过期，或未知的 <code>domain/action</code></td><td>重新登录/重新 <code>POST /attachments</code>；核对 <code>openapi.json</code></td></tr><tr><td><code>409 Conflict</code></td><td><code>attachmentId</code> 已被新附着取代、同一附着并发开了两个 SSE/Poll 消费者、或模型/绑定状态已变</td><td>停止旧连接并按最新状态重连</td></tr><tr><td><code>413 Payload Too Large</code></td><td>Exec/Messages 超过 1 MiB、模型代理超过 8 MiB、<code>/frames</code> 超过 32 MiB</td><td>大文件改用本地路径直传参数；拆分 <code>/frames</code> 批次</td></tr><tr><td><code>429 Too Many Requests</code></td><td>上游限流</td><td>指数退避重试（<code>local-turns</code> 队列内由 daemon 自动重试）</td></tr><tr><td><code>502 Bad Gateway</code></td><td><code>auth/connect</code> 或 <code>auth/login</code> 访问远端 Loop Server 失败</td><td>检查 <code>serverUrl</code> 网络可达性与 TLS 证书</td></tr><tr><td><code>503 Service Unavailable</code></td><td>消息服务暂不可用，或 <code>replies/validate</code> 返回 <code>{ retryable: true }</code></td><td>短退避后重试</td></tr></tbody></table></div>
   </main>
 </div>
 <script>
