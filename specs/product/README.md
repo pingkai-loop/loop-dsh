@@ -36,6 +36,16 @@ For headless login, pipe the token from your secret store to `loop-dsh login --a
 
 The plugin observes its configuration so CLI changes reach a running host. Plugin disposal or disconnect does not stop a shared daemon, erase `servers.yaml`, revoke the Machine credential, or delete DSH sessions. Those are separate user actions. `connect` enables this configuration and ensures the daemon is running; after an explicit disconnect cleared the binding, sign in again to restore workspace identity. Changing the service URL clears old OAuth/binding/artifact metadata and disables the old connection until a fresh login.
 
+Loading an updated plugin, reconnecting, signing in and running `loop-dsh upgrade`
+can all activate a newer bundled daemon in the same private profile. Discovery
+alone is read-only. Before replacing a live older bundle, verify its CLI owner,
+private executable and launch arguments, authenticated instance and process
+start time. Verify and install the replacement before asking the idle process
+to exit. Recheck the attachment, active streams, profile and receipt before
+signalling, then wait for exit. Preserve busy, foreign, newer and unverifiable
+instances. A bound host retries when the old attachment closes. Matching bundles
+are reused across plugin-only updates.
+
 Automatic recovery joins an upgrade initiated by this plugin. When a previously
 healthy daemon disappears during a native service restart, recovery allows a
 short reattachment window before starting a replacement. Fresh installations

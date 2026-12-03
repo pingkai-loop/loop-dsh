@@ -12,6 +12,7 @@ import {
   normalizeLoopServerUrl,
 } from "./config.js";
 import {
+  DaemonUpgradeRequired,
   type DaemonManager,
   type EnsureDaemonResult,
   normalizeDaemonBaseUrl,
@@ -468,6 +469,9 @@ export async function loginAndBootstrap(
   // available so PKCE, token exchange, bootstrap, and live ServerManager
   // reconciliation stay entirely inside loop daemon.
   const runningDaemon = await options.daemonManager.inspectRunningDaemon(savedConfig).catch(error => {
+    if (error instanceof DaemonUpgradeRequired) {
+      return options.daemonManager.ensureDaemonRunning(undefined, { signal, assertCurrent });
+    }
     if (accessToken) throw error;
     return null;
   });

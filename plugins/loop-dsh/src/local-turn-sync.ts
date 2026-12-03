@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { type ConfigStore, type HostSyncMode, normalizeSyncMode } from "./config.js";
-import { DaemonDrainingError, type DaemonReceipt } from "./daemon-manager.js";
+import { DaemonDrainingError, DaemonUpgradeRequired, type DaemonReceipt } from "./daemon-manager.js";
 import { WorkspaceNotReadyError, type LocalWorkspace } from "./workspace-routing.js";
 import { type CordisLikeContext, type SessionRuntimeContext, LOOP_RUNTIME_SOURCE_KIND } from "./runtime-bridge.js";
 
@@ -586,7 +586,9 @@ export class LocalTurnSyncClient {
             return;
           }
           catch (error) {
-            const retryable = error instanceof LocalSyncError ? error.retryable : error instanceof DaemonDrainingError || error instanceof WorkspaceNotReadyError || error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
+            const retryable = error instanceof LocalSyncError ? error.retryable :
+              error instanceof DaemonDrainingError || error instanceof DaemonUpgradeRequired ||
+              error instanceof WorkspaceNotReadyError || error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError");
             if (!retryable) throw error;
             if (attempt === 5) {
               const message = `DSH session ${input.dshSessionId} is waiting to sync to Loop. Keep DSH open; syncing will retry automatically when the connection or workspace is ready. Your local messages are retained.`;

@@ -10,6 +10,7 @@ import {
 import {
   DaemonManager,
   DaemonCompatibilityError,
+  DaemonUpgradeRequired,
   type DaemonReceipt,
   type EnsureDaemonResult,
   type HostRuntimeBridgeStatus,
@@ -337,7 +338,8 @@ export class LoopDshService {
         config: publicLoopDshConfig(config), daemonRunning: incompatible,
         daemonReceipt: incompatible ? (({ controlToken: _secret, ...receipt }) => receipt)(error.receipt) : null,
         bridgeStatus: null, bridgeConnected: false, daemonUpgradeRequired: incompatible,
-        connectionError: error instanceof Error ? error.message : String(error),
+        connectionError: error instanceof DaemonUpgradeRequired ? undefined :
+          error instanceof Error ? error.message : String(error),
       };
     }
     return {
