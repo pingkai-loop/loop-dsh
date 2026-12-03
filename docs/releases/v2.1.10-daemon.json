@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "platform": "darwin",
+      "arch": "arm64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_darwin_arm64.tar.zst",
+      "sha256": "865668aa98d5d971a7a4c227bd53ec2cba95a40d6cc45c0e78433d5a52b089a8"
+    },
+    {
+      "platform": "darwin",
+      "arch": "x64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_darwin_amd64.tar.zst",
+      "sha256": "314c1fa0dc7f932c0631c944e36b2db2a44a43d0dc43d425fb198f55f52fa277"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_linux_amd64.tar.zst",
+      "sha256": "544ab26277e32d2f2416c2d45309d4cb8e32550722e47d7dca95fa19f4f6d7eb"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_linux_arm64.tar.zst",
+      "sha256": "44d4bbede5e6d462156198fb69d5a6bbd4c04af610f7efd7fa5dcdc4d76f1567"
+    },
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_windows_amd64.tar.zst",
+      "sha256": "2be4b4f9a948dd1af9f21be3a19a9af3e412518ff604eeb8ecb77e29f70f3883"
+    },
+    {
+      "platform": "win32",
+      "arch": "arm64",
+      "version": "2.1.10",
+      "archive": "loop_2.1.10_windows_arm64.tar.zst",
+      "sha256": "b32e3ef4ebe5872ee1dcdf5a4277dc288fe901194f94289c87269ee5b906bbf6"
+    }
+  ],
+  "source": {
+    "repository": "https://git.pingcap.cn/pingkai/loop",
+    "commit": "b72c59bf1d5cc7c9a04b22cb95b4b83a4a52d424",
+    "build": "CGO_ENABLED=0 GOEXPERIMENT=arenas go build -buildvcs=false -trimpath -tags nomsgpack -ldflags \"-s -w -X go.pingkai.cn/loop/desktop/internal/infra/version.Version=2.1.10 -X go.pingkai.cn/loop/desktop/internal/infra/version.Commit=b72c59bf1d5cc7c9a04b22cb95b4b83a4a52d424\" ./cmd/loop (Go 1.26.3, USTAR mtime=0, zstd -19 -T1)"
+  }
+}
