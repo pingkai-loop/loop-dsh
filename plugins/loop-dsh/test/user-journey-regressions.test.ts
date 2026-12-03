@@ -19,7 +19,7 @@ import { startLoopbackCallbackServer } from "../src/oauth-bootstrap.js";
 const execFileAsync = promisify(execFile);
 const cliEntryPath = resolve(dirname(fileURLToPath(import.meta.url)), "../../dist/cli.js");
 
-test("CLI status reports bridgeConnected=true when daemon confirms an attached live host", async () => {
+test("CLI status and login against a running private daemon", async t => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-cli-status-"));
   const stateDir = join(root, "dsh-home", "loop-dsh");
   const loopConfigDir = join(root, "loop-config");
@@ -30,7 +30,24 @@ test("CLI status reports bridgeConnected=true when daemon confirms an attached l
   writeFileSync(join(root,"package/package.json"), JSON.stringify({type:"module"}));
   mkdirSync(join(loopConfigDir, "dsh-daemon/run"), { recursive: true });
 
-  const daemonServer = createServer((req, res) => {
+  const loginRequests: Record<string, unknown>[] = [];
+  const binding = { workspaceId: "ws_test", machineId: "machine", agentId: "pinned", isSuperAgent: false };
+  const daemonServer = createServer(async (req, res) => {
+    if (req.url === "/api/local/v1/auth/login") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString());
+      loginRequests.push(body);
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(body.accessToken
+        ? { phase: "connected", loginId: "token-login", binding }
+        : { phase: "authorizing", loginId: "browser", authorizeUrl: "https://loop.example/authorize" }));
+      return;
+    }
+    if (req.url === "/api/local/v1/auth/login/browser") {
+      res.end(JSON.stringify({ phase: "connected", binding }));
+      return;
+    }
     if (req.url === "/api/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ instanceId: "ins_cli_test", draining: false }));
@@ -84,23 +101,45 @@ test("CLI status reports bridgeConnected=true when daemon confirms an attached l
   );
 
   try {
-    const { stdout } = await execFileAsync(process.execPath, [
-      join(root,"package/dist/cli.js"),
-      "status",
-      "--dsh-home",
-      join(root, "dsh-home"),
-      "--config-dir",
-      loopConfigDir,
-    ]);
-    const parsed = JSON.parse(stdout) as {
-      daemonRunning: boolean;
-      bridgeConnected: boolean;
-      bridgeStatus: { attached: boolean };
+    const cli = (args: string[], stdin?: string) => {
+      const child = execFileAsync(process.execPath, [join(root, "package/dist/cli.js"), ...args, "--state-dir", stateDir], {
+        env: { ...process.env, LOOP_ACCESS_TOKEN: "ambient-token-must-be-ignored" },
+      });
+      child.child.stdin!.end(stdin);
+      return child;
     };
-    assert.equal(parsed.daemonRunning, true);
-    assert.equal(parsed.bridgeStatus.attached, true);
-    assert.equal(parsed.bridgeConnected, true);
-    assert.equal(stdout.includes("secret-control-token"), false);
+    await t.test("status reports bridgeConnected when the daemon confirms a live host", async () => {
+      const { stdout } = await cli(["status"]);
+      const parsed = JSON.parse(stdout);
+      assert.equal(parsed.daemonRunning, true);
+      assert.equal(parsed.bridgeStatus.attached, true);
+      assert.equal(parsed.bridgeConnected, true);
+      assert.ok(!stdout.includes("secret-control-token"));
+    });
+    for (const source of ["argument", "stdin"] as const) {
+      await t.test(`login accepts an explicit token via ${source}`, async () => {
+        const secret = "loop_at_cli_" + source;
+        const result = source === "argument" ? await cli(["login", "--access-token", secret])
+          : await cli(["login", "--access-token-stdin"], "  " + secret + "\n");
+        assert.equal(loginRequests.at(-1)?.accessToken, secret);
+        assert.equal(JSON.parse(result.stdout).binding.agentId, "pinned");
+        assert.ok(!(result.stdout + result.stderr).includes(secret));
+      });
+    }
+    await t.test("blank or conflicting token sources cannot start a login", async () => {
+      const before = loginRequests.length;
+      for (const args of [["--access-token", "  "], ["--access-token-stdin"], ["--access-token=", "--access-token-stdin"]]) {
+        await assert.rejects(cli(["login", ...args], "  "), /blank|either/);
+      }
+      assert.equal(loginRequests.length, before);
+    });
+    await t.test("browser login ignores ambient tokens and prints the pending URL with --no-browser", async () => {
+      const result = await cli(["login", "--no-browser"]);
+      assert.equal(loginRequests.at(-1)?.accessToken, undefined);
+      assert.match(result.stdout, /Open this URL in your browser to authorize Loop/);
+      assert.match(result.stdout, /https:\/\/loop.example\/authorize/);
+      assert.match(result.stdout, /"agentId": "pinned"/);
+    });
   } finally {
     await new Promise<void>((resolve) => daemonServer.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });

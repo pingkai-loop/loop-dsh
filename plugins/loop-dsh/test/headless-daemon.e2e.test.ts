@@ -11,7 +11,8 @@ import test from "node:test";
 import { loopBinaryFilename, LoopDshService } from "../src/index.js";
 import { buildTarGz } from "./helpers/tar.js";
 
-const HEADLESS_BIN_PATH = process.env.LOOP_HEADLESS_BIN || "/tmp/loop-headless";
+const tokenDaemon = "/tmp/loop-headless-agent-token";
+const HEADLESS_BIN_PATH = process.env.LOOP_HEADLESS_BIN || (existsSync(tokenDaemon) ? tokenDaemon : "/tmp/loop-headless");
 
 async function readBodyText(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
@@ -24,7 +25,7 @@ async function readBodyText(req: IncomingMessage): Promise<string> {
 test(
   "Daemon integration with real headless binary and simulated OAuth/DSH host: bootstrap -> bundled daemon -> attach & bindings",
   { skip: !existsSync(HEADLESS_BIN_PATH) ? `Headless binary not found at ${HEADLESS_BIN_PATH}` : false },
-  async () => {
+  async t => {
     const workDir = mkdtempSync(join(tmpdir(), "loop-dsh-headless-e2e-"));
     const stateDir = join(workDir, "plugin-state");
     const loopConfigDir = join(workDir, "dot-loop");
@@ -37,6 +38,9 @@ test(
     ]);
     const archiveSha256 = createHash("sha256").update(archiveBytes).digest("hex");
 
+    const agentToken = "loop_at_e2e_test";
+    const tokenRequests: string[] = [];
+    let browserRegistrations = 0;
     let savedChallenge = "";
     let savedRedirectUri = "";
     let connectExchanged = false;
@@ -45,7 +49,10 @@ test(
     const mockLoopServer = createServer(async (req, res) => {
       const reqUrl = new URL(req.url ?? "/", mockServerUrl || "http://127.0.0.1");
 
+      const tokenBootstrap = req.headers.authorization === "Bearer " + agentToken;
+      if (tokenBootstrap) tokenRequests.push(reqUrl.pathname);
       if (req.method === "POST" && reqUrl.pathname === "/api/v1/auth/oauth/register") {
+        browserRegistrations++;
         const body = JSON.parse(await readBodyText(req)) as { redirect_uris: string[] };
         savedRedirectUri = body.redirect_uris[0] ?? "";
         res.writeHead(201, { "Content-Type": "application/json" });
@@ -108,7 +115,7 @@ test(
             userId: "usr_1",
             memberId: "mem_1",
             machines: [],
-            agents: [],
+            agents: tokenBootstrap ? [{ id: "agt_pinned", name: "dsh-assistant", runtime: "deepseek-harness" }] : [],
             daemonArtifact: {
               version: "v2.0.0-e2e",
               archiveUrl: `${mockServerUrl}/internal/daemon-artifacts/loop-headless.tar.gz`,
@@ -121,7 +128,12 @@ test(
 
       if (req.method === "POST" && reqUrl.pathname === "/api/v1/auth/oauth/bootstrap") {
         const body = JSON.parse(await readBodyText(req));
-        assert.equal(body.agentName, "DSH Assistant", "an explicit requested name must still reach bootstrap");
+        if (tokenBootstrap) {
+          assert.equal(body.runtime, "deepseek-harness");
+          assert.equal(body.agentName, undefined);
+        } else {
+          assert.equal(body.agentName, "DSH Assistant", "an explicit requested name must still reach bootstrap");
+        }
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(
           JSON.stringify({
@@ -133,7 +145,7 @@ test(
               connectToken: "mct_e2e_connect_1",
             },
             agent: {
-              id: "agt_e2e_1",
+              id: tokenBootstrap ? "agt_pinned" : "agt_e2e_1",
               memberId: "mem_agt_1",
               name: "dsh-assistant",
               displayName: "DSH Assistant",
@@ -311,6 +323,43 @@ test(
       assert.equal(service.runtimeBridge.isConnected, true);
 
       await service.disconnect();
+
+      await t.test("Agent token cold start exchanges the Machine credential and attaches the host", async tokenTest => {
+        const headless = new LoopDshService({
+          stateDir: join(workDir, "token-state"), loopConfigDir: join(workDir, "token-loop"),
+          bundledDaemonDir: join(workDir, "package", "daemon"), env: pollutedEnv,
+          hostAdapter: { async openSession() {}, async runTurn() {} },
+        });
+        const login = async () => {
+          connectExchanged = false;
+          tokenRequests.length = 0;
+          const result = await headless.loginAndBootstrap({ loopServerUrl: mockServerUrl, accessToken: agentToken,
+            onAuthorizeUrl: () => assert.fail("Agent token login invoked browser authorization") });
+          assert.deepEqual(tokenRequests, ["/api/v1/auth/oauth/bootstrap/context", "/api/v1/auth/oauth/bootstrap"]);
+          assert.equal(connectExchanged, true);
+          assert.equal(result.binding.agentId, "agt_pinned");
+          assert.equal((await headless.getStatus()).bridgeStatus?.attached, true);
+          assert.ok(!readFileSync(headless.configStore.configPath, "utf8").includes(agentToken));
+        };
+        try {
+          await login();
+          await tokenTest.test("running token-capable Go daemon performs synchronous Agent login", async native => {
+            const previousRegistrations = browserRegistrations;
+            try { await login(); }
+            catch (error) {
+              // A pre-token local-http-api daemon treats this POST as a PKCE request.
+              // Only the legacy fixture may skip. A supplied token build must pass.
+              if (HEADLESS_BIN_PATH === "/tmp/loop-headless" && browserRegistrations > previousRegistrations &&
+                  error instanceof Error && error.message.includes("did not return a connected Agent binding")) {
+                native.skip("Installed legacy daemon requested browser OAuth. Requires a token-capable build.");
+                return;
+              }
+              throw error;
+            }
+            assert.equal(browserRegistrations, previousRegistrations);
+          });
+        } finally { await headless.dispose({ stopSpawnedDaemon: true }); }
+      });
     } finally {
       await service.dispose({ stopSpawnedDaemon: true });
       await new Promise<void>((resolve) => mockLoopServer.close(() => resolve()));
