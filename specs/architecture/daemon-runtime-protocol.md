@@ -22,6 +22,16 @@ reply routing. It preserves the existing daemon ownership and echo boundaries.
 
 These tokens do not authorize workspace, message, Task, knowledge, or MCP calls from the plugin. `POST /api/v1/auth/oauth/revoke` revokes the login grant; it does not remove the daemon's Machine credentials. Pending login results must not restore a binding after disconnect, cancel, or a server change.
 
+### Agent-scoped Access Token bootstrap
+
+An owner can create a token in **Loop Web → Agent Settings → Access Tokens**. Its `loop.machine.bootstrap` scope binds one Agent, workspace and authorizing owner. Agent Settings controls the Agent's identity and Super Agent privileges.
+
+1. With a running private daemon advertising `local-http-api`, DSH sends one `POST /api/local/v1/auth/login` to the numeric loopback receipt URL with `X-Loop-Control-Token` and no `Origin`. The JSON contains `serverUrl`, `accessToken`, `runtime: "deepseek-harness"`, `machineName`, optional `existingMachineId` and `workDir`, `clientName: "Loop for DeepSeek Harness"` and `hostSource: "dsh"`. HTTP 200 with `phase: "connected"` and `binding` completes login synchronously. No callback, browser or polling is needed.
+2. Without a running daemon advertising that API, DSH sends the token as a Bearer credential to `GET /api/v1/auth/oauth/bootstrap/context?os=…&arch=…&runtime=deepseek-harness` and `POST /api/v1/auth/oauth/bootstrap`. It supplies the DSH runtime and Machine selection. It omits Agent overrides by default. The daemon consumes the returned one-time Machine connect token.
+3. Both paths fence pending work against cancellation and connection-generation changes. A successful login saves the binding and clears previous browser OAuth and page-session credentials. The Agent token stays in memory. A rejected token ends the attempt, including on HTTP 401 or 403.
+
+Runtime traffic continues through the daemon. Revoking an Access Token in Agent Settings prevents subsequent bootstrap with it. An already-connected Machine retains its own credential lifecycle.
+
 ## 2. Daemon Discovery and Local Authorization
 
 `daemon-manager.ts` reads `<loopConfigDir>/run/daemon.json`, accepting receipt fields `instance_id` / `instanceId`, `pid`, `baseURL` (with `base_url` / `baseUrl` compatibility), and `control_token` / `controlToken`.

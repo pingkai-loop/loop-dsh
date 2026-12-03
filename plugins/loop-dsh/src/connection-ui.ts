@@ -30,6 +30,7 @@ function parseAssociation(raw: unknown, preview = false): SessionAssociationSele
 export class ConnectionUiController {
   private login: LoginView = { phase: "idle" };
   private attempt?: { serverUrl?: string; abort: AbortController; ready: Promise<string>; done: Promise<void> };
+  private tokenAttempt?: { abort: AbortController; done: Promise<ConnectionView> };
   private mutation?: string;
   private closed = false;
 
@@ -77,6 +78,32 @@ export class ConnectionUiController {
       if (this.attempt === attempt) this.attempt = undefined;
     });
     return { authorizeUrl: await ready };
+  }
+
+  private async loginWithToken(serverUrl: string | undefined, accessToken: string, signal?: AbortSignal): Promise<ConnectionView> {
+    if (this.attempt) throw new Error("Finish or cancel the current browser sign-in first");
+    if (this.tokenAttempt) throw new Error("Wait for the current login operation to finish");
+    const abort = new AbortController();
+    const loginSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+    const done = this.mutate("login", async () => {
+      this.login = { phase: "connecting" };
+      try {
+        await this.service.loginAndBootstrap({
+          loopServerUrl: serverUrl, accessToken, requestPageSession: false, openBrowser: false, signal: loginSignal,
+        });
+        this.login = { phase: loginSignal.aborted ? "cancelled" : "connected" };
+      } catch {
+        if (loginSignal.aborted) this.login = { phase: "cancelled" };
+        else {
+          this.login = { phase: "error", error: "tokenLoginFailed" };
+          throw new Error("Access Token sign-in failed. Check the token and Loop server address.");
+        }
+      }
+      return await this.snapshot();
+    });
+    this.tokenAttempt = { abort, done };
+    try { return await done; }
+    finally { this.tokenAttempt = undefined; }
   }
 
   /** Hold only bounded connection mutations; the browser authorization wait stays cancellable. */
@@ -131,6 +158,11 @@ export class ConnectionUiController {
           if (input.syncMode !== "synced" && input.syncMode !== "local_only") throw new Error("Invalid session sync mode");
           return { ok: true, value: await this.mutate("session privacy", () => this.service.setSessionSyncMode(input.dshSessionId as string, input.syncMode as "synced" | "local_only")) };
         }
+        case "login-with-token": {
+          if (input.serverUrl !== undefined && typeof input.serverUrl !== "string") throw new Error("serverUrl must be a string");
+          if (typeof input.accessToken !== "string" || !input.accessToken.trim()) throw new Error("Access Token is required");
+          return { ok: true, value: await this.loginWithToken(input.serverUrl, input.accessToken.trim(), signal) };
+        }
         case "login": {
           if (input.serverUrl !== undefined && typeof input.serverUrl !== "string") throw new Error("serverUrl must be a string");
           return { ok: true, value: await this.startLogin(input.serverUrl as string | undefined) };
@@ -159,6 +191,10 @@ export class ConnectionUiController {
           }) };
         }
         case "cancel-login": {
+          if (this.tokenAttempt) {
+            this.tokenAttempt.abort.abort();
+            return { ok: true, value: await this.tokenAttempt.done };
+          }
           return { ok: true, value: await this.mutate("cancel-login", async () => {
             const attempt = this.attempt;
             attempt?.abort.abort();
@@ -167,6 +203,10 @@ export class ConnectionUiController {
           }) };
         }
         case "disconnect": {
+          if (this.tokenAttempt) {
+            this.tokenAttempt.abort.abort();
+            await this.tokenAttempt.done.catch(() => {});
+          }
           return { ok: true, value: await this.mutate("disconnect", async () => {
             const attempt = this.attempt;
             attempt?.abort.abort();
@@ -186,6 +226,7 @@ export class ConnectionUiController {
   async dispose(): Promise<void> {
     this.closed = true;
     this.attempt?.abort.abort();
-    await this.attempt?.done;
+    this.tokenAttempt?.abort.abort();
+    await Promise.allSettled([this.attempt?.done, this.tokenAttempt?.done]);
   }
 }

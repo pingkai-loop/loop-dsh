@@ -24,6 +24,12 @@ Loop resource references in local DSH answers open through the host's public Sid
 
 Universal releases (`loop-dsh.tgz`) contain the native headless archives for macOS, Linux and Windows on x64 and ARM64. Releases also publish smaller single-platform archives (`loop-dsh-<platform>-<arch>.tgz`, built via `--target <platform>-<arch>`) that declare their single `os`/`cpu` restriction and bundle only that platform's daemon. Missing or corrupt bundled artifacts are installation errors; the plugin reports them rather than silently downloading a replacement. Source checkouts also require a staged platform archive to start a daemon. The independent executable is not a Node native addon and installs without `postinstall` compilation.
 
+### Connect with an Agent Access Token
+
+In Loop Web, open the target Agent's **Settings → Access Tokens**, create a token and copy it when shown. In DSH **Settings → Loop**, confirm the server address, expand **Use Access Token**, paste the token and select **Connect**. The server binds the Machine to that Agent using its existing name and permissions. The token is used only for bootstrap and is cleared from the form on submission. To view an embedded page as the Human, use its browser sign-in prompt.
+
+For headless login, pipe the token from your secret store to `loop-dsh login --access-token-stdin`. Alternatively, pass `loop-dsh login --access-token <token>` where command-line arguments are safe to expose. Specify one token source. Plain `loop-dsh login` always starts the browser flow, even when `LOOP_ACCESS_TOKEN` is set.
+
 ### Disconnect and Reconnect
 
 `disconnect` first persists `enabled=false`, clears the active OAuth metadata and workspace binding, and detaches this host. It then attempts OAuth revocation. If the remote revoke fails, report that failure while keeping the plugin locally disconnected. A delayed login callback must not re-enable a canceled or disconnected configuration.

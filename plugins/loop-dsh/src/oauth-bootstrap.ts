@@ -68,6 +68,7 @@ export interface LoginAndBootstrapOptions {
   configStore: ConfigStore;
   daemonManager: DaemonManager;
   loopServerUrl?: string;
+  accessToken?: string;
   machineName?: string;
   existingMachineId?: string;
   agentName?: string;
@@ -284,209 +285,33 @@ export async function startLoopbackCallbackServer(
   };
 }
 
-export async function loginAndBootstrap(
-  options: LoginAndBootstrapOptions,
-): Promise<LoginAndBootstrapResult> {
-  options.signal?.throwIfAborted();
-  const rawServerUrl = options.loopServerUrl ?? options.configStore.read().loopServerUrl;
-  if (!rawServerUrl) {
-    throw new Error("loopServerUrl is required before starting OAuth login");
+interface DaemonLoginView {
+  loginId?: string;
+  phase: string;
+  authorizeUrl?: string;
+  binding?: LoopDshBinding;
+  error?: string;
+}
+
+async function readLoginJson<T>(response: Response, operation: string, sensitive: boolean): Promise<T> {
+  if (!response.ok) {
+    // Upstream error bodies may include the submitted credentials.
+    const detail = sensitive ? "" : ": " + await response.text();
+    throw new Error(`${operation} failed (${response.status})${detail}`);
   }
-  const serverUrl = normalizeLoopServerUrl(rawServerUrl);
-  const savedConfig = options.configStore.configure({ loopServerUrl: serverUrl });
-  const savedBinding = savedConfig.lastBinding ?? savedConfig.binding;
-  const generation = randomUUID();
-  options.configStore.update(current => ({ ...current, connectionGeneration: generation }));
-  const superseded = new AbortController();
-  const signal = AbortSignal.any([superseded.signal, ...(options.signal ? [options.signal] : [])]);
-  const assertCurrent = () => {
-    signal.throwIfAborted();
-    if (options.configStore.read().connectionGeneration !== generation) throw new Error("Loop authorization cancelled by a newer connection operation");
-  };
-  const configChanged = () => {
-    try { assertCurrent(); } catch (error) { superseded.abort(error); }
-  };
-  const rawFetch = options.fetchImpl ?? fetch;
-  const fetchImpl: typeof fetch = (input, init) => {
-    assertCurrent();
-    return rawFetch(input, { ...init, redirect: "error", signal: AbortSignal.any([
-      signal, init?.signal ?? AbortSignal.timeout(30_000),
-    ]) });
-  };
-
-  const hostName = hostname() || "dsh-host";
-  // Loop also matches Machines by name when no existing ID is supplied.
-  // A bare hostname can select Desktop's Machine and rotate its credentials.
-  const profileId = options.configStore.machineProfileId(savedConfig);
-  const machineName = savedBinding?.serverUrl === serverUrl && !options.machineName
-    ? savedBinding.machineName : `DSH-${profileId} ${options.machineName?.trim() || hostName}`;
-  // Supplying a name asks Loop to rename an existing Super Agent. Omit it
-  // during ordinary login so the server preserves the owner's display name.
-  const requestedAgentName = options.agentName?.trim() || undefined;
-  const callbackTimeoutMs = options.callbackTimeoutMs ?? 180_000;
-
-  // Prefer the running daemon's native /api/local/v1/auth/login HTTP flow when
-  // available so PKCE, token exchange, bootstrap, and live ServerManager
-  // reconciliation stay entirely inside loop daemon.
-  const runningDaemon = await options.daemonManager.inspectRunningDaemon(savedConfig).catch(() => null);
-  if (!options.requestPageSession && runningDaemon?.status.daemonCapabilities?.includes("local-http-api")) {
-    watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
-    let loginId: string | undefined;
-    const daemonBaseUrl = normalizeDaemonBaseUrl(runningDaemon.receipt.baseUrl);
-    const controlHeaders = {
-      "X-Loop-Control-Token": runningDaemon.receipt.controlToken,
-      Accept: "application/json",
-    };
-    const cancelDaemonLogin = async () => {
-      if (!loginId) return;
-      await rawFetch(`${daemonBaseUrl}/api/local/v1/auth/login/${encodeURIComponent(loginId)}/cancel`, {
-        method: "POST",
-        redirect: "error",
-        headers: controlHeaders,
-        signal: AbortSignal.timeout(5_000),
-      }).catch(() => {});
-    };
-    try {
-      const startRes = await fetchImpl(`${daemonBaseUrl}/api/local/v1/auth/login`, {
-        method: "POST",
-        headers: { ...controlHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          serverUrl,
-          runtime: "deepseek-harness",
-          machineName,
-          existingMachineId:
-            options.existingMachineId ??
-            (savedBinding?.serverUrl === serverUrl ? savedBinding.machineId : undefined),
-          agentName: requestedAgentName,
-          existingAgentId:
-            options.existingAgentId ??
-            (savedBinding?.serverUrl === serverUrl ? savedBinding.agentId : undefined),
-          isSuperAgent: options.isSuperAgent ?? savedBinding?.isSuperAgent ?? true,
-          workDir: options.workDir,
-          clientName: "Loop for DeepSeek Harness",
-          hostSource: "dsh",
-        }),
-      });
-      if (!startRes.ok) {
-        const errText = await startRes.text();
-        throw new Error(`Daemon OAuth login start failed (${startRes.status}): ${errText}`);
-      }
-      const started = (await startRes.json()) as {
-        loginId: string;
-        phase: string;
-        authorizeUrl?: string;
-        error?: string;
-      };
-      loginId = started.loginId;
-      if (!loginId || !started.authorizeUrl) {
-        throw new Error("Daemon OAuth login response missing loginId or authorizeUrl");
-      }
-
-      if (options.onAuthorizeUrl) {
-        options.onProgress?.("authorizing");
-        await options.onAuthorizeUrl(started.authorizeUrl);
-      } else if (options.openBrowser !== false) {
-        await openUrlInBrowser(started.authorizeUrl);
-      }
-
-      const deadline = Date.now() + callbackTimeoutMs;
-      let reportedConnecting = false;
-      while (true) {
-        assertCurrent();
-        if (Date.now() > deadline) {
-          await cancelDaemonLogin();
-          throw new Error(`Timed out after ${callbackTimeoutMs}ms waiting for OAuth browser callback`);
-        }
-        const pollRes = await fetchImpl(
-          `${daemonBaseUrl}/api/local/v1/auth/login/${encodeURIComponent(loginId)}`,
-          { method: "GET", headers: controlHeaders },
-        );
-        if (!pollRes.ok) {
-          const errText = await pollRes.text();
-          throw new Error(`Daemon OAuth login status failed (${pollRes.status}): ${errText}`);
-        }
-        const view = (await pollRes.json()) as {
-          phase: string;
-          binding?: {
-            serverUrl: string;
-            workspaceId: string;
-            workspaceName?: string;
-            workspaceSlug?: string;
-            machineId: string;
-            machineName?: string;
-            agentId: string;
-            agentName?: string;
-            displayName?: string;
-            memberId?: string;
-            ownerMemberId?: string;
-            isSuperAgent: boolean;
-          };
-          error?: string;
-        };
-        if (view.phase === "connecting" && !reportedConnecting) {
-          reportedConnecting = true;
-          options.onProgress?.("connecting");
-        }
-        if (view.phase === "connected" && view.binding) {
-          const binding: LoopDshBinding = {
-            serverUrl: normalizeLoopServerUrl(view.binding.serverUrl || serverUrl),
-            workspaceId: view.binding.workspaceId,
-            workspaceName: view.binding.workspaceName,
-            workspaceSlug: view.binding.workspaceSlug,
-            machineId: view.binding.machineId,
-            machineName: view.binding.machineName ?? machineName,
-            agentId: view.binding.agentId,
-            memberId: view.binding.memberId ?? "",
-            ownerMemberId: view.binding.ownerMemberId ?? "",
-            agentName: view.binding.agentName ?? "DSH Assistant",
-            displayName: view.binding.displayName,
-            isSuperAgent: view.binding.isSuperAgent,
-          };
-          assertCurrent();
-          options.configStore.update((current) => ({
-            ...current,
-            enabled: true,
-            loopServerUrl: binding.serverUrl,
-            binding,
-            lastBinding: binding,
-          }));
-          const daemon = await options.daemonManager.ensureDaemonRunning(undefined, {
-            signal,
-            assertCurrent,
-          });
-          return { binding, daemon };
-        }
-        if (view.phase === "error") {
-          throw new Error(view.error || "Loop authorization failed");
-        }
-        if (view.phase === "cancelled") {
-          throw new Error("Loop authorization cancelled");
-        }
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            signal.removeEventListener("abort", onAbort);
-            resolve();
-          }, 150);
-          timer.unref?.();
-          const onAbort = () => {
-            clearTimeout(timer);
-            reject(signal.reason instanceof Error ? signal.reason : new Error("Loop authorization cancelled"));
-          };
-          signal.addEventListener("abort", onAbort, { once: true });
-        });
-      }
-    } catch (error) {
-      await cancelDaemonLogin();
-      throw error;
-    } finally {
-      unwatchFile(options.configStore.configPath, configChanged);
-    }
+  try {
+    return await response.json() as T;
+  } catch {
+    throw new Error(`${operation} returned invalid JSON`);
   }
+}
 
+async function authorizeInBrowser(
+  options: LoginAndBootstrapOptions, serverUrl: string, hostName: string, fetchImpl: typeof fetch, signal: AbortSignal,
+) {
   const state = randomBytes(24).toString("base64url");
   const { codeVerifier, codeChallenge } = generatePkcePair();
-  const callbackServer = await startLoopbackCallbackServer(state, callbackTimeoutMs, signal);
-  watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
+  const callbackServer = await startLoopbackCallbackServer(state, options.callbackTimeoutMs ?? 180_000, signal);
   const resource = `${serverUrl}/api/v1/auth/oauth/bootstrap`;
 
   try {
@@ -574,23 +399,236 @@ export async function loginAndBootstrap(
       throw new Error("OAuth token exchange returned an empty access_token");
     }
 
+    const pageTicket = options.requestPageSession ? tokenPayload.page_session_ticket : undefined;
+    return {
+      bearer: tokenPayload.access_token,
+      oauth: {
+        clientId, grantId: tokenPayload.grant_id, refreshToken: tokenPayload.refresh_token,
+        scope: tokenPayload.scope ?? OAUTH_BOOTSTRAP_SCOPE,
+        resource: tokenPayload.resource ?? resource,
+        ...(options.requestPageSession ? { pageSessionSupported: Boolean(pageTicket) } : {}),
+      },
+      pageTicket,
+    };
+  } finally {
+    await callbackServer.close();
+  }
+}
+
+export async function loginAndBootstrap(
+  options: LoginAndBootstrapOptions,
+): Promise<LoginAndBootstrapResult> {
+  options.signal?.throwIfAborted();
+  const rawServerUrl = options.loopServerUrl ?? options.configStore.read().loopServerUrl;
+  if (!rawServerUrl) {
+    throw new Error("loopServerUrl is required before starting OAuth login");
+  }
+  const serverUrl = normalizeLoopServerUrl(rawServerUrl);
+  const savedConfig = options.configStore.configure({ loopServerUrl: serverUrl });
+  const savedBinding = savedConfig.lastBinding ?? savedConfig.binding;
+  const generation = randomUUID();
+  options.configStore.update(current => ({ ...current, connectionGeneration: generation }));
+  const superseded = new AbortController();
+  const signal = AbortSignal.any([superseded.signal, ...(options.signal ? [options.signal] : [])]);
+  const assertCurrent = () => {
+    signal.throwIfAborted();
+    if (options.configStore.read().connectionGeneration !== generation) throw new Error("Loop authorization cancelled by a newer connection operation");
+  };
+  const configChanged = () => {
+    try { assertCurrent(); } catch (error) { superseded.abort(error); }
+  };
+  const accessToken = options.accessToken?.trim() || undefined;
+  const rawFetch = options.fetchImpl ?? fetch;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assertCurrent();
+    try {
+      return await rawFetch(input, { ...init, redirect: "error", signal: AbortSignal.any([
+        signal, init?.signal ?? AbortSignal.timeout(30_000),
+      ]) });
+    } catch (error) {
+      assertCurrent();
+      if (accessToken) throw new Error("Access Token login request failed");
+      throw error;
+    }
+  };
+
+  const hostName = hostname() || "dsh-host";
+  // Loop also matches Machines by name when no existing ID is supplied.
+  // A bare hostname can select Desktop's Machine and rotate its credentials.
+  const profileId = options.configStore.machineProfileId(savedConfig);
+  const machineName = savedBinding?.serverUrl === serverUrl && !options.machineName
+    ? savedBinding.machineName : `DSH-${profileId} ${options.machineName?.trim() || hostName}`;
+  // Supplying a name asks Loop to rename an existing Super Agent. Omit it
+  // during ordinary login so the server preserves the owner's display name.
+  const requestedAgentName = options.agentName?.trim() || undefined;
+  const isSuperAgent = options.isSuperAgent ?? (accessToken ? undefined : savedBinding?.isSuperAgent ?? true);
+  const callbackTimeoutMs = options.callbackTimeoutMs ?? 180_000;
+
+  // Prefer the running daemon's native /api/local/v1/auth/login HTTP flow when
+  // available so PKCE, token exchange, bootstrap, and live ServerManager
+  // reconciliation stay entirely inside loop daemon.
+  const runningDaemon = await options.daemonManager.inspectRunningDaemon(savedConfig).catch(error => {
+    if (accessToken) throw error;
+    return null;
+  });
+  assertCurrent();
+  if (accessToken) options.onProgress?.("connecting");
+  if ((accessToken || !options.requestPageSession) && runningDaemon?.status.daemonCapabilities?.includes("local-http-api")) {
+    watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
+    let loginId: string | undefined;
+    const daemonBaseUrl = normalizeDaemonBaseUrl(runningDaemon.receipt.baseUrl);
+    const controlHeaders = {
+      "X-Loop-Control-Token": runningDaemon.receipt.controlToken,
+      Accept: "application/json",
+    };
+    const cancelDaemonLogin = async () => {
+      if (!loginId) return;
+      await rawFetch(`${daemonBaseUrl}/api/local/v1/auth/login/${encodeURIComponent(loginId)}/cancel`, {
+        method: "POST",
+        redirect: "error",
+        headers: controlHeaders,
+        signal: AbortSignal.timeout(5_000),
+      }).catch(() => {});
+    };
+    const finishDaemonLogin = async (remote: LoopDshBinding) => {
+      const binding: LoopDshBinding = {
+        serverUrl: normalizeLoopServerUrl(remote.serverUrl || serverUrl),
+        workspaceId: remote.workspaceId,
+        workspaceName: remote.workspaceName,
+        workspaceSlug: remote.workspaceSlug,
+        machineId: remote.machineId,
+        machineName: remote.machineName ?? machineName,
+        agentId: remote.agentId,
+        memberId: remote.memberId ?? "",
+        ownerMemberId: remote.ownerMemberId ?? "",
+        agentName: remote.agentName ?? "DSH Assistant",
+        displayName: remote.displayName,
+        isSuperAgent: remote.isSuperAgent,
+      };
+      assertCurrent();
+      options.configStore.update((current) => ({
+        ...current,
+        ...(accessToken ? { oauth: undefined } : {}),
+        enabled: true,
+        loopServerUrl: binding.serverUrl,
+        binding,
+        lastBinding: binding,
+      }));
+      const daemon = accessToken ? { ...runningDaemon, reused: true }
+        : await options.daemonManager.ensureDaemonRunning(undefined, { signal, assertCurrent });
+      return { binding, daemon };
+    };
+    try {
+      const startRes = await fetchImpl(`${daemonBaseUrl}/api/local/v1/auth/login`, {
+        method: "POST",
+        headers: { ...controlHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          serverUrl,
+          accessToken,
+          runtime: "deepseek-harness",
+          machineName,
+          existingMachineId:
+            options.existingMachineId ??
+            (!accessToken && savedBinding?.serverUrl === serverUrl ? savedBinding.machineId : undefined),
+          agentName: requestedAgentName,
+          existingAgentId:
+            options.existingAgentId ??
+            (!accessToken && savedBinding?.serverUrl === serverUrl ? savedBinding.agentId : undefined),
+          isSuperAgent,
+          workDir: options.workDir,
+          clientName: "Loop for DeepSeek Harness",
+          hostSource: "dsh",
+        }),
+      });
+      const started = await readLoginJson<DaemonLoginView>(startRes, "Daemon OAuth login start", Boolean(accessToken));
+      loginId = started.loginId;
+      if (accessToken) {
+        if (started.phase !== "connected" || !started.binding?.workspaceId || !started.binding.machineId || !started.binding.agentId) {
+          throw new Error("The Loop daemon did not return a connected Agent binding for Access Token login");
+        }
+        return await finishDaemonLogin(started.binding);
+      }
+      if (!loginId || !started.authorizeUrl) {
+        throw new Error("Daemon OAuth login response missing loginId or authorizeUrl");
+      }
+
+      if (options.onAuthorizeUrl) {
+        options.onProgress?.("authorizing");
+        await options.onAuthorizeUrl(started.authorizeUrl);
+      } else if (options.openBrowser !== false) {
+        await openUrlInBrowser(started.authorizeUrl);
+      }
+
+      const deadline = Date.now() + callbackTimeoutMs;
+      let reportedConnecting = false;
+      while (true) {
+        assertCurrent();
+        if (Date.now() > deadline) {
+          await cancelDaemonLogin();
+          throw new Error(`Timed out after ${callbackTimeoutMs}ms waiting for OAuth browser callback`);
+        }
+        const pollRes = await fetchImpl(
+          `${daemonBaseUrl}/api/local/v1/auth/login/${encodeURIComponent(loginId)}`,
+          { method: "GET", headers: controlHeaders },
+        );
+        if (!pollRes.ok) {
+          const errText = await pollRes.text();
+          throw new Error(`Daemon OAuth login status failed (${pollRes.status}): ${errText}`);
+        }
+        const view = (await pollRes.json()) as DaemonLoginView;
+        if (view.phase === "connecting" && !reportedConnecting) {
+          reportedConnecting = true;
+          options.onProgress?.("connecting");
+        }
+        if (view.phase === "connected" && view.binding) {
+          return await finishDaemonLogin(view.binding);
+        }
+        if (view.phase === "error") {
+          throw new Error(view.error || "Loop authorization failed");
+        }
+        if (view.phase === "cancelled") {
+          throw new Error("Loop authorization cancelled");
+        }
+        await new Promise<void>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          }, 150);
+          timer.unref?.();
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason instanceof Error ? signal.reason : new Error("Loop authorization cancelled"));
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+    } catch (error) {
+      await cancelDaemonLogin();
+      throw error;
+    } finally {
+      unwatchFile(options.configStore.configPath, configChanged);
+    }
+  }
+
+  watchFile(options.configStore.configPath, { persistent: false, interval: 250 }, configChanged);
+  try {
+    const { bearer, oauth, pageTicket } = accessToken
+      ? { bearer: accessToken, oauth: undefined, pageTicket: undefined }
+      : await authorizeInBrowser(options, serverUrl, hostName, fetchImpl, signal);
     // 5. Inspect bootstrap context (workspace, existing machines/agents, headless daemon artifact).
     const platformInfo = normalizeHostPlatform();
     const ctxUrl = new URL(`${serverUrl}/api/v1/auth/oauth/bootstrap/context`);
     ctxUrl.searchParams.set("os", platformInfo.os);
     ctxUrl.searchParams.set("arch", platformInfo.arch);
+    if (accessToken) ctxUrl.searchParams.set("runtime", "deepseek-harness");
     const ctxRes = await fetchImpl(ctxUrl.toString(), {
       method: "GET",
       headers: {
-        Authorization: `Bearer ${tokenPayload.access_token}`,
+        Authorization: `Bearer ${bearer}`,
         Accept: "application/json",
       },
     });
-    if (!ctxRes.ok) {
-      const errText = await ctxRes.text();
-      throw new Error(`OAuth bootstrap context failed (${ctxRes.status}): ${errText}`);
-    }
-    const bootCtx = (await ctxRes.json()) as OAuthBootstrapContextResponse;
+    const bootCtx = await readLoginJson<OAuthBootstrapContextResponse>(ctxRes, "OAuth bootstrap context", Boolean(accessToken));
 
     const existingMachineId =
       options.existingMachineId ??
@@ -602,22 +640,22 @@ export async function loginAndBootstrap(
 
     const existingAgentId =
       options.existingAgentId ??
-      (savedBinding && savedBinding.serverUrl === serverUrl &&
+      (!accessToken && savedBinding && savedBinding.serverUrl === serverUrl &&
       savedBinding.workspaceId === bootCtx.workspaceId &&
       bootCtx.agents.some((a) => a.id === savedBinding.agentId)
         ? savedBinding.agentId
         : undefined);
 
     // 6. Provision or reuse workspace Machine (connectToken) + native deepseek-harness Agent.
-    const isSuperAgent = options.isSuperAgent ?? savedBinding?.isSuperAgent ?? true;
     const bootRes = await fetchImpl(`${serverUrl}/api/v1/auth/oauth/bootstrap`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${tokenPayload.access_token}`,
+        Authorization: `Bearer ${bearer}`,
         "Content-Type": "application/json",
         Accept: "application/json",
       },
       body: JSON.stringify({
+        runtime: accessToken ? "deepseek-harness" : undefined,
         existingMachineId,
         machineName,
         hostname: hostName,
@@ -629,11 +667,7 @@ export async function loginAndBootstrap(
         workDir: options.workDir,
       }),
     });
-    if (!bootRes.ok) {
-      const errText = await bootRes.text();
-      throw new Error(`OAuth Machine/Agent bootstrap failed (${bootRes.status}): ${errText}`);
-    }
-    const bootstrapped = (await bootRes.json()) as OAuthBootstrapResponse;
+    const bootstrapped = await readLoginJson<OAuthBootstrapResponse>(bootRes, "OAuth Machine/Agent bootstrap", Boolean(accessToken));
     const daemonArtifact = bootstrapped.daemonArtifact ?? bootCtx.daemonArtifact;
 
     const binding: LoopDshBinding = {
@@ -656,28 +690,17 @@ export async function loginAndBootstrap(
       ...current,
       enabled: false,
       loopServerUrl: binding.serverUrl,
-      oauth: {
-        clientId,
-        grantId: tokenPayload.grant_id,
-        ...(options.requestPageSession ? { pageSessionSupported: Boolean(tokenPayload.page_session_ticket) } : {}),
-        ...(options.requestPageSession && tokenPayload.page_session_ticket && bootCtx.userId ? {
-          pageUserId: bootCtx.userId,
-          pageSessionTicket: tokenPayload.page_session_ticket,
-          pageTicketExpiresAt: Date.now() + 120_000,
-        } : {}),
-        refreshToken: tokenPayload.refresh_token,
-        scope: tokenPayload.scope ?? OAUTH_BOOTSTRAP_SCOPE,
-        resource: tokenPayload.resource ?? resource,
-      },
-      binding,
+      oauth: pageTicket && bootCtx.userId ? {
+        ...oauth, pageUserId: bootCtx.userId, pageSessionTicket: pageTicket, pageTicketExpiresAt: Date.now() + 120_000,
+      } : oauth,
+      binding: accessToken ? undefined : binding,
       lastBinding: current.lastBinding ?? (savedConfig.enabled !== false ? savedConfig.binding : undefined),
       daemonArtifact: daemonArtifact ?? current.daemonArtifact,
     }));
 
-    // 7. Ensure local headless/desktop loop daemon is running (auto-downloading binary if needed)
-    //    and connect this Machine via one-time connectToken.
+    // The daemon exchanges the one-time Machine credential before enabling this binding.
     assertCurrent();
-    options.onProgress?.("connecting");
+    if (!accessToken) options.onProgress?.("connecting");
     const daemon = await options.daemonManager.connectMachine(
       {
         serverUrl: binding.serverUrl,
@@ -687,7 +710,7 @@ export async function loginAndBootstrap(
       { signal, assertCurrent },
     );
     assertCurrent();
-    options.configStore.update((current) => ({ ...current, enabled: true, lastBinding: binding }));
+    options.configStore.update((current) => ({ ...current, enabled: true, binding, lastBinding: binding }));
 
     return {
       binding,
@@ -696,6 +719,5 @@ export async function loginAndBootstrap(
     };
   } finally {
     unwatchFile(options.configStore.configPath, configChanged);
-    await callbackServer.close();
   }
 }

@@ -49,6 +49,8 @@ test("connection UI refuses non-owner peers and joins repeated sign-in clicks", 
     assert.deepEqual(duplicate, first);
     assert.equal(attempts, 1);
     assert.equal((await controller.handle("login", { serverUrl: "https://different.example" }, owner)).ok, false);
+    assert.equal((await controller.handle("login-with-token", { accessToken: "private" }, owner)).ok, false);
+    assert.equal(attempts, 1);
     const changedServer = await controller.handle("configure", { serverUrl: "https://different.example" }, owner);
     assert.equal(changedServer.ok, false);
     const cancel = await controller.handle("cancel-login", {}, owner);
@@ -171,4 +173,75 @@ test("status redacts page tickets and only the active owner binding may request 
   assert.equal(read(config.binding.serverUrl, "grant").ticket, undefined);
   config.enabled = false;
   assert.throws(() => read(config.binding.serverUrl, "grant"));
+});
+
+test("token RPC requires the owner, rejects blank and overlapping logins, and returns safe snapshots", async () => {
+  const owner = { principal: { kind: "owner" } };
+  const accessToken = "loop_at_private-test";
+  let calls = 0;
+  let release!: () => void;
+  let fail = false;
+  const service = {
+    async getStatus() { return { config: { sessionSyncModes: {} } }; },
+    async loginAndBootstrap(options: LoginAndBootstrapOptions) {
+      calls++;
+      assert.equal(options.accessToken, accessToken);
+      assert.equal(options.loopServerUrl, "https://loop.example");
+      assert.equal(options.openBrowser, false);
+      assert.equal(options.requestPageSession, false);
+      if (fail) throw new Error("Rejected " + accessToken);
+      await new Promise<void>(resolve => { release = resolve; });
+    },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0];
+  const controller = new ConnectionUiController(service);
+  const payload = { serverUrl: "https://loop.example", accessToken: " " + accessToken + " " };
+  const status = () => controller.handle("status", {}, owner);
+  try {
+    const denied = await controller.handle("login-with-token", payload, { principal: { kind: "agent" } });
+    assert.ok(!denied.ok && denied.error.code === "loop-dsh/forbidden");
+    for (const invalid of [" ", undefined, 123]) {
+      assert.equal((await controller.handle("login-with-token", { accessToken: invalid }, owner)).ok, false);
+    }
+    assert.equal(calls, 0);
+    const pending = controller.handle("login-with-token", payload, owner);
+    assert.match(JSON.stringify(await status()), /"phase":"connecting"/);
+    assert.equal((await controller.handle("login-with-token", payload, owner)).ok, false);
+    assert.equal((await controller.handle("login", {}, owner)).ok, false);
+    assert.equal(calls, 1);
+    release();
+    const completed = await pending;
+    assert.ok(completed.ok);
+    assert.match(JSON.stringify(completed.value), /"phase":"connected"/);
+    assert.ok(!JSON.stringify(completed).includes(accessToken));
+    fail = true;
+    const failed = await controller.handle("login-with-token", payload, owner);
+    assert.equal(failed.ok, false);
+    assert.ok(!JSON.stringify(failed).includes(accessToken));
+    const snapshot = await status();
+    assert.ok(snapshot.ok);
+    assert.deepEqual((snapshot.value as { login: unknown }).login, { phase: "error", error: "tokenLoginFailed" });
+    assert.ok(!JSON.stringify(snapshot).includes(accessToken));
+  } finally { release?.(); await controller.dispose(); }
+});
+
+test("a pending token login is cancellable from another tab and on disconnect or disposal", async () => {
+  const owner = { principal: { kind: "owner" } };
+  let disconnected = false;
+  const controller = new ConnectionUiController({
+    async getStatus() { return { config: { sessionSyncModes: {} } }; },
+    async disconnect() { disconnected = true; },
+    async loginAndBootstrap(options: LoginAndBootstrapOptions) {
+      await new Promise<void>((_resolve, reject) =>
+        options.signal!.addEventListener("abort", () => reject(options.signal!.reason), { once: true }));
+    },
+  } as unknown as ConstructorParameters<typeof ConnectionUiController>[0]);
+  for (const action of ["cancel-login", "disconnect", "dispose"]) {
+    const pending = controller.handle("login-with-token", { accessToken: "private" }, owner);
+    if (action === "dispose") await controller.dispose();
+    else assert.ok((await controller.handle(action, {}, owner)).ok);
+    const cancelled = await pending;
+    assert.ok(cancelled.ok);
+    assert.match(JSON.stringify(cancelled.value), /"phase":"cancelled"/);
+    assert.equal(disconnected, action !== "cancel-login");
+  }
 });

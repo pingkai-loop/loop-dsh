@@ -20,6 +20,9 @@ import type { HostRuntimeBridgeStatus } from "./daemon-manager.js";
 
 export const en = {
   title: "Loop", description: "Connect this DeepSeek Harness to your Loop workspace.",
+  useAccessToken: "Use Access Token", accessToken: "Access Token", connectWithToken: "Connect",
+  accessTokenHelp: "Create a token in Loop Agent Settings → Access Tokens.",
+  tokenLoginFailed: "Access Token sign-in failed. Check the token and Loop server address.",
   server: "Loop server", login: "Sign in to Loop", disconnect: "Disconnect",
   reconnect: "Reconnect", cancel: "Cancel sign-in", continue: "Open authorization in browser", loading: "Loading…",
   starting: "Preparing sign-in…", authorizing: "Waiting for authorization in your browser…", connecting: "Connecting to Loop…",
@@ -57,6 +60,9 @@ export const en = {
 };
 export const zh: Record<keyof typeof en, string> = {
   title: "Loop", description: "将此 DeepSeek Harness 连接到你的 Loop 工作区。",
+  useAccessToken: "使用访问令牌连接", accessToken: "访问令牌", connectWithToken: "连接",
+  accessTokenHelp: "在 Loop 的 Agent 设置 → 访问令牌中创建令牌。",
+  tokenLoginFailed: "访问令牌连接失败，请检查令牌和 Loop 服务地址。",
   server: "Loop 服务地址", login: "登录 Loop", disconnect: "断开连接",
   reconnect: "重新连接", cancel: "取消登录", continue: "在浏览器中继续授权", loading: "正在加载…",
   starting: "正在准备登录…", authorizing: "等待在浏览器中完成授权…", connecting: "正在连接 Loop…",
@@ -142,6 +148,7 @@ const loopUiStyles = `
 .loop-button:hover:not(:disabled),.loop-more-item:hover{background:var(--dsw-alias-interactive-bg-hover,#8882)}.loop-button.primary:hover:not(:disabled){filter:brightness(.92);background:var(--dsw-alias-button-primary-fill,#292929)}
 .loop-button:focus-visible,.loop-more-item:focus-visible,.loop-settings summary:focus-visible{outline:2px solid #5689d0;outline-offset:2px}
 .loop-settings summary{cursor:pointer;font-weight:500;padding:10px 0 0}.loop-privacy{padding-top:14px}.loop-server-form{margin-top:16px}.loop-management{padding:4px 4px 20px}.loop-error{color:#b74336;overflow-wrap:anywhere}.loop-warning{background:#b9831110;border-radius:8px;padding:12px;margin-top:12px;overflow-wrap:anywhere}
+.loop-server-form details{margin-top:10px}.loop-server-form summary{padding:0}.loop-server-form form{padding-top:8px}
 .loop-more-item{display:flex;align-items:center;gap:10px;width:100%;padding:8px 12px;border:0;background:transparent;color:var(--dsw-alias-label-primary,inherit);font:inherit;font-size:14px;border-radius:6px;cursor:pointer;text-align:start}.loop-more-item[aria-current=page]{background:var(--dsw-alias-interactive-bg-hover,#8882)}
 .loop-page{display:flex;flex-direction:column;height:100%;min-height:0;width:100%;background:var(--dsw-alias-background-primary,transparent)}.loop-page header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--dsw-alias-border-l3,#8883)}.loop-page-notice{padding:16px;font-size:14px}.loop-page header .loop-actions{margin:0}.loop-page-title{display:flex;gap:10px;align-items:center}
 @media(max-width:600px){.loop-settings{padding:16px}.loop-card{padding:16px}}
@@ -253,6 +260,29 @@ async function openBrowserAfter(resolveUrl: () => Promise<string | undefined>) {
   }
 }
 
+function AccessTokenForm({ t, disabled, open, onOpenChange, onEdit, submit }: {
+  t: PanelProps["t"]; disabled: boolean; open: boolean; onOpenChange: (open: boolean) => void;
+  onEdit: () => void; submit: (accessToken: string) => void;
+}) {
+  const [token, setToken] = useState("");
+  return h("details", { open, onToggle: (event: { currentTarget: HTMLDetailsElement }) => {
+    const expanded = event.currentTarget.open;
+    onOpenChange(expanded);
+    if (!expanded) setToken("");
+  } },
+    h("summary", null, t("useAccessToken")),
+    h("form", { onSubmit: (event) => {
+      event.preventDefault();
+      if (disabled || !token.trim()) return;
+      setToken("");
+      submit(token.trim());
+    } },
+      h("label", null, t("accessToken"), h("input", { type: "password", autoComplete: "off", placeholder: "loop_at_...", value: token,
+        disabled, required: true, style: fieldStyle, onChange: (event) => { setToken(event.currentTarget.value); onEdit(); } })),
+      h("p", { className: "loop-muted" }, t("accessTokenHelp")),
+      h("button", { type: "submit", className: "loop-button", disabled: disabled || !token.trim() }, t("connectWithToken"))));
+}
+
 export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEntry?: boolean }) {
   const [view, setView] = useState<ConnectionView>();
   const [serverUrl, setServerUrl] = useState("");
@@ -263,8 +293,13 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
   const [pollError, setPollError] = useState("");
   const authorizeUrl = view?.login.authorizeUrl;
   const [editingServer, setEditingServer] = useState(false);
+  const [tokenOpen, setTokenOpen] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
   const [privacyOpen, setPrivacyOpen] = useState(false);
+  const leaveServerEditor = () => {
+    setEditingServer(false);
+    setTokenOpen(false);
+  };
   useEffect(() => {
     const abort = new AbortController();
     let pending = false;
@@ -306,7 +341,7 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
       if (cancelRequested.current) return;
       invalidateCatalogCaches();
       setView(await call<ConnectionView>("status"));
-      setEditingServer(false);
+      leaveServerEditor();
     });
   };
   const cancelLogin = async () => {
@@ -319,11 +354,15 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
   };
   const status = view?.status;
   const phase = view?.login.phase;
+  useEffect(() => {
+    if (phase === "connected") setTokenOpen(false);
+  }, [phase]);
   const pendingLogin = phase === "starting" || phase === "authorizing" || phase === "connecting";
   const { connected, label } = connectionPresentation(view);
   const delivery = syncDeliveryPresentation(status?.bridgeStatus);
   const localOnlyCount = Object.values(status?.config.sessionSyncModes ?? {}).filter(mode => mode === "local_only").length;
-  const visibleError = error || pollError || view?.login.error || status?.connectionError || status?.modelCatalogError;
+  const message = error || pollError || view?.login.error || status?.connectionError || status?.modelCatalogError;
+  const visibleError = message === "tokenLoginFailed" || message === en.tokenLoginFailed ? t("tokenLoginFailed") : message;
   const binding = status?.config.binding;
   const needsLogin = !binding || status?.config.enabled === false || label === "serverRevoked";
   const statusTone = connected ? "good" : visibleError || label === "serverRevoked" ? "bad" : binding || pendingLogin ? "waiting" : "neutral";
@@ -356,7 +395,18 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
           }, style: fieldStyle }),
         h("div", { className: "loop-actions" },
           h("button", { type: "button", className: "loop-button primary", disabled: !view || busy || pendingLogin || !serverUrl.trim(), onClick: login }, t(editingServer ? "serverChanged" : "login")),
-          editingServer ? h("button", { type: "button", className: "loop-button", disabled: busy || pendingLogin, onClick: () => { setEditingServer(false); setServerUrl(status?.config.loopServerUrl || ""); } }, t("back")) : null)) : null,
+          editingServer ? h("button", { type: "button", className: "loop-button", disabled: busy || pendingLogin, onClick: () => { leaveServerEditor(); setServerUrl(status?.config.loopServerUrl || ""); } }, t("back")) : null),
+        h(AccessTokenForm, { t, open: tokenOpen, onOpenChange: setTokenOpen, onEdit: () => setError(""),
+          disabled: !view || busy || !serverUrl.trim(), submit: (accessToken) => void run(async () => {
+            try {
+              const next = await call<ConnectionView>("login-with-token", { serverUrl, accessToken });
+              setView(next);
+              if (next.login.phase === "connected") {
+                invalidateCatalogCaches();
+                leaveServerEditor();
+              }
+            } catch { throw new Error("tokenLoginFailed"); }
+          }) })) : null,
       !showServerForm && !pendingLogin ? h("div", { className: "loop-actions" },
         connected && workspaceUrl ? h("a", { href: workspaceUrl, target: "_blank", rel: "noopener noreferrer", className: "loop-button" }, t("openWorkspace")) : null,
         !connected && !status?.daemonUpgradeRequired ? h("button", { type: "button", className: "loop-button primary", disabled: busy,
@@ -385,7 +435,7 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
       h("h3", null, t("connectionOptions")),
       disconnecting ? h("div", { className: "loop-warning" }, h("strong", null, t("confirmDisconnect")), h("p", null, t("disconnectHelp")),
         h("div", { className: "loop-actions" },
-          h("button", { type: "button", className: "loop-button danger", disabled: busy, onClick: () => void run(async () => { invalidateCatalogCaches(); setView(await call<ConnectionView>("disconnect")); setDisconnecting(false); setEditingServer(false); }) }, t("disconnect")),
+          h("button", { type: "button", className: "loop-button danger", disabled: busy, onClick: () => void run(async () => { invalidateCatalogCaches(); setView(await call<ConnectionView>("disconnect")); setDisconnecting(false); leaveServerEditor(); }) }, t("disconnect")),
           h("button", { type: "button", className: "loop-button", disabled: busy, onClick: () => setDisconnecting(false) }, t("keepConnection")))) :
         h("div", { className: "loop-actions" },
           h("button", { type: "button", className: "loop-button", disabled: busy || editingServer, onClick: () => setEditingServer(true) }, t("changeServer")),
