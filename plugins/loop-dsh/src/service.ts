@@ -354,6 +354,7 @@ export class LoopDshService {
     };
   }
 
+  /** Browser and Agent-token bootstrap both attach through the same host lifecycle. */
   async loginAndBootstrap(
     params: Omit<LoginAndBootstrapOptions, "configStore" | "daemonManager" | "fetchImpl"> = {},
   ): Promise<LoginAndBootstrapResult> {
@@ -363,6 +364,7 @@ export class LoopDshService {
       daemonManager: this.daemonManager,
       fetchImpl: this.fetchImpl,
     });
+    params.signal?.throwIfAborted();
     if (this.hasHostAdapter) await this.start();
     return result;
   }

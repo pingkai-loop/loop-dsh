@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 
 import { publicLoopDshConfig, type HostSyncMode } from "./config.js";
@@ -29,6 +30,8 @@ Options:
   --super-agent <bool>      Configure Agent as Super Agent (true|false, default true)
   --session <id>            DSH session ID (for sync-mode)
   --mode <synced|local_only> Session sync mode (for sync-mode)
+  --access-token <token>    Sign in with an Agent Settings Access Token
+  --access-token-stdin      Read the Agent Access Token from standard input
   --no-browser              Print the OAuth authorization URL instead of opening a browser
   -h, --help                Show this help message
 `);
@@ -64,6 +67,8 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       "super-agent": { type: "string" },
       session: { type: "string" },
       mode: { type: "string" },
+      "access-token": { type: "string" },
+      "access-token-stdin": { type: "boolean" },
       "no-browser": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
@@ -108,6 +113,13 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       }
 
       case "login": {
+        let accessToken = values["access-token"];
+        if (values["access-token-stdin"]) {
+          if (accessToken !== undefined) throw new Error("Choose either --access-token or --access-token-stdin");
+          accessToken = await text(process.stdin);
+        }
+        accessToken = accessToken?.trim();
+        if (accessToken === "") throw new Error("Access Token must not be blank");
         if (values["binary-path"] || values["auto-download"] !== undefined) {
           service.configure({
             loopBinaryPath: values["binary-path"],
@@ -115,6 +127,7 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
           });
         }
         const result = await service.loginAndBootstrap({
+          accessToken,
           loopServerUrl: values["server-url"],
           machineName: values["machine-name"],
           agentName: values["agent-name"],
