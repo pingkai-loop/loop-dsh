@@ -204,7 +204,7 @@ li { margin: 5px 0; }
 <a class="nav-h2" href="#3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</a>
 <a class="nav-h3" href="#3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 loop daemon</a>
 <a class="nav-h3" href="#3-2-鉴权与安全约束">3.2 鉴权与安全约束</a>
-<a class="nav-h3" href="#3-3-最小可运行示例-curl-python">3.3 最小可运行示例（curl &amp; Python）</a>
+<a class="nav-h3" href="#3-3-最小可运行示例-curl-python">3.3 最小可运行示例（CLI / curl / Python）</a>
 <a class="nav-h2" href="#4-api-完整参考-参数级">4. API 完整参考（参数级）</a>
 <a class="nav-h3" href="#4-0-端点总览速查表">4.0 端点总览速查表</a>
 <a class="nav-h3" href="#4-1-守护进程状态与认证接入">4.1 守护进程状态与认证接入</a>
@@ -348,7 +348,7 @@ li { margin: 5px 0; }
 <figure class="diagram">
 <svg viewBox="0 0 880 284" role="img" aria-label="Agent Access Token 无浏览器同步建连时序图" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif">
   <title>Agent Access Token 无浏览器同步建连时序图</title>
-  <desc>1. 用户在 Loop Web 的 Agent 设置中签发一次性明文展示的访问令牌。2. 外部应用或 CLI 调用 POST /api/local/v1/auth/login 传入 serverUrl 与 accessToken。3. loop daemon 持该 Bearer 令牌调用 Loop Server 的 GET /api/v1/auth/oauth/bootstrap/context 与 POST /api/v1/auth/oauth/bootstrap 获取目标 Agent 绑定与一次性 connectToken。4. loop daemon 用 connectToken 调 POST /api/v1/machine-connect-exchanges 换取 Machine apiKey，写入 servers.yaml 并建立 WSS。5. 同步返回 HTTP 200 { loginId, phase: "connected", binding }。</desc>
+  <desc>1. 用户在 Loop Web 的 Agent 设置中签发一次性明文展示的访问令牌。2. 外部应用或 CLI 调用 POST /api/local/v1/auth/login 传入 serverUrl 与 accessToken。3. loop daemon 持该 Bearer 令牌调用 Loop Server 的 GET /api/v1/auth/oauth/bootstrap/context 与 POST /api/v1/auth/oauth/bootstrap 获取目标 Agent 绑定与一次性 connectToken。4. loop daemon 用 connectToken 调 POST /api/v1/machine-connect-exchanges 换取 Machine apiKey，写入 servers.yaml 并发起 WSS 连接。5. 同步返回 HTTP 200 { loginId, phase: "connected", binding }。</desc>
   <defs>
     <marker id="d2a-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
       <path d="M1,1 L9,5 L1,9 z" fill="#1f2328"/>
@@ -386,12 +386,12 @@ li { margin: 5px 0; }
   <text x="588" y="162" text-anchor="middle" font-size="11" fill="#59636e">200 { machine: { id, connectToken }, agent: { id, runtime, ... } }</text>
 
   <rect x="366" y="184" width="444" height="32" rx="4" fill="#dafbe1" stroke="#4ac26b"/>
-  <text x="588" y="204" text-anchor="middle" font-size="11.5" fill="#116329">3. POST /api/v1/machine-connect-exchanges → 写 servers.yaml → 建 WSS</text>
+  <text x="588" y="204" text-anchor="middle" font-size="11.5" fill="#116329">3. POST /api/v1/machine-connect-exchanges → 写 servers.yaml → 发起 WSS</text>
 
   <line x1="430" y1="246" x2="126" y2="246" stroke="#59636e" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#d2a-ret)"/>
   <text x="278" y="239" text-anchor="middle" font-size="11" fill="#0969da" font-family="ui-monospace,SFMono-Regular,Menlo,monospace">200 { loginId, phase: "connected", binding: { agentId, ... } }</text>
 </svg>
-<figcaption>图 2.2a：Agent Access Token 无浏览器同步建连时序图（单次请求即完成连接）</figcaption>
+<figcaption>图 2.2a：Agent Access Token 无浏览器同步建连时序图（单次请求返回绑定信息）</figcaption>
 </figure>
 <h4 id="2-2-2-oauth-2-1-pkce-一键登录流程">2.2.2 OAuth 2.1 + PKCE 浏览器一键登录流程</h4>
 <p>若希望引导终端用户在浏览器中登录授权，外部应用无需自己实现 PKCE、本地回调服务器或 <code>servers.yaml</code> 写入，直接省略 <code>accessToken</code> 委托 <code>loop daemon</code> 完成整套 OAuth 2.1 授权与 Machine/Agent 绑定：</p>
@@ -625,7 +625,26 @@ li { margin: 5px 0; }
 <hr>
 <h2 id="3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</h2>
 <h3 id="3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 <code>loop daemon</code></h3>
-<ol><li><strong>确保本机已运行 <code>loop daemon</code></strong>（支持以下任意一种方式）：<ul><li>运行 Loop Desktop 客户端或系统服务（标准二进制默认位于 <code>~/.loop/bin/loop</code>，receipt 位于 <code>~/.loop/run/daemon.json</code>）；</li><li>手动运行独立无头守护进程：<code>loop daemon</code>（可通过 <code>loop --version -f json</code> 确认 <code>daemonCapabilities</code> 包含 <code>"local-http-api"</code>）；</li><li>若通过 <code>@pingkai/loop-dsh</code> 插件运行，其内置隔离的私有 daemon 二进制位于 <code>~/.dsh/loop-dsh/daemon/bin/&lt;sha256&gt;/loop</code>，对应 receipt 位于 <code>~/.dsh/loop-dsh/daemon/run/daemon.json</code>（常规外部工具请优先连接标准的 <code>~/.loop/run/daemon.json</code>）。</li></ul></li><li><strong>读取运行时凭证文件（Receipt）</strong>：<ul><li>默认路径：<code>~/.loop/run/daemon.json</code>（若设置了环境变量 <code>LOOP_CONFIG_DIR</code>，则为 <code>$LOOP_CONFIG_DIR/run/daemon.json</code>）。</li><li>文件内容示例：</li></ul></li></ol>
+<p>已有支持 <code>local-http-api</code> 的独立 Daemon，可直接看 <a href="#3-2-鉴权与安全约束">§3.2</a>。从零开始时，只需从 DSH 插件发布包取出 <code>loop</code>，无需安装 DSH。</p>
+<p><strong>① 下载并提取。</strong>在空目录用 Bash 执行。以下以 Apple Silicon Mac 为例，需 <code>curl</code>、<code>shasum</code>、<code>tar</code> 和 <code>zstd</code>。其他平台从 <a href="https://github.com/pingkai-loop/loop-dsh/releases/tag/v2.1.10">同一版本</a> 选择单平台包，将 <code>darwin-arm64</code> 换成 <code>darwin-x64</code>、<code>linux-x64</code> 或 <code>linux-arm64</code>。</p>
+<pre><code class="lang-bash">(
+  set -euo pipefail
+  url=https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10
+  pkg=loop-dsh-darwin-arm64.tgz
+  curl -fsSL "$url/$pkg" -o "$pkg"
+  curl -fsSL "$url/$pkg.sha256" -o "$pkg.sha256"
+  shasum -a 256 -c "$pkg.sha256"
+  tar -xzf "$pkg" package/daemon
+  zstd -dc package/daemon/loop_*.tar.zst | tar -xf - loop
+  ./loop --version -f json
+)</code></pre>
+<p>通用包 <code>loop-dsh.tgz</code> 含六份归档。使用它时，按 <code>package/daemon/manifest.json</code> 中的 <code>platform</code> 和 <code>arch</code> 选取对应的 <code>archive</code> 文件名替换通配符。Windows 包内的可执行文件为 <code>loop.exe</code>。</p>
+<p><strong>② 启动独立实例。</strong>确认输出的 <code>daemonCapabilities</code> 包含 <code>local-http-api</code>，在当前目录运行下列命令。保持这个终端打开，完成后按 Ctrl+C 停止。</p>
+<pre><code class="lang-bash">LOOP_CONFIG_DIR="$HOME/.loop-external-demo" ./loop daemon --port 0</code></pre>
+<p><strong>③ 运行外部程序。</strong>另开终端，进入同一目录，执行下列命令，再按 <a href="#3-3-最小可运行示例-curl-python">§3.3</a> 创建令牌并运行 <a href="#python-3-零依赖客户端示例-仅使用标准库-urllib">Python 示例</a>。</p>
+<pre><code class="lang-bash">export LOOP_CONFIG_DIR="$HOME/.loop-external-demo"
+export LOOP_SERVER_URL="https://loop.pingkai.cn"  # 改为自己的 Loop 服务地址</code></pre>
+<p>程序从 <code>$LOOP_CONFIG_DIR/run/daemon.json</code> 读取本次启动的地址和控制令牌。未设置该变量时默认读取 <code>~/.loop/run/daemon.json</code>。DSH 私有实例的二进制默认位于 <code>~/.dsh/loop-dsh/daemon/bin/&lt;sha256&gt;/loop</code>，外部程序使用自己的配置目录和凭证。以下是 <code>daemon.json</code> 示例。</p>
 <pre><code class="lang-json">{
   "schemaVersion": 1,
   "desktopApiVersion": 2,
@@ -646,21 +665,12 @@ li { margin: 5px 0; }
 <p>调用<strong>所有</strong> <code>/api/local/v1/*</code> 接口必须同时满足以下四条铁律：</p>
 <ol><li><strong>仅连数值回环地址</strong>：必须直接请求 <code>daemon.json</code> 中的 <code>baseURL</code>（如 <code>http://127.0.0.1:&lt;port&gt;</code>），不要改写成域名或 <code>localhost</code>。</li><li><strong>携带控制令牌</strong>：每个请求必须带请求头 <code>X-Loop-Control-Token: &lt;controlToken&gt;</code>；缺失或错误返回 <code>401 Unauthorized</code>。</li><li><strong>禁止携带 <code>Origin</code> 请求头</strong>：<code>loop daemon</code> 会拒绝一切带 <code>Origin</code> 头的请求（返回 <code>403 Forbidden</code>），用于防御浏览器跨站请求伪造。前端 Web 页面不能直连本接口，应通过后端/桌面主进程中转。</li><li><strong><code>:runtime</code> 标识规范</strong>：路径参数 <code>:runtime</code> 必须严格匹配正则 <code>^[a-z0-9_-]{1,64}$</code>（例如 <code>deepseek-harness</code>、<code>my-custom-agent</code>），非法值返回 <code>400 Bad Request</code>。</li></ol>
 <h3 id="3-3-最小可运行示例-curl-python">3.3 最小可运行示例（CLI / curl / Python）</h3>
+<p>在 Loop Web 新建一个「外部接入」Agent，进入<strong>设置 → 访问令牌</strong>，创建并复制仅显示一次的 <code>loop_at_...</code>。登录会将该 Agent 绑定到当前 Machine。下列示例任选一个，<code>accessToken</code> 只在登录时提交，本地 API 请求头始终使用 <code>daemon.json</code> 里的 <code>controlToken</code>。</p>
 <h4 id="cli-使用-agent-access-token-一键建连-无浏览器推荐">CLI 使用 Agent Access Token 一键建连（无浏览器推荐）</h4>
-<p>先在 Loop Web 中进入目标外部 Agent 的 <strong>设置 → 访问令牌（Access Tokens）</strong>（或新建外部接入 Agent 后的引导弹窗）签发一条 <code>loop_at_...</code> 令牌，再通过标准输入传给 <code>loop auth login</code>（避免令牌留在 Shell 历史或 <code>ps</code> 参数中）：</p>
-<pre><code class="lang-bash"># 推荐：通过 stdin 传入令牌（bash / zsh 通用）
-export LOOP_SERVER_URL="https://loop.pingkai.cn"
-export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxxxxxxxxxx"
-
-printf '%s' "$LOOP_ACCESS_TOKEN" | loop auth login \
-  --server-url "$LOOP_SERVER_URL" \
-  --access-token-stdin
-
-# 或省略 --access-token-stdin，直接由 loop auth login 自动读取环境变量 LOOP_ACCESS_TOKEN
-# loop auth login --server-url "$LOOP_SERVER_URL"
-unset LOOP_ACCESS_TOKEN</code></pre>
+<pre><code class="lang-bash">python3 -c 'from getpass import getpass; print(getpass("Agent Access Token: "))' |
+  ./loop auth login --server-url "$LOOP_SERVER_URL" --access-token-stdin</code></pre>
 <h4 id="shell-curl-快速验活与调用">Shell (<code>curl</code>) 快速验活、Access Token 建连与调用</h4>
-<pre><code class="lang-bash"># 1. 从 daemon.json 解析 baseURL 与 controlToken（bash / zsh 通用）
+<pre><code class="lang-bash"># 1. 从 daemon.json 解析 baseURL 与 controlToken（需 jq 和 Python 3）
 RECEIPT="${LOOP_CONFIG_DIR:-$HOME/.loop}/run/daemon.json"
 BASE_URL=$(jq -r '.baseURL // .baseUrl' "$RECEIPT")
 TOKEN=$(jq -r '.controlToken' "$RECEIPT")
@@ -670,9 +680,9 @@ curl -fsS "$BASE_URL/api/local/v1/status" \
   -H "X-Loop-Control-Token: $TOKEN" | jq .
 
 # 3a. 方式一（无浏览器推荐）：使用 Agent Access Token 同步登录并拿到 AGENT_ID
-#     前置：export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxx"
+LOOP_ACCESS_TOKEN=$(python3 -c 'from getpass import getpass; print(getpass("Agent Access Token: "))')
 AGENT_ID=$(
-  printf '%s' "$LOOP_ACCESS_TOKEN" | jq -Rs \
+  printf '%s' "${LOOP_ACCESS_TOKEN:?请输入 Agent Access Token}" | jq -Rs \
     --arg serverUrl "${LOOP_SERVER_URL:-https://loop.pingkai.cn}" \
     '{serverUrl: $serverUrl, accessToken: .}' |
   curl -fsS -X POST "$BASE_URL/api/local/v1/auth/login" \
@@ -691,19 +701,13 @@ echo "Connected Agent ID: $AGENT_ID"
 # echo "$LOGIN_JSON" | jq .
 # 在浏览器打开 authorizeUrl，然后轮询 GET /api/local/v1/auth/login/&lt;loginId&gt; 获取 binding.agentId
 
-# 4. 使用拿到的 AGENT_ID 调用 Exec（示例：列出工作区人类成员）
-curl -fsS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/exec/workspace/list" \
-  -H "X-Loop-Control-Token: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"kind":"humans"}' | jq .
-
-# 5. 向频道发送一条消息
-curl -fsS -X POST "$BASE_URL/api/local/v1/agents/$AGENT_ID/messages/send" \
-  -H "X-Loop-Control-Token: $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"target":"#general","content":"Hello from external tool!"}' | jq .</code></pre>
-<h4 id="python-3-零依赖客户端示例-仅使用标准库-urllib">Python 3 零依赖客户端示例（仅使用标准库 <code>urllib</code>）</h4>
+# 4. 查看 workspace/list 的输入参数
+curl -fsS "$BASE_URL/api/local/v1/agents/$AGENT_ID/exec/help?domain=workspace&amp;action=list&amp;mode=input-schema" \
+  -H "X-Loop-Control-Token: $TOKEN" | jq .</code></pre>
+<h4 id="python-3-零依赖客户端示例-仅使用标准库-urllib">Python 3.10+ 示例：读取最近一条私聊并查询工作区</h4>
+<p>将下面的代码保存为 <code>demo.py</code>，在第二个终端执行 <code>python3 demo.py</code>，按提示粘贴令牌。程序只读该 Agent 与所有者的私聊，空会话会返回 <code>No messages in this target.</code>，随后打印工作区信息。</p>
 <pre><code class="lang-python">import json, os, pathlib, time, urllib.request, webbrowser
+from getpass import getpass
 
 class LoopLocalClient:
     def __init__(self, config_dir: str | None = None):
@@ -764,14 +768,27 @@ class LoopLocalClient:
 
 if __name__ == "__main__":
     client = LoopLocalClient()
-    print("Daemon status:", json.dumps(client.request("GET", "/api/local/v1/status"), ensure_ascii=False))
-    token = os.environ.get("LOOP_ACCESS_TOKEN", "").strip()
-    if token:
-        server = os.environ.get("LOOP_SERVER_URL", "https://loop.pingkai.cn")
-        binding = client.login_with_access_token(token, server_url=server)
-        agent_id = binding["agentId"]
-        print("Connected Agent:", agent_id, "Workspace:", binding["workspaceId"])
-        print("Humans:", json.dumps(client.exec(agent_id, "workspace", "list", {"kind": "humans"}), ensure_ascii=False))</code></pre>
+    token = (os.environ.get("LOOP_ACCESS_TOKEN") or getpass("Agent Access Token: ")).strip()
+    if not token:
+        raise SystemExit("请输入 Agent Access Token")
+    server = os.environ.get("LOOP_SERVER_URL", "https://loop.pingkai.cn")
+    binding = client.login_with_access_token(token, server_url=server)
+    agent_id = binding["agentId"]
+    print("Agent:", agent_id, "Workspace:", binding["workspaceId"])
+
+    for _ in range(50):
+        servers = client.request("GET", "/api/local/v1/status")["servers"]
+        if any(s["machineId"] == binding["machineId"] and s["state"] == "connected" for s in servers):
+            break
+        time.sleep(0.2)
+    else:
+        raise SystemExit("Machine 连接超时，请检查服务地址和网络")
+
+    history = client.request("POST", f"/api/local/v1/agents/{agent_id}/messages/history",
+                             {"target": "dm:@" + binding["ownerMemberId"], "limit": 1})
+    print(history)
+    print(client.exec(agent_id, "workspace", "info")["data"])</code></pre>
+<p><strong>v2.1.10 首次调用注意事项</strong>：新实例登录后直接调用 <code>exec/workspace/list</code> 可能返回 HTTP 500（<code>tools require an agent token</code>）。示例先读私聊历史，Daemon 会按需获取 Agent 运行时令牌，随后即可调用 Exec。</p>
 <hr>
 <h2 id="4-api-完整参考-参数级">4. API 完整参考（参数级）</h2>
 <h3 id="4-0-端点总览速查表">4.0 端点总览速查表</h3>
@@ -835,7 +852,7 @@ if __name__ == "__main__":
 <ul><li><strong>常见错误</strong>：<code>400</code>（参数缺失/同时传入两者/非法 URL）、<code>409</code>（本地配置冲突）、<code>502</code>（上游 Loop Server 换取凭证失败）。</li></ul>
 <hr>
 <h4 id="4-1-3-post-api-local-v1-auth-login">4.1.3 <code>POST /api/local/v1/auth/login</code></h4>
-<p><strong>方式 A（Agent Access Token，无浏览器同步建连）</strong>：在 Loop Web 中打开目标 Agent 的<strong>设置 → 访问令牌（Access Tokens）</strong>，创建并复制仅展示一次的 <code>loop_at_...</code> 令牌。向此端点提交一次 <code>accessToken</code>，daemon 会同步完成服务端 Bootstrap、一次性 <code>connectToken</code> 换取 Machine 凭证、<code>servers.yaml</code> 写入与 WSS 建连，直接返回 HTTP <code>200 OK</code>、<code>phase: "connected"</code> 与完整 <code>binding</code>（无需打开浏览器或轮询 <code>GET /auth/login/:loginId</code>）。令牌严格绑定到目标工作区、所有者与单个 Agent，名称与 Super Agent 权限均由服务端设置决定；令牌模式下省略 <code>runtime</code> 会保留该 Agent 已配置的运行时，DSH 接入时指定 <code>deepseek-harness</code>。</p>
+<p><strong>方式 A（Agent Access Token，无浏览器同步建连）</strong>：在 Loop Web 中打开目标 Agent 的<strong>设置 → 访问令牌（Access Tokens）</strong>，创建并复制仅展示一次的 <code>loop_at_...</code> 令牌。向此端点提交一次 <code>accessToken</code>，daemon 会同步完成服务端 Bootstrap、一次性 <code>connectToken</code> 换取 Machine 凭证、<code>servers.yaml</code> 写入并发起 WSS 连接，直接返回 HTTP <code>200 OK</code>、<code>phase: "connected"</code> 与完整 <code>binding</code>。实际连接状态见 <code>GET /api/local/v1/status</code> 中对应 Machine 的 <code>state</code>。令牌严格绑定到目标工作区、所有者与单个 Agent，名称与 Super Agent 权限均由服务端设置决定；令牌模式下省略 <code>runtime</code> 会保留该 Agent 已配置的运行时，DSH 接入时指定 <code>deepseek-harness</code>。</p>
 <p>以下示例沿用 §3.3 从本地 receipt 读取的 <code>BASE_URL</code> 与 <code>TOKEN</code>（daemon 控制令牌），兼容 macOS <code>zsh</code> 与 Linux <code>bash</code>；令牌通过环境变量经管道写入请求体，不留在进程参数或历史记录中。撤销令牌会立即阻止后续登录；已连接的 Machine 会话需在设备管理中单独撤销（若该 Agent 被删除或重新指派给其他主机，其专属 Machine 会自动吊销）。</p>
 <pre><code class="lang-bash"># Shell (bash / zsh 通用)：读取环境变量 LOOP_ACCESS_TOKEN 同步建连
 # export LOOP_ACCESS_TOKEN="loop_at_xxxxxxxx"
