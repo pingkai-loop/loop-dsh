@@ -26,6 +26,9 @@ import {
   type LoopDaemonArtifact,
   type LoopDshConfig,
 } from "./config.js";
+import { extractMember, extractMemberSync, platformFingerprint, validateBundledDaemonManifest } from "./daemon-bundle.js";
+
+export { type BundledDaemonManifest, validateBundledDaemonManifest } from "./daemon-bundle.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -487,46 +490,7 @@ export async function downloadAndInstallHeadlessBinary(
   return installHeadlessArchive(archiveBytes, expectedSha256, configDir, platform);
 }
 
-/** The release manifest describes packaged executables, never Node native addons. */
-export interface BundledDaemonManifest {
-  schemaVersion: 1;
-  artifacts: Array<{
-    platform: "darwin" | "linux" | "win32";
-    arch: "x64" | "arm64";
-    version: string;
-    archive: string;
-    sha256: string;
-  }>;
-}
-
-export function validateBundledDaemonManifest(raw: unknown): BundledDaemonManifest {
-  if (!raw || typeof raw !== "object") throw new Error("Invalid bundled daemon manifest");
-  const manifest = raw as BundledDaemonManifest;
-  if (manifest.schemaVersion !== 1 || !Array.isArray(manifest.artifacts) || !manifest.artifacts.length) {
-    throw new Error("Invalid bundled daemon manifest version or artifacts");
-  }
-  const platforms = new Set<string>();
-  for (const artifact of manifest.artifacts) {
-    if (!artifact || !["darwin", "linux", "win32"].includes(artifact.platform) ||
-        !["x64", "arm64"].includes(artifact.arch) || typeof artifact.version !== "string" || !artifact.version.trim() ||
-        typeof artifact.archive !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.tar\.(?:gz|zst)$/.test(artifact.archive) ||
-        typeof artifact.sha256 !== "string" || !/^[a-fA-F0-9]{64}$/.test(artifact.sha256)) {
-      throw new Error("Invalid bundled daemon artifact metadata");
-    }
-    const target = `${artifact.platform}/${artifact.arch}`;
-    if (platforms.has(target)) throw new Error(`Duplicate bundled daemon target: ${target}`);
-    platforms.add(target);
-  }
-  return manifest;
-}
-
-/** Returns null only for development/source packages that carry no daemon bundle. */
-export function installBundledHeadlessBinary(
-  bundleDir: string,
-  configDir: string,
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-): string | null {
+function readBundledArchive(bundleDir: string, platform: NodeJS.Platform, arch: string) {
   const manifestPath = join(bundleDir, "manifest.json");
   if (!existsSync(manifestPath)) {
     const packagePath = join(dirname(bundleDir), "package.json");
@@ -544,10 +508,27 @@ export function installBundledHeadlessBinary(
   }
   const archivePath = join(bundleDir, artifact.archive);
   if (!existsSync(archivePath) || !lstatSync(archivePath).isFile()) throw new Error("Bundled Loop Daemon archive is missing or is not a regular file; reinstall the plugin package");
-  return installHeadlessArchive(readFileSync(archivePath), artifact.sha256, configDir, platform, true);
+  const bytes = readFileSync(archivePath);
+  verifyArchive(bytes, artifact.sha256);
+  return { artifact, bytes };
 }
 
-function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDir: string, platform: NodeJS.Platform, bundled = false): string {
+/** Returns null only for development/source packages that carry no daemon bundle. */
+export function installBundledHeadlessBinary(
+  bundleDir: string,
+  configDir: string,
+  platform: NodeJS.Platform = process.platform,
+  arch: string = process.arch,
+): string | null {
+  const bundle = readBundledArchive(bundleDir, platform, arch);
+  if (!bundle) return null;
+  const { artifact, bytes } = bundle;
+  const binary = artifact.member ? extractMemberSync(bytes, artifact.member)
+    : extractLoopBinaryFromArchive(bytes, loopBinaryFilename(platform));
+  return installExecutable(binary, configDir, platform, platformFingerprint(artifact));
+}
+
+function verifyArchive(archiveBytes: Buffer, checksum: string): void {
   const expectedSha256 = parseExpectedSha256(checksum);
   const actualSha256 = createHash("sha256").update(archiveBytes).digest("hex").toLowerCase();
   if (actualSha256 !== expectedSha256) {
@@ -555,11 +536,17 @@ function installHeadlessArchive(archiveBytes: Buffer, checksum: string, configDi
       `Headless loop binary SHA-256 mismatch: expected ${expectedSha256}, got ${actualSha256}`,
     );
   }
+}
 
+function installHeadlessArchive(bytes: Buffer, checksum: string, configDir: string, platform: NodeJS.Platform): string {
+  verifyArchive(bytes, checksum);
+  return installExecutable(extractLoopBinaryFromArchive(bytes, loopBinaryFilename(platform)), configDir, platform);
+}
+
+function installExecutable(binaryBytes: Buffer, configDir: string, platform: NodeJS.Platform, fingerprint?: string): string {
   const binaryName = loopBinaryFilename(platform);
-  const binaryBytes = extractLoopBinaryFromArchive(archiveBytes, binaryName);
   const base = join(resolve(configDir), "bin");
-  const binDir = bundled ? join(base, expectedSha256) : base;
+  const binDir = fingerprint ? join(base, fingerprint) : base;
   for (const dir of new Set([base, binDir])) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     if (!lstatSync(dir).isDirectory()) throw new Error("Private Loop binary directory must be a directory");
@@ -700,11 +687,11 @@ export class DaemonManager {
 
   private bundleOwnerId(): string {
     const artifact = this.bundleArtifact();
-    return `loop-dsh:${artifact.version}:${artifact.sha256.toLowerCase()}`;
+    return `loop-dsh:${artifact.version}:${platformFingerprint(artifact)}`;
   }
 
   bundledBinaryPath(): string {
-    return join(this.resolveConfigDir(), "bin", this.bundleArtifact().sha256.toLowerCase(), loopBinaryFilename());
+    return join(this.resolveConfigDir(), "bin", platformFingerprint(this.bundleArtifact()), loopBinaryFilename());
   }
 
   async ensureBinary(
@@ -713,9 +700,14 @@ export class DaemonManager {
     operation: DaemonOperationOptions = {},
   ): Promise<string> {
     assertOperationCurrent(operation);
-    const binary = installBundledHeadlessBinary(this.bundledDaemonDir, this.resolveConfigDir(config));
-    if (!binary) throw new Error("Bundled Loop Daemon is missing; reinstall the plugin package");
-    return binary;
+    const configDir = this.resolveConfigDir(config);
+    const bundle = readBundledArchive(this.bundledDaemonDir, process.platform, process.arch);
+    if (!bundle) throw new Error("Bundled Loop Daemon is missing; reinstall the plugin package");
+    const { artifact, bytes } = bundle;
+    const binary = artifact.member ? await extractMember(bytes, artifact.member)
+      : extractLoopBinaryFromArchive(bytes, loopBinaryFilename());
+    assertOperationCurrent(operation);
+    return installExecutable(binary, configDir, process.platform, platformFingerprint(artifact));
   }
 
   async ensureDaemonRunning(artifactHint?: LoopDaemonArtifact, operation: DaemonOperationOptions = {}): Promise<EnsureDaemonResult> {

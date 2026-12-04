@@ -12,7 +12,7 @@ Connect DeepSeek Harness (DSH) to Loop through the native Machine → Loop Daemo
 
 Open **Settings → Loop**, select the Loop server and sign in. The panel shows the current workspace, Agent, connection and sync state, with reconnect, disconnect, upgrade and workspace navigation. Use the same DSH home for CLI operations: `loop-dsh status --dsh-home /absolute/dsh-home`.
 
-The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows). Universal releases include all six supported OS/CPU targets. A platform archive includes the daemon for that target.
+The private profile defaults to `<stateDir>/daemon`. An explicit data root uses `<root>/dsh-daemon`. The verified executable lives at `bin/<archive-sha256>/loop` (`loop.exe` on Windows). Universal releases include all six supported OS/CPU targets in two zstd groups. The plugin verifies the selected group and executable offline. A platform archive includes the daemon for that target.
 
 Install the update directly in Settings → Plugins. When the updated plugin loads, it automatically replaces an idle older private daemon and reconnects using the saved Machine. If another DSH host still uses that profile, close it after its work finishes. The connected profile retries automatically. You can also select **Upgrade Loop Daemon** in Settings → Loop or run `loop-dsh upgrade`.
 
