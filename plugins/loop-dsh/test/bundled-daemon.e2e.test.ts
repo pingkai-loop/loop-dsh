@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -51,6 +51,23 @@ test("in-place upgrade retires only a verified idle private daemon and concurren
     await assert.rejects(a.upgradeDaemon(), /SHA-256 mismatch/);
     preserved();
     writeFileSync(join(dir, "loop.tar.zst"), next);
+    // Another host can retire the receipt before the old PID has exited.
+    // Hold that window open through the final process check in this isolated profile.
+    const receipt = join(previous.resolveConfigDir(), "run", "daemon.json");
+    let healthChecks = 0;
+    const observer = new DaemonManager({ ...options, startupTimeoutMs: 1, fetchImpl: async (input, init) => {
+      const response = await fetch(input, init);
+      if (String(input).endsWith("/api/health") && ++healthChecks === 2) renameSync(receipt, receipt + ".held");
+      return response;
+    } });
+    try {
+      await assert.rejects(observer.ensureDaemonRunning(), /still shutting down/);
+      assert.equal(healthChecks, 2);
+      preserved();
+    } finally {
+      if (existsSync(receipt + ".held")) renameSync(receipt + ".held", receipt);
+      await observer.stopOwnedDaemon();
+    }
     const [started, upgraded] = await Promise.all([a.ensureDaemonRunning(), b.upgradeDaemon()]);
     assert.equal(upgraded.ok, true);
     assert.equal(started.receipt.ownerId, expectedOwner);

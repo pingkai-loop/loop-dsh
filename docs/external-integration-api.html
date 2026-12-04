@@ -626,7 +626,8 @@ li { margin: 5px 0; }
 <h2 id="3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</h2>
 <h3 id="3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 <code>loop daemon</code></h3>
 <p>已有支持 <code>local-http-api</code> 的 Daemon，可直接看 <a href="#3-2-鉴权与安全约束">§3.2</a>。首次接入可独立运行 Loop Daemon，无需安装 DSH。</p>
-<p><strong>① 下载安装包和校验文件。</strong>将 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10/loop-daemon-v2.1.10-all-platforms.zip">Loop Daemon v2.1.10 全平台 ZIP</a> 和 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10/loop-daemon-v2.1.10-all-platforms.zip.sha256">SHA-256 校验文件</a> 保存到同一空目录。使用 <a href="https://github.com/pingkai-loop/loop-dsh/releases/latest">最新 Release</a> 时，将下方文件名中的版本号换成下载的版本。</p>
+<p><strong>① 下载安装包和校验文件。</strong>将 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.11/loop-daemon-v2.1.11-all-platforms.zip">Loop Daemon v2.1.11 全平台 ZIP</a> 和 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.11/loop-daemon-v2.1.11-all-platforms.zip.sha256">SHA-256 校验文件</a> 保存到同一空目录。使用 <a href="https://github.com/pingkai-loop/loop-dsh/releases/latest">最新 Release</a> 时，将下方文件名中的版本号换成下载的版本。</p>
+<p>如果系统支持 xz，也可下载体积更小的 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.11/loop-daemon-v2.1.11-all-platforms.tar.xz">全平台 tar.xz</a> 和对应的 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.11/loop-daemon-v2.1.11-all-platforms.tar.xz.sha256">SHA-256 校验文件</a>。在下方 Bash 示例中把包名后缀改为 <code>.tar.xz</code>，将解压命令换成 <code>mkdir -p loop-daemon &amp;&amp; tar -xJf "$pkg" -C loop-daemon</code>。两种格式包含相同的程序。</p>
 <div class="table-wrap"><table><thead><tr><th>系统</th><th>ARM64（含 Apple 芯片）</th><th>x64（Intel / AMD）</th></tr></thead><tbody>
 <tr><td>macOS</td><td><code>macos-arm64/loop</code></td><td><code>macos-x64/loop</code></td></tr>
 <tr><td>Linux</td><td><code>linux-arm64/loop</code></td><td><code>linux-x64/loop</code></td></tr>
@@ -635,7 +636,7 @@ li { margin: 5px 0; }
 <p><strong>② 校验、解压并启动。</strong>在下载目录执行下列命令。macOS 和 Linux 用户按上表替换 <code>macos-arm64</code>。Linux 也可用 <code>sha256sum -c</code> 校验。确认输出的 <code>daemonCapabilities</code> 包含 <code>local-http-api</code>。保持终端打开，完成后按 Ctrl+C 停止。</p>
 <pre><code class="lang-bash">(
   set -e
-  pkg=loop-daemon-v2.1.10-all-platforms.zip
+  pkg=loop-daemon-v2.1.11-all-platforms.zip
   shasum -a 256 -c "$pkg.sha256"
   unzip "$pkg" -d loop-daemon
   cd loop-daemon/macos-arm64
@@ -643,7 +644,7 @@ li { margin: 5px 0; }
   LOOP_CONFIG_DIR="$HOME/.loop-external-demo" ./loop daemon --port 0
 )</code></pre>
 <details><summary>Windows PowerShell（以 x64 为例）</summary>
-<pre><code class="lang-powershell">$pkg = "loop-daemon-v2.1.10-all-platforms.zip"
+<pre><code class="lang-powershell">$pkg = "loop-daemon-v2.1.11-all-platforms.zip"
 if ((Get-FileHash $pkg).Hash -ne (Get-Content "$pkg.sha256").Split(" ")[0]) { throw "SHA-256 校验失败" }
 Expand-Archive $pkg -DestinationPath loop-daemon
 cd loop-daemon\windows-x64
@@ -654,7 +655,7 @@ $env:LOOP_CONFIG_DIR = "$HOME\.loop-external-demo"
 <p>在空目录用 Bash 执行，需 <code>curl</code>、<code>shasum</code>、<code>tar</code> 和 <code>zstd</code>。按平台替换包名中的 <code>darwin-arm64</code>，提取后在当前目录执行上面的 <code>./loop daemon</code> 启动命令。</p>
 <pre><code class="lang-bash">(
   set -euo pipefail
-  url=https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10
+  url=https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.11
   pkg=loop-dsh-darwin-arm64.tgz
   curl -fsSL "$url/$pkg" -o "$pkg"
   curl -fsSL "$url/$pkg.sha256" -o "$pkg.sha256"

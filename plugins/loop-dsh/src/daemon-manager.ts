@@ -87,6 +87,12 @@ export class DaemonUpgradeRequired extends DaemonCompatibilityError {
   }
 }
 
+function sameDaemonReceipt(current: DaemonReceipt | null, expected: DaemonReceipt): boolean {
+  return current !== null && current.instanceId === expected.instanceId && current.pid === expected.pid &&
+    current.processStartedAt === expected.processStartedAt && current.ownerId === expected.ownerId &&
+    current.controlToken === expected.controlToken && current.baseUrl === expected.baseUrl;
+}
+
 function isReceiptProcessAlive(receipt: DaemonReceipt): boolean {
   try { process.kill(receipt.pid, 0); return true; }
   catch (error) { return (error as NodeJS.ErrnoException).code === "EPERM"; }
@@ -645,9 +651,11 @@ export class DaemonManager {
   ): Promise<{ receipt: DaemonReceipt; status: HostRuntimeBridgeStatus } | null> {
     const configDir = this.resolveConfigDir(config);
     const receipt = readDaemonReceipt(configDir);
-    if (!receipt) {
-      return null;
-    }
+    return receipt && this.inspectReceipt(configDir, receipt, true);
+  }
+
+  private async inspectReceipt(configDir: string, receipt: DaemonReceipt, retryReplacement: boolean):
+    Promise<{ receipt: DaemonReceipt; status: HostRuntimeBridgeStatus } | null> {
     if (receipt.ownerId !== this.bundleOwnerId()) {
       if (!isReceiptProcessAlive(receipt)) return null;
       if (receipt.ownerId?.startsWith("loop-dsh:")) {
@@ -659,7 +667,18 @@ export class DaemonManager {
       }
       throw new Error("Another process owns the private DSH daemon directory. Select an unused private directory in loop-dsh configure.");
     }
-    const status = await probeDaemonStatus(receipt, this.fetchImpl);
+    // Status and health can straddle a native restart. Discard both stale successes
+    // and stale failures. Recheck ownership before contacting the replacement.
+    const result = await probeDaemonStatus(receipt, this.fetchImpl).then(
+      status => ({ status }), (error: unknown) => ({ error }),
+    );
+    const current = readDaemonReceipt(configDir);
+    if (!sameDaemonReceipt(current, receipt)) {
+      if (current && retryReplacement) return this.inspectReceipt(configDir, current, false);
+      throw new DaemonDrainingError(receipt);
+    }
+    if ("error" in result) throw result.error;
+    const { status } = result;
     if (!status) {
       // Graceful shutdown closes the listener before deleting its receipt.
       // A closed port is not permission to compete with that live owner.
@@ -816,9 +835,7 @@ export class DaemonManager {
     const matches = await matchesPluginProcess(configDir, receipt, previousChecksum);
     assertOperationCurrent(operation);
     const current = readDaemonReceipt(configDir);
-    if (!matches || !current || current.instanceId !== receipt.instanceId || current.pid !== receipt.pid ||
-        current.processStartedAt !== receipt.processStartedAt || current.ownerId !== receipt.ownerId ||
-        current.controlToken !== receipt.controlToken || current.baseUrl !== receipt.baseUrl ||
+    if (!matches || !sameDaemonReceipt(current, receipt) ||
         this.bundleOwnerId() !== target || binary !== this.bundledBinaryPath()) {
       throw new Error("Loop for DSH changed during the update. Retry with the current plugin.");
     }
@@ -852,8 +869,11 @@ export class DaemonManager {
             try {
               await this.retirePreviousDaemon(error, config, operation, prepare);
             } catch (failure) {
-              // Another host may already have retired this exact instance.
-              if (!(failure instanceof DaemonDrainingError) && isReceiptProcessAlive(error.receipt)) throw failure;
+              // Another host can remove or replace the receipt before the old
+              // PID exits. Wait for that owner and recheck any replacement.
+              assertOperationCurrent(operation);
+              if (!(failure instanceof DaemonDrainingError) && isReceiptProcessAlive(error.receipt) &&
+                  sameDaemonReceipt(readDaemonReceipt(this.resolveConfigDir(config)), error.receipt)) throw failure;
             }
             draining = error.receipt;
           }

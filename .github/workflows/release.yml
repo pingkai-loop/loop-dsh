@@ -70,6 +70,10 @@ jobs:
           cd "$RUNNER_TEMP/standalone-daemons"
           zip -X -q -7 "$archive" */loop */loop.exe
           unzip -t "$archive"
+          # Keep related binaries adjacent so xz can reuse data across operating systems.
+          compact="${archive%.zip}.tar.xz"
+          tar -cf - *-arm64/loop* *-x64/loop* | xz -9e -T1 -c > "$compact"
+          tar -Jdf "$compact"
       - name: Test with the bundled Linux Daemon
         run: LOOP_HEADLESS_BIN="$RUNNER_TEMP/standalone-daemons/linux-x64/loop" npm test
       - name: Build installation archives
@@ -92,7 +96,7 @@ jobs:
           JS
           done
           cd dist
-          for archive in loop-dsh.tgz loop-dsh-*.tgz loop-daemon-*-all-platforms.zip; do
+          for archive in loop-dsh.tgz loop-dsh-*.tgz loop-daemon-*-all-platforms.zip loop-daemon-*-all-platforms.tar.xz; do
             sha256sum "$archive" > "$archive.sha256"
           done
       - name: Publish version and archives
@@ -101,7 +105,8 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 \
-            "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip" "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip.sha256" --clobber
+            "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip" "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip.sha256" \
+            "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz" "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz.sha256" --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
           for archive in "$RUNNER_TEMP"/loop-daemon/loop_*.tar.*; do
             gh release delete-asset "$RELEASE_TAG" "$(basename "$archive")" --yes
