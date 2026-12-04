@@ -2201,6 +2201,27 @@
       "status": "not-run",
       "level": "real-service",
       "expectation": "Live owner transfer/revocation/offboarding authority, ordinary worker isolation"
+    },
+    {
+      "id": "new.daemon.restart-during-discovery",
+      "status": "not-run",
+      "level": "plugin",
+      "expectation": "Rotate the receipt between status and health after drain, 429 or 503. Discard stale success and 401, check the replacement owner, bound repeated changes and reject a stable identity mismatch without a second spawn.",
+      "automation": "npm test (plugins/loop-dsh/test/daemon-readiness.test.ts)"
+    },
+    {
+      "id": "new.daemon.restart-and-upgrade",
+      "status": "not-run",
+      "level": "real-daemon-dsh",
+      "expectation": "An isolated signed-in host reconnects to its own daemon after restart. Concurrent hosts converge on one verified replacement after an idle upgrade.",
+      "automation": "Run npm test with LOOP_HEADLESS_BIN set, then run plugins/loop-dsh/scripts/gui-acceptance.mjs with DSH_GUI_CASES=daemon-restart in an isolated GUI acceptance profile."
+    },
+    {
+      "id": "new.loop.sidecar-create-resume",
+      "status": "not-run",
+      "level": "real-sidecar",
+      "expectation": "Loop resolves the checked-in sidecar package and its declared version. The built Node sidecar creates and resumes a session with the fixture model endpoint.",
+      "automation": "In pingkai/loop, run npm ci and npm run build:js in desktop/runtimes/deepseek-harness, then run LOOP_TEST_DEEPSEEK_HARNESS_REAL=1 go test -count=1 -run '^TestDeepSeekHarness(SidecarSourceLayout|DriverRealSidecarCreateResume)$' ./internal/runtime/deepseekharness in desktop."
     }
   ]
 }

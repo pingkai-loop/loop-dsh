@@ -5,7 +5,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import test from "node:test";
-import { ConfigStore, DaemonManager, DaemonCompatibilityError, probeDaemonStatus, REQUIRED_DAEMON_CAPABILITIES, type EnsureDaemonResult } from "../src/index.js";
+import { ConfigStore, DaemonManager, DaemonCompatibilityError, DaemonDrainingError, probeDaemonStatus, REQUIRED_DAEMON_CAPABILITIES, type EnsureDaemonResult } from "../src/index.js";
 
 test("only authenticated legacy runtime status identifies an old daemon after a generic 401", async () => {
   const receipt = { schemaVersion: 1 as const, desktopApiVersion: 2 as const, baseUrl: "http://127.0.0.1:1234", controlToken: "fixture", pid: process.pid, instanceId: "old" };
@@ -37,7 +37,18 @@ test(`daemon discovery waits through native drain/status ${transientStatus} with
     assert.equal(req.headers.origin, undefined);
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/api/health") { res.end(JSON.stringify({ instanceId, draining })); }
-    else { statusRequests++; res.statusCode = statusCode; res.end(JSON.stringify({ attached: false, activeStreams: 0, daemonCapabilities: REQUIRED_DAEMON_CAPABILITIES })); }
+    else {
+      statusRequests++;
+      // Finish one drain cycle, then replace the instance between status and health.
+      if (statusRequests === 2) {
+        draining = false;
+        statusCode = 200;
+        instanceId = "new-instance";
+        saveReceipt();
+      }
+      res.statusCode = statusCode;
+      res.end(JSON.stringify({ attached: false, activeStreams: 0, daemonCapabilities: REQUIRED_DAEMON_CAPABILITIES }));
+    }
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); assert.ok(address && typeof address === "object");
@@ -49,11 +60,8 @@ test(`daemon discovery waits through native drain/status ${transientStatus} with
   const manager = new DaemonManager({ configStore: store, bundledDaemonDir: bundle.dir, startupTimeoutMs: 2_000 });
   manager.ensureBinary = async () => { throw new Error("A live draining daemon must never cause a second spawn"); };
   try {
-    const pending = manager.ensureDaemonRunning();
-    await new Promise(resolve => setTimeout(resolve, 200));
-    assert.ok(statusRequests > 0);
-    draining = false; statusCode = 200; instanceId = "new-instance"; saveReceipt();
-    const ready = await pending;
+    const ready = await manager.ensureDaemonRunning();
+    assert.equal(statusRequests, 3, "the replacement must pass its own status probe");
     assert.equal(ready.receipt.instanceId, instanceId); assert.equal(ready.reused, true);
     process.kill(process.pid, 0);
     for (const terminalStatus of [400, 401, 403, 404]) {
@@ -74,6 +82,51 @@ test(`daemon discovery waits through native drain/status ${transientStatus} with
   } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); rmSync(root, { recursive: true, force: true }); }
 });
 }
+
+test("discovery only accepts a replacement after checking its owner and probing its own receipt", async t => {
+  const root = mkdtempSync(join(tmpdir(), "loop-dsh-receipt-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const store = new ConfigStore(join(root, "state"));
+  store.configure({ loopConfigDir: root });
+  const bundle = writeDaemonBundle(root);
+  const run = join(root, "dsh-daemon", "run");
+  mkdirSync(run, { recursive: true });
+  const save = (id: string, owner = bundle.owner) => writeFileSync(join(run, "daemon.json"), JSON.stringify({
+    owner, pid: process.pid, instanceId: id, baseURL: "http://127.0.0.1:43210", controlToken: id,
+  }));
+  for (const scenario of ["unchanged", "foreign", "stale-success", "stale-401", "churn"]) {
+    save("old");
+    const probes: string[] = [];
+    const manager = new DaemonManager({ configStore: store, bundledDaemonDir: bundle.dir, fetchImpl: async (url, init) => {
+      const id = new Headers(init?.headers).get("X-Loop-Control-Token");
+      if (String(url).endsWith("/api/health")) {
+        return Response.json({ instanceId: scenario === "unchanged" ? "different" : id });
+      }
+      probes.push(String(id));
+      if (id === "new" && scenario === "churn") save("newer");
+      if (id === "old" && scenario !== "unchanged") {
+        save("new", scenario === "foreign" ? { ...bundle.owner, id: "foreign" } : bundle.owner);
+        if (scenario === "stale-401") return new Response(null, { status: 401 });
+      }
+      return Response.json({ attached: id === "new", activeStreams: 0, daemonCapabilities: REQUIRED_DAEMON_CAPABILITIES });
+    } });
+    manager.ensureBinary = async () => { throw new Error("unexpected spawn"); };
+    if (scenario === "churn") {
+      await assert.rejects(manager.inspectRunningDaemon(), DaemonDrainingError);
+      assert.deepEqual(probes, ["old", "new"]);
+    } else if (scenario === "unchanged" || scenario === "foreign") {
+      await assert.rejects(manager.ensureDaemonRunning(), scenario === "unchanged" ? /identity changed/ : /Another process owns/);
+      assert.deepEqual(probes, ["old"]);
+    } else {
+      const ready = await manager.ensureDaemonRunning();
+      assert.equal(ready.receipt.instanceId, "new");
+      // A 401 also probes the legacy status endpoint with the original receipt.
+      assert.deepEqual(probes, scenario === "stale-401" ? ["old", "old", "new"] : ["old", "new"]);
+      assert.equal(ready.status.attached, true);
+      assert.equal(ready.reused, true);
+    }
+  }
+});
 
 test("connect invokes native no-start once and rediscovers the shared daemon after saving", async () => {
   if (process.platform === "win32") return;
