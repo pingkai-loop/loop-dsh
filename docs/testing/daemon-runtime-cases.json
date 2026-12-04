@@ -2203,6 +2203,13 @@
       "expectation": "Live owner transfer/revocation/offboarding authority, ordinary worker isolation"
     },
     {
+      "id": "new.package.architecture-groups",
+      "status": "not-run",
+      "level": "plugin",
+      "expectation": "All six executables match their pinned platform inputs. Reject invalid offsets, wrong digests, truncated frames and unsupported targets. Preserve the platform fingerprint when switching between universal and single-platform packages.",
+      "automation": "npm test (plugins/loop-dsh/test/config-and-binary.test.ts) and the release packager's per-target decode check"
+    },
+    {
       "id": "new.daemon.restart-during-discovery",
       "status": "not-run",
       "level": "plugin",

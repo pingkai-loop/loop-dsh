@@ -12,7 +12,7 @@
 
 ## End-to-End Flow
 
-1. **Install Plugin**: Download either the **universal package** (`loop-dsh.tgz`, ~135 MB, bundles all 6 OS/CPU platforms — recommended if you don't want to pick a platform) or a **smaller platform-specific package** (~21–23 MB, ~84% smaller, identical features):
+1. **Install Plugin**: Download either the **universal package** (`loop-dsh.tgz`, ~57 MiB, bundles all 6 OS/CPU platforms — recommended if you don't want to pick a platform) or a **smaller platform-specific package** (~16–19 MiB, identical features):
    - `loop-dsh-darwin-arm64.tgz` (macOS Apple Silicon)
    - `loop-dsh-darwin-x64.tgz` (macOS Intel)
    - `loop-dsh-linux-x64.tgz` (Linux x86_64)

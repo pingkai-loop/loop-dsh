@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import { zstdCompressSync } from "node:zlib";
 
 import {
   ConfigStore,
@@ -23,6 +24,7 @@ import {
   sanitizeDaemonEnv,
   validateBundledDaemonManifest,
 } from "../src/index.js";
+import { extractMember } from "../src/daemon-bundle.js";
 import { buildTarGz, buildTarZst } from "./helpers/tar.js";
 
 test("normalizeLoopServerUrl validates https and loopback http URLs", () => {
@@ -318,7 +320,21 @@ test("bundled daemon supports native node:zlib .tar.zst archives alongside .tar.
   }
 });
 
-test("build-release.mjs builds both universal 6-platform and --target single-platform packages with verified hashes", () => {
+test("architecture frames extract only the requested bytes across chunks and reject incomplete data", async () => {
+  const prefix = Buffer.alloc(256 * 1024 - 7, 1);
+  const payload = Buffer.alloc(512 * 1024 + 33, 2);
+  const frame = zstdCompressSync(Buffer.concat([prefix, payload, Buffer.alloc(256 * 1024, 3)]));
+  const member = {
+    offset: prefix.length, size: payload.length,
+    sha256: createHash("sha256").update(payload).digest("hex"), sourceArchiveSha256: "f".repeat(64),
+  };
+  assert.deepEqual(await extractMember(frame, member), payload);
+  await assert.rejects(extractMember(frame, { ...member, offset: prefix.length - 1 }), /SHA-256 mismatch/);
+  await assert.rejects(extractMember(zstdCompressSync(prefix), member), /SHA-256 mismatch/);
+  await assert.rejects(extractMember(Buffer.from("not a frame"), member));
+});
+
+test("build-release.mjs builds both universal 6-platform and --target single-platform packages with verified hashes", async () => {
   const root = mkdtempSync(join(tmpdir(), "loop-dsh-build-release-"));
   const buildReleaseScript = fileURLToPath(new URL("../../scripts/build-release.mjs", import.meta.url));
   const verifyArtifactHashes = (pkgDir: string) => {
@@ -367,8 +383,55 @@ test("build-release.mjs builds both universal 6-platform and --target single-pla
     const universalManifest = JSON.parse(readFileSync(join(universalDir, "daemon", "manifest.json"), "utf8"));
     assert.equal(universalManifest.artifacts.length, 6);
     assert.deepEqual(universalManifest.source, sourceMeta);
-    assert.equal(readdirSync(join(universalDir, "daemon")).filter(name => name.endsWith(".tar.zst")).length, 6);
+    const universalBundle = join(universalDir, "daemon");
+    assert.equal(universalManifest.schemaVersion, 2);
+    assert.deepEqual(readdirSync(universalBundle).sort(), ["loop-arm64.bin.zst", "loop-x64.bin.zst", "manifest.json"]);
     verifyArtifactHashes(universalDir);
+    for (const input of artifacts) {
+      const { platform, arch } = input;
+      const installed = installBundledHeadlessBinary(universalBundle, join(root, "shared"), platform, arch);
+      assert.equal(installed, join(root, "shared", "bin", input.sha256, loopBinaryFilename(platform)));
+      assert.equal(readFileSync(installed!, "utf8"), `bin:${platform}/${arch}`);
+      const entry = universalManifest.artifacts.find((item: typeof input) => item.arch === arch && item.platform === platform);
+      const bytes = await extractMember(readFileSync(join(universalBundle, entry.archive)), entry.member);
+      assert.deepEqual(bytes, readFileSync(installed!));
+    }
+
+    const manager = new DaemonManager({ configStore: new ConfigStore(join(root, "state")), bundledDaemonDir: universalBundle });
+    const local = artifacts.find(entry => entry.platform === process.platform && entry.arch === process.arch)!;
+    const installed = await manager.ensureBinary();
+    assert.equal(installed, manager.bundledBinaryPath());
+    assert.equal(readFileSync(installed, "utf8"), `bin:${local.platform}/${local.arch}`);
+    assert.equal(installed, installBundledHeadlessBinary(stagedDir, manager.resolveConfigDir()));
+    const localEntry = universalManifest.artifacts.find((item: typeof local) =>
+      item.platform === process.platform && item.arch === process.arch);
+    const archive = join(universalBundle, localEntry.archive);
+    const original = readFileSync(archive);
+    writeFileSync(archive, original.subarray(0, original.length - 1));
+    await assert.rejects(manager.ensureBinary(), /SHA-256 mismatch/);
+    writeFileSync(archive, original);
+    const other = join(universalBundle, process.arch === "arm64" ? "loop-x64.bin.zst" : "loop-arm64.bin.zst");
+    rmSync(other);
+    assert.equal(await manager.ensureBinary(), installed, "the other architecture is never read");
+    localEntry.member.sha256 = "0".repeat(64);
+    writeFileSync(join(universalBundle, "manifest.json"), JSON.stringify(universalManifest));
+    await assert.rejects(manager.ensureBinary(), /executable SHA-256 mismatch/);
+    assert.equal(readFileSync(installed, "utf8"), `bin:${local.platform}/${local.arch}`);
+
+    for (const patch of [
+      { offset: 1 }, { size: -1 }, { size: 2 ** 31 }, { size: 1.5 }, { sourceArchiveSha256: "../invalid" },
+    ]) {
+      const invalid = structuredClone(universalManifest);
+      Object.assign(invalid.artifacts[0].member, patch);
+      assert.throws(() => validateBundledDaemonManifest(invalid), /architecture group/);
+    }
+    for (const patch of [{ archive: "loop-x64.bin.zst" }, { sha256: "1".repeat(64) }, { member: undefined }]) {
+      const invalid = structuredClone(universalManifest);
+      Object.assign(invalid.artifacts[0], patch);
+      assert.throws(() => validateBundledDaemonManifest(invalid), /architecture group/);
+    }
+    assert.throws(() => validateBundledDaemonManifest({ ...universalManifest, schemaVersion: 1 }), /metadata/);
+    assert.throws(() => validateBundledDaemonManifest({ ...universalManifest, artifacts: universalManifest.artifacts.slice(1) }), /architecture group/);
 
     // 2. Per-platform --target builds bundle only that target's daemon and declare os/cpu.
     for (const [platform, arch] of [

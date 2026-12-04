@@ -1,5 +1,6 @@
 import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
+import { constants, zstdCompressSync } from "node:zlib";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,8 +63,10 @@ if (skipBuild) {
   execFileSync("npm", ["run", "build"], { cwd: pluginRoot, stdio: "inherit" });
 }
 const { validateBundledDaemonManifest, extractLoopBinaryFromArchive, loopBinaryFilename } = await import("../dist/daemon-manager.js");
+const { extractMember, groupPlatforms } = await import("../dist/daemon-bundle.js");
 const rawManifest = JSON.parse(await readFile(daemonManifestPath, "utf8"));
 const daemonManifest = validateBundledDaemonManifest(rawManifest);
+if (daemonManifest.schemaVersion !== 1) throw new Error("Release inputs must be individual platform archives");
 if (new Set(daemonManifest.artifacts.map(artifact => artifact.version)).size !== 1) {
   throw new Error("A release must use the same Loop Daemon version on every platform");
 }
@@ -94,25 +97,58 @@ if (targetValue) {
   isPlatformScoped = false;
 }
 
-const outputManifest = {
-  ...rawManifest,
-  schemaVersion: daemonManifest.schemaVersion,
-  artifacts: selectedArtifacts,
-};
+const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
+
+async function readTarget(artifact) {
+  const path = join(dirname(daemonManifestPath), artifact.archive);
+  if (!(await lstat(path)).isFile()) throw new Error(`Daemon archive must be a regular file: ${artifact.archive}`);
+  const bytes = await readFile(path);
+  if (sha256(bytes) !== artifact.sha256.toLowerCase()) throw new Error(`Daemon archive SHA-256 mismatch: ${artifact.archive}`);
+  return { bytes, binary: extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform)) };
+}
+
+async function writeGroup(directory, arch) {
+  const archive = `loop-${arch}.bin.zst`;
+  const binaries = [];
+  const entries = [];
+  let offset = 0;
+  for (const platform of groupPlatforms) {
+    const input = selectedArtifacts.find(item => item.arch === arch && item.platform === platform);
+    const { binary } = await readTarget(input);
+    binaries.push(binary);
+    entries.push({
+      platform, arch, version: input.version, archive,
+      member: { offset, size: binary.length, sha256: sha256(binary), sourceArchiveSha256: input.sha256 },
+    });
+    offset += binary.length;
+  }
+  const frame = zstdCompressSync(Buffer.concat(binaries), {
+    params: { [constants.ZSTD_c_compressionLevel]: 22 },
+  });
+  // Round-trip each target through the same streaming decoder used by the host.
+  for (const entry of entries) await extractMember(frame, entry.member);
+  await writeFile(join(directory, archive), frame);
+  const digest = sha256(frame);
+  return entries.map(item => ({ ...item, sha256: digest }));
+}
 
 await mkdir(dirname(destination), { recursive: true });
 const stage = await mkdtemp(join(dirname(destination), ".loop-dsh-stage-"));
 try {
-  await mkdir(join(stage, "daemon"));
-  for (const artifact of selectedArtifacts) {
-    const archivePath = join(dirname(daemonManifestPath), artifact.archive);
-    if (!(await lstat(archivePath)).isFile()) throw new Error(`Daemon archive must be a regular file: ${artifact.archive}`);
-    const bytes = await readFile(archivePath);
-    const digest = createHash("sha256").update(bytes).digest("hex");
-    if (digest !== artifact.sha256.toLowerCase()) throw new Error(`Daemon archive SHA-256 mismatch: ${artifact.archive}`);
-    extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform));
-    await cp(archivePath, join(stage, "daemon", artifact.archive));
+  const directory = join(stage, "daemon");
+  await mkdir(directory);
+  const outputManifest = { ...rawManifest, artifacts: selectedArtifacts };
+  if (isPlatformScoped) {
+    const [artifact] = selectedArtifacts;
+    const { bytes } = await readTarget(artifact);
+    await writeFile(join(directory, artifact.archive), bytes);
+  } else {
+    outputManifest.schemaVersion = 2;
+    outputManifest.artifacts = [];
+    // Compress sequentially to bound peak memory at level 22.
+    for (const arch of ["arm64", "x64"]) outputManifest.artifacts.push(...await writeGroup(directory, arch));
   }
+  validateBundledDaemonManifest(outputManifest);
   await writeFile(join(stage, "daemon", "manifest.json"), JSON.stringify(outputManifest, null, 2) + "\n");
   await cp(join(pluginRoot, "dist"), join(stage, "dist"), { recursive: true });
   await cp(join(pluginRoot, "cordis.patch.yml"), join(stage, "cordis.patch.yml"));
