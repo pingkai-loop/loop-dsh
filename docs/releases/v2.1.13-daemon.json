@@ -1,0 +1,52 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "platform": "darwin",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_darwin_arm64.tar.zst",
+      "sha256": "b8094b98cbc0b23ccb723109df2941e24acff4c4ea3339614730a8cf16343671"
+    },
+    {
+      "platform": "darwin",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_darwin_amd64.tar.zst",
+      "sha256": "ad346c0a68ad53ef6331f3ab119480468c8064afddf4359e72a535749ce7bf20"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_linux_amd64.tar.zst",
+      "sha256": "24bcd1144dd84bfa42a8722bc0d8355c10bba22f5268a6cc98ab538241d2718a"
+    },
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_linux_arm64.tar.zst",
+      "sha256": "8f3c8367014f1cd21a70e2412ff1ad99e8ac2a3b74254b49d83a0a83c2d3232a"
+    },
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_windows_amd64.tar.zst",
+      "sha256": "74874114c455aa4e6d6c19e7926ad913256243b02790610f8e1aa399b65770e4"
+    },
+    {
+      "platform": "win32",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_windows_arm64.tar.zst",
+      "sha256": "e06be4ea6f70815621bc35bfeb4dec396f5dc1680c3d4d2e1be31515288eb928"
+    }
+  ],
+  "source": {
+    "repository": "https://git.pingcap.cn/pingkai/loop",
+    "commit": "539083b668bf4ce7e3dd060da2cc15feefbd84a6",
+    "build": "CGO_ENABLED=0 GOEXPERIMENT=arenas go build -buildvcs=false -trimpath -tags nomsgpack -ldflags \"-s -w -X go.pingkai.cn/loop/desktop/internal/infra/version.Version=2.1.11 -X go.pingkai.cn/loop/desktop/internal/infra/version.Commit=539083b668bf4ce7e3dd060da2cc15feefbd84a6 -X go.pingkai.cn/loop/desktop/internal/infra/version.BuildAt=2026-12-04T05:51:27Z -X go.pingkai.cn/loop/desktop/internal/infra/version.GoVersion=go1.26.3\" ./cmd/loop (USTAR mtime=0, zstd --ultra -22 -T1)"
+  }
+}

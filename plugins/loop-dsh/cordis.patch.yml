@@ -1,7 +1,3 @@
-# DSH rc.5 registers custom RPC routes from the Connection provider's context.
-- id: connection
-  name: '@deepseek-ai/dsh-client-connection'
-  inject: [webStartup, webServer]
 - insert:
     - id: loop-dsh
       name: '@pingkai/loop-dsh'

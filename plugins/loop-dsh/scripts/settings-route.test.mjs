@@ -8,10 +8,15 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
-test("the shipped bundle registers the owner-only Settings route in a real Web profile", {
-  skip: !process.env.DSH_CLI_BIN && "Set DSH_CLI_BIN to the supported DSH executable",
-  timeout: 60_000,
-}, async t => {
+for (const hotEnable of [false, true]) {
+  const activation = hotEnable ? "when enabled on a running host" : "at startup";
+  test(`the Web profile registers the owner-only Settings route ${activation}`, {
+    skip: !process.env.DSH_CLI_BIN && "Set DSH_CLI_BIN to the supported DSH executable",
+    timeout: 60_000,
+  }, t => checkSettingsRoute(t, hotEnable));
+}
+
+async function checkSettingsRoute(t, hotEnable) {
   const root = await mkdtemp(join(tmpdir(), "loop-settings-route-"));
   let host;
   let exited;
@@ -25,10 +30,12 @@ test("the shipped bundle registers the owner-only Settings route in a real Web p
   await mkdir(scope, { recursive: true });
   const plugin = fileURLToPath(new URL("../", import.meta.url));
   await symlink(plugin, join(scope, "loop-dsh"), "junction");
+  const bundles = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"];
+  if (!hotEnable) bundles.push("@pingkai/loop-dsh");
   await writeFile(join(profile, "package.json"), JSON.stringify({
     name: "loop-settings-route-test", private: true,
     dependencies: { "@pingkai/loop-dsh": "file:" + plugin },
-    dsh: { profile: { bundles: ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", "@pingkai/loop-dsh"] } },
+    dsh: { profile: { bundles } },
   }));
   await writeFile(join(profile, "cordis.yml"), "[]\n");
   host = spawn(process.env.DSH_CLI_BIN, ["web", "--no-open", "--host", "127.0.0.1", "--port", "0"], {
@@ -49,16 +56,29 @@ test("the shipped bundle registers the owner-only Settings route in a real Web p
     method: "POST", headers: { "content-type": "application/json", cookie },
     body: JSON.stringify({ type: "client-request", rpcId: "settings-check", method: "status", payload: {} }),
   });
-  const anonymous = await status("");
-  assert.equal(anonymous.status, 401);
   const exchange = await fetch(launch, { redirect: "manual" });
   assert.equal(exchange.status, 303);
   const cookie = exchange.headers.get("set-cookie")?.split(";", 1)[0];
   assert.ok(cookie, "host must issue an owner cookie");
+  if (hotEnable) {
+    const method = "pluginManager/setBundleEnabled";
+    const enable = await fetch(new URL(`/api/${method}`, launch), {
+      method: "POST", headers: { "content-type": "application/json", cookie },
+      body: JSON.stringify({
+        type: "client-request", rpcId: "enable-loop", method,
+        payload: { args: { name: "@pingkai/loop-dsh", enabled: true } },
+      }),
+    });
+    const { result } = await enable.json();
+    assert.equal(result.value?.application, "applied", JSON.stringify(result));
+    assert.equal(result.value.changed, true);
+  }
+  const anonymous = await status("");
+  assert.equal(anonymous.status, 401);
   const response = await status(cookie);
   assert.equal(response.status, 200);
   const { rpcId, result } = await response.json();
   assert.equal(rpcId, "settings-check");
   assert.equal(result.ok, true);
   assert.equal(result.value.login.phase, "idle");
-});
+}

@@ -33,6 +33,7 @@ export interface DshPluginContext extends CordisLikeContext {
   provide?(serviceName: string, value: unknown): void;
   effect?(setup: () => () => void | Promise<void>, label?: string): void;
   inject?(names: string[], callback: (ctx: DshPluginContext) => void): unknown;
+  extend?(meta: { webServer: unknown }): DshPluginContext;
 }
 
 export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): void {
@@ -77,7 +78,10 @@ export function apply(ctx: DshPluginContext, config: CordisPluginConfig = {}): v
 
   ctx.inject?.(["connection", "webServer"], (uiContext) => {
     const controller = new ConnectionUiController(service);
-    const connection = uiContext.get?.("connection") as {
+    // rc.5 reads owner.webServer inside the Connection RPC getter's scope.
+    // Carry our injected server into that scope without reconfiguring Connection.
+    const rpcContext = uiContext.extend?.({ webServer: uiContext.get?.("webServer") }) ?? uiContext;
+    const connection = rpcContext.get?.("connection") as {
       rpc: { handle(channel: string, handler: (endpoint: string, payload: unknown, signal: AbortSignal, peer: { principal?: { kind?: string } }) => Promise<UiRpcResult>): unknown };
     };
     connection.rpc.handle(CONNECTION_UI_CHANNEL, (endpoint, payload, signal, peer) => controller.handle(endpoint, payload, peer, signal));
