@@ -41,28 +41,40 @@ jobs:
           mkdir -p "$RUNNER_TEMP/loop-daemon"
           cp "docs/releases/$RELEASE_TAG-daemon.json" "$RUNNER_TEMP/loop-daemon/manifest.json"
           gh release download "$RELEASE_TAG" --pattern 'loop_*.tar.*' --dir "$RUNNER_TEMP/loop-daemon"
-      - name: Test with the bundled Linux Daemon
+      - name: Verify and package standalone Daemons
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           node --input-type=module <<'JS'
-          import {readFileSync, writeFileSync, chmodSync} from 'node:fs';
+          import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
           import assert from 'node:assert/strict';
           import {createHash} from 'node:crypto';
-          import {validateBundledDaemonManifest, extractLoopBinaryFromArchive} from './plugins/loop-dsh/dist/daemon-manager.js';
+          import {validateBundledDaemonManifest, extractLoopBinaryFromArchive, loopBinaryFilename} from './plugins/loop-dsh/dist/daemon-manager.js';
           const root = process.env.RUNNER_TEMP + '/loop-daemon';
           const manifest = validateBundledDaemonManifest(JSON.parse(readFileSync(root + '/manifest.json', 'utf8')));
-          const artifact = manifest.artifacts.find(item => item.platform === 'linux' && item.arch === 'x64');
-          assert.ok(artifact, 'Universal release requires a Linux x64 Daemon');
-          const archive = readFileSync(root + '/' + artifact.archive);
-          assert.equal(createHash('sha256').update(archive).digest('hex'), artifact.sha256);
-          const executable = process.env.RUNNER_TEMP + '/loop-headless';
-          writeFileSync(executable, extractLoopBinaryFromArchive(archive, 'loop'));
-          chmodSync(executable, 0o755);
+          assert.equal(manifest.artifacts.length, 6, 'All six Daemon targets are required');
+          const platforms = {darwin: 'macos', linux: 'linux', win32: 'windows'};
+          const output = process.env.RUNNER_TEMP + '/standalone-daemons';
+          mkdirSync(output);
+          for (const artifact of manifest.artifacts) {
+            const archive = readFileSync(root + '/' + artifact.archive);
+            assert.equal(createHash('sha256').update(archive).digest('hex'), artifact.sha256.toLowerCase());
+            const directory = output + '/' + platforms[artifact.platform] + '-' + artifact.arch;
+            const name = loopBinaryFilename(artifact.platform);
+            mkdirSync(directory);
+            writeFileSync(directory + '/' + name, extractLoopBinaryFromArchive(archive, name), {mode: 0o755});
+          }
           JS
-          LOOP_HEADLESS_BIN="$RUNNER_TEMP/loop-headless" npm test
+          mkdir -p dist
+          archive="$PWD/dist/loop-daemon-$RELEASE_TAG-all-platforms.zip"
+          cd "$RUNNER_TEMP/standalone-daemons"
+          zip -X -q -7 "$archive" */loop */loop.exe
+          unzip -t "$archive"
+      - name: Test with the bundled Linux Daemon
+        run: LOOP_HEADLESS_BIN="$RUNNER_TEMP/standalone-daemons/linux-x64/loop" npm test
       - name: Build installation archives
         run: |
           node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json"
-          mkdir -p dist
           npm pack "$RUNNER_TEMP/loop-release-package" --pack-destination dist --json > "$RUNNER_TEMP/loop-pack.json"
           node --input-type=module <<'JS'
           import {readFileSync, renameSync} from 'node:fs';
@@ -80,7 +92,7 @@ jobs:
           JS
           done
           cd dist
-          for archive in loop-dsh.tgz loop-dsh-*.tgz; do
+          for archive in loop-dsh.tgz loop-dsh-*.tgz loop-daemon-*-all-platforms.zip; do
             sha256sum "$archive" > "$archive.sha256"
           done
       - name: Publish version and archives
@@ -88,7 +100,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 --clobber
+          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 \
+            "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip" "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip.sha256" --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
           for archive in "$RUNNER_TEMP"/loop-daemon/loop_*.tar.*; do
             gh release delete-asset "$RELEASE_TAG" "$(basename "$archive")" --yes

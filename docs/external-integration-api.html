@@ -625,8 +625,33 @@ li { margin: 5px 0; }
 <hr>
 <h2 id="3-快速开始-5-分钟接入">3. 快速开始（5 分钟接入）</h2>
 <h3 id="3-1-启动与发现本地-loop-daemon">3.1 启动与发现本地 <code>loop daemon</code></h3>
-<p>已有支持 <code>local-http-api</code> 的独立 Daemon，可直接看 <a href="#3-2-鉴权与安全约束">§3.2</a>。从零开始时，只需从 DSH 插件发布包取出 <code>loop</code>，无需安装 DSH。</p>
-<p><strong>① 下载并提取。</strong>在空目录用 Bash 执行。以下以 Apple Silicon Mac 为例，需 <code>curl</code>、<code>shasum</code>、<code>tar</code> 和 <code>zstd</code>。其他平台从 <a href="https://github.com/pingkai-loop/loop-dsh/releases/tag/v2.1.10">同一版本</a> 选择单平台包，将 <code>darwin-arm64</code> 换成 <code>darwin-x64</code>、<code>linux-x64</code> 或 <code>linux-arm64</code>。</p>
+<p>已有支持 <code>local-http-api</code> 的 Daemon，可直接看 <a href="#3-2-鉴权与安全约束">§3.2</a>。首次接入可独立运行 Loop Daemon，无需安装 DSH。</p>
+<p><strong>① 下载安装包和校验文件。</strong>将 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10/loop-daemon-v2.1.10-all-platforms.zip">Loop Daemon v2.1.10 全平台 ZIP</a> 和 <a href="https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10/loop-daemon-v2.1.10-all-platforms.zip.sha256">SHA-256 校验文件</a> 保存到同一空目录。使用 <a href="https://github.com/pingkai-loop/loop-dsh/releases/latest">最新 Release</a> 时，将下方文件名中的版本号换成下载的版本。</p>
+<div class="table-wrap"><table><thead><tr><th>系统</th><th>ARM64（含 Apple 芯片）</th><th>x64（Intel / AMD）</th></tr></thead><tbody>
+<tr><td>macOS</td><td><code>macos-arm64/loop</code></td><td><code>macos-x64/loop</code></td></tr>
+<tr><td>Linux</td><td><code>linux-arm64/loop</code></td><td><code>linux-x64/loop</code></td></tr>
+<tr><td>Windows</td><td><code>windows-arm64/loop.exe</code></td><td><code>windows-x64/loop.exe</code></td></tr>
+</tbody></table></div>
+<p><strong>② 校验、解压并启动。</strong>在下载目录执行下列命令。macOS 和 Linux 用户按上表替换 <code>macos-arm64</code>。Linux 也可用 <code>sha256sum -c</code> 校验。确认输出的 <code>daemonCapabilities</code> 包含 <code>local-http-api</code>。保持终端打开，完成后按 Ctrl+C 停止。</p>
+<pre><code class="lang-bash">(
+  set -e
+  pkg=loop-daemon-v2.1.10-all-platforms.zip
+  shasum -a 256 -c "$pkg.sha256"
+  unzip "$pkg" -d loop-daemon
+  cd loop-daemon/macos-arm64
+  ./loop --version -f json
+  LOOP_CONFIG_DIR="$HOME/.loop-external-demo" ./loop daemon --port 0
+)</code></pre>
+<details><summary>Windows PowerShell（以 x64 为例）</summary>
+<pre><code class="lang-powershell">$pkg = "loop-daemon-v2.1.10-all-platforms.zip"
+if ((Get-FileHash $pkg).Hash -ne (Get-Content "$pkg.sha256").Split(" ")[0]) { throw "SHA-256 校验失败" }
+Expand-Archive $pkg -DestinationPath loop-daemon
+cd loop-daemon\windows-x64
+.\loop.exe --version -f json
+$env:LOOP_CONFIG_DIR = "$HOME\.loop-external-demo"
+.\loop.exe daemon --port 0</code></pre></details>
+<details><summary>备用方式：从 DSH 插件包内提取 Daemon</summary>
+<p>在空目录用 Bash 执行，需 <code>curl</code>、<code>shasum</code>、<code>tar</code> 和 <code>zstd</code>。按平台替换包名中的 <code>darwin-arm64</code>，提取后在当前目录执行上面的 <code>./loop daemon</code> 启动命令。</p>
 <pre><code class="lang-bash">(
   set -euo pipefail
   url=https://github.com/pingkai-loop/loop-dsh/releases/download/v2.1.10
@@ -639,11 +664,13 @@ li { margin: 5px 0; }
   ./loop --version -f json
 )</code></pre>
 <p>通用包 <code>loop-dsh.tgz</code> 含六份归档。使用它时，按 <code>package/daemon/manifest.json</code> 中的 <code>platform</code> 和 <code>arch</code> 选取对应的 <code>archive</code> 文件名替换通配符。Windows 包内的可执行文件为 <code>loop.exe</code>。</p>
-<p><strong>② 启动独立实例。</strong>确认输出的 <code>daemonCapabilities</code> 包含 <code>local-http-api</code>，在当前目录运行下列命令。保持这个终端打开，完成后按 Ctrl+C 停止。</p>
-<pre><code class="lang-bash">LOOP_CONFIG_DIR="$HOME/.loop-external-demo" ./loop daemon --port 0</code></pre>
-<p><strong>③ 运行外部程序。</strong>另开终端，进入同一目录，执行下列命令，再按 <a href="#3-3-最小可运行示例-curl-python">§3.3</a> 创建令牌并运行 <a href="#python-3-零依赖客户端示例-仅使用标准库-urllib">Python 示例</a>。</p>
+</details>
+<p><strong>③ 运行外部程序。</strong>另开终端，进入可执行文件所在目录，设置相同的配置目录和自己的 Loop 服务地址。按 <a href="#3-3-最小可运行示例-curl-python">§3.3</a> 创建 Agent Access Token，再运行 <a href="#python-3-零依赖客户端示例-仅使用标准库-urllib">Python 示例</a>。</p>
 <pre><code class="lang-bash">export LOOP_CONFIG_DIR="$HOME/.loop-external-demo"
-export LOOP_SERVER_URL="https://loop.pingkai.cn"  # 改为自己的 Loop 服务地址</code></pre>
+export LOOP_SERVER_URL="https://loop.pingkai.cn"</code></pre>
+<details><summary>Windows PowerShell</summary>
+<pre><code class="lang-powershell">$env:LOOP_CONFIG_DIR = "$HOME\.loop-external-demo"
+$env:LOOP_SERVER_URL = "https://loop.pingkai.cn"</code></pre></details>
 <p>程序从 <code>$LOOP_CONFIG_DIR/run/daemon.json</code> 读取本次启动的地址和控制令牌。未设置该变量时默认读取 <code>~/.loop/run/daemon.json</code>。DSH 私有实例的二进制默认位于 <code>~/.dsh/loop-dsh/daemon/bin/&lt;sha256&gt;/loop</code>，外部程序使用自己的配置目录和凭证。以下是 <code>daemon.json</code> 示例。</p>
 <pre><code class="lang-json">{
   "schemaVersion": 1,
