@@ -12,14 +12,8 @@
 
 ## End-to-End Flow
 
-1. **Install Plugin**: Download either the **universal package** (`loop-dsh.tgz`, ~57 MiB, bundles all 6 OS/CPU platforms — recommended if you don't want to pick a platform) or a **smaller platform-specific package** (~16–19 MiB, identical features):
-   - `loop-dsh-darwin-arm64.tgz` (macOS Apple Silicon)
-   - `loop-dsh-darwin-x64.tgz` (macOS Intel)
-   - `loop-dsh-linux-x64.tgz` (Linux x86_64)
-   - `loop-dsh-linux-arm64.tgz` (Linux ARM64)
-   - `loop-dsh-win32-x64.tgz` (Windows x64)
-   - `loop-dsh-win32-arm64.tgz` (Windows ARM64)
-   In DSH Desktop, open **Plugins → Add plugin**, enter the absolute path to the downloaded `.tgz` archive, then install and enable it. Desktop manages its own profile. Web/headless users can run `dsh plugin --profile <profile-name> add /absolute/loop-dsh.tgz` (or the platform-specific `.tgz`). Pure JavaScript/TypeScript package with zero native C/C++ addons.
+1. **Install Plugin**: Download `loop-dsh.tgz` from the latest release. It supports macOS, Linux and Windows on x64 and ARM64.
+   In DSH Desktop, open **Plugins → Add plugin**, enter the absolute path to the downloaded `.tgz` archive, then install and enable it. Desktop manages its own profile. Web/headless users can run `dsh plugin --profile <profile-name> add /absolute/loop-dsh.tgz`. Pure JavaScript/TypeScript package with zero native C/C++ addons.
    After upgrading an existing plugin, fully quit and reopen DSH so the host reloads the new package entry point. Confirm the installed version and running status on the Plugins page.
 2. **Configure & Sign In via OAuth 2.1 + PKCE**: Open **Settings → Loop**, choose the server and sign in. CLI users can run `loop-dsh login --server-url https://loop.example.com --dsh-home /absolute/dsh-home` against the same host home.
 3. **Provision / Reuse Headless `loop daemon`**:

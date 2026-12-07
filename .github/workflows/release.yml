@@ -76,7 +76,7 @@ jobs:
           tar -Jdf "$compact"
       - name: Test with the bundled Linux Daemon
         run: LOOP_HEADLESS_BIN="$RUNNER_TEMP/standalone-daemons/linux-x64/loop" npm test
-      - name: Build installation archives
+      - name: Build universal plugin and checksum release archives
         run: |
           node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json"
           npm pack "$RUNNER_TEMP/loop-release-package" --pack-destination dist --json > "$RUNNER_TEMP/loop-pack.json"
@@ -85,18 +85,8 @@ jobs:
           const [packed] = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/loop-pack.json', 'utf8'));
           renameSync('dist/' + packed.filename, 'dist/loop-dsh.tgz');
           JS
-          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64 win32-x64 win32-arm64; do
-            node plugins/loop-dsh/scripts/build-release.mjs "$RUNNER_TEMP/loop-release-package-$target" --daemon-manifest "$RUNNER_TEMP/loop-daemon/manifest.json" --target "$target" --skip-build
-            npm pack "$RUNNER_TEMP/loop-release-package-$target" --pack-destination dist --json > "$RUNNER_TEMP/loop-pack-$target.json"
-            TARGET="$target" node --input-type=module <<'JS'
-          import {readFileSync, renameSync} from 'node:fs';
-          const target = process.env.TARGET;
-          const [packed] = JSON.parse(readFileSync(process.env.RUNNER_TEMP + '/loop-pack-' + target + '.json', 'utf8'));
-          renameSync('dist/' + packed.filename, 'dist/loop-dsh-' + target + '.tgz');
-          JS
-          done
           cd dist
-          for archive in loop-dsh.tgz loop-dsh-*.tgz loop-daemon-*-all-platforms.zip loop-daemon-*-all-platforms.tar.xz; do
+          for archive in loop-dsh.tgz loop-daemon-*-all-platforms.zip loop-daemon-*-all-platforms.tar.xz; do
             sha256sum "$archive" > "$archive.sha256"
           done
       - name: Publish version and archives
@@ -104,7 +94,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 dist/loop-dsh-*.tgz dist/loop-dsh-*.tgz.sha256 \
+          gh release upload "$RELEASE_TAG" dist/loop-dsh.tgz dist/loop-dsh.tgz.sha256 \
             "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip" "dist/loop-daemon-$RELEASE_TAG-all-platforms.zip.sha256" \
             "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz" "dist/loop-daemon-$RELEASE_TAG-all-platforms.tar.xz.sha256" --clobber
           gh release edit "$RELEASE_TAG" --verify-tag --draft=false --title "Loop for DSH $RELEASE_TAG" --notes-file "docs/releases/$RELEASE_TAG.md" --latest
