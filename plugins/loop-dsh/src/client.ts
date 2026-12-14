@@ -57,6 +57,7 @@ export const en = {
   disconnectHelp: "Disconnect Loop from this DSH. Local conversations are kept; automatic synchronization pauses.",
   confirmDisconnect: "Disconnect Loop?", keepConnection: "Keep connected", back: "Back", returnChat: "Back to chat", reload: "Reload", pageUnsupported: "This Loop server did not grant embedded page sign-in. Once the server is updated, authorize this app again.", pageAuthorization: "Sign in through your browser to view this page in DSH.", pageLoading: "Loading Loop…", pageSlow: "Loading is taking longer than expected. Reload to try again.",
   syncTitle: "Conversation sync", healthySync: "No messages waiting to sync.", connectionDetails: "Connection", moreLoop: "Loop", serverChanged: "Sign in to the new server",
+  loopMessage: "Loop message",
 
 };
 export const zh: Record<keyof typeof en, string> = {
@@ -98,13 +99,17 @@ export const zh: Record<keyof typeof en, string> = {
   disconnectHelp: "断开此 DSH 与 Loop 的连接，暂停自动同步。本地会话不会删除。",
   confirmDisconnect: "断开 Loop 连接？", keepConnection: "保持连接", back: "返回", returnChat: "返回聊天", reload: "重新加载", pageUnsupported: "当前 Loop 服务端没有提供面板登录授权。服务端更新后，可点下方按钮重新授权。", pageAuthorization: "请在系统浏览器中授权，完成后即可在这里查看此页面。", pageLoading: "正在加载 Loop…", pageSlow: "加载时间较长，可以重新加载。",
   syncTitle: "会话同步", healthySync: "没有等待同步的消息。", connectionDetails: "当前连接", moreLoop: "Loop", serverChanged: "登录新服务",
+  loopMessage: "Loop 消息",
 
 };
 type LocaleKey = keyof typeof en;
 type Call = <T>(endpoint: string, payload?: object, signal?: AbortSignal) => Promise<T>;
 interface PanelProps { t: (key: LocaleKey) => string; call: Call }
 interface ClientContext {
-  uiConversation: { userText: { register(rule: typeof loopReferenceRule): () => void } };
+  uiConversation: {
+    userText: { register(rule: typeof loopReferenceRule): () => void };
+    events?: { register(definition: object): () => void };
+  };
   inputTriggers: { registerSource(source: CatalogSource): () => void };
   on(event: string, listener: () => void): () => void;
   effect(setup: () => (() => unknown) | undefined, label?: string): unknown;
@@ -132,6 +137,130 @@ export function LoopReferenceChip({ node, interactive, openReference }: { node: 
     openReference(url);
   } }, ...contents)
     : h("span", props, ...contents);
+}
+
+export const LOOP_MESSAGE_KIND = "loop-message";
+
+export interface LoopMessageBlock { type?: unknown; text?: unknown }
+export interface LoopMessageState {
+  readonly seq: number;
+  readonly time: number;
+  readonly content: readonly LoopMessageBlock[];
+  readonly source: Readonly<Record<string, unknown>> & { readonly kind: "loop-runtime" };
+}
+interface LoopMessageEvent {
+  type?: unknown;
+  seq?: unknown;
+  time?: unknown;
+  data?: {
+    id?: unknown;
+    content?: unknown;
+    source?: { kind?: unknown } & Record<string, unknown>;
+  };
+}
+interface LoopMessageLocation {
+  kind?: string;
+  step?: { step?: number };
+}
+interface LoopMessageMatch {
+  event: LoopMessageEvent;
+}
+interface LoopMessageContext {
+  key: string;
+  id: string;
+  state?: LoopMessageState;
+  start?: { location?: LoopMessageLocation };
+  matches?: readonly { location?: LoopMessageLocation }[];
+}
+export interface LoopMessageDefinition {
+  readonly kind: typeof LOOP_MESSAGE_KIND;
+  readonly target: "chat";
+  match(event: LoopMessageEvent): { readonly id: string; readonly role: "start"; readonly exclusive: true } | null;
+  start(context: unknown, match: LoopMessageMatch): LoopMessageState;
+  update(context: { readonly state: LoopMessageState }, match: unknown): LoopMessageState;
+  buildViewNode(context: LoopMessageContext): object | null;
+}
+
+/** Present Loop-dispatched user inputs as visible Loop messages instead of generic trigger rows. */
+export function createLoopMessageDefinition(): LoopMessageDefinition {
+  return {
+    kind: LOOP_MESSAGE_KIND,
+    target: "chat",
+    match(event) {
+      if (event.type !== "user/message") return null;
+      if (event.data?.source?.kind !== "loop-runtime") return null;
+      return { id: String(event.data.id), role: "start", exclusive: true };
+    },
+    start(_context, match) {
+      const event = match.event;
+      const data = event.data ?? {};
+      const content = (Array.isArray(data.content) ? data.content : []) as LoopMessageBlock[];
+      const source = data.source && typeof data.source === "object" ? data.source : {};
+      return {
+        seq: typeof event.seq === "number" ? event.seq : 0,
+        time: typeof event.time === "number" ? event.time : 0,
+        content,
+        source: { ...source, kind: "loop-runtime" },
+      };
+    },
+    update(context) { return context.state; },
+    buildViewNode(context) {
+      const state = context.state;
+      if (!state) return null;
+      const location = context.start?.location ?? context.matches?.[0]?.location ?? { kind: "unresolved" };
+      const step = location.kind === "step" ? location.step?.step : undefined;
+      return {
+        key: context.key,
+        kind: LOOP_MESSAGE_KIND,
+        id: context.id,
+        target: "chat",
+        anchorSeq: state.seq,
+        location,
+        visibility: "visible",
+        groupTree: step === 1 ? "exchange" : "input",
+        data: state,
+      };
+    },
+  };
+}
+
+/** Strip the daemon's model-routing envelope and separate the Loop sender from the message text. */
+export function parseLoopMessageDisplay(text: string): { sender?: string; text: string } {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex(line => /^\[target=[^\]]+\]\s*/.test(line));
+  if (start === -1) return { text: text.trim() };
+  const first = /^\[target=[^\]]+\]\s*(.*)$/.exec(lines[start]!)![1]!;
+  const body = [first];
+  for (let index = start + 1; index < lines.length; index++) {
+    const line = lines[index]!;
+    if (/^(?:thread root:|thread history:|Reply to exact target\b)/.test(line)) break;
+    body.push(line);
+  }
+  const visible = body.join("\n").trim() || text.trim();
+  const match = /^(@[^:：\n]{1,100})[:：]\s*([\s\S]*)$/.exec(visible);
+  if (!match) return { text: visible };
+  return { sender: match[1]!, text: match[2]!.trim() };
+}
+
+/** Render the stored Loop message text so it is visible without expanding a trigger row. */
+export function LoopMessageNodeView({ node, label }: { node: { data?: LoopMessageState }; label?: string }): ReactNode {
+  const raw = (node.data?.content ?? [])
+    .map(block => typeof block.text === "string" ? block.text : "")
+    .filter(text => text !== "")
+    .join("\n");
+  const display = parseLoopMessageDisplay(raw);
+  return h("section", {
+    "data-loop-message": "",
+    style: {
+      display: "flex", flexDirection: "column", gap: 4, margin: "4px 0",
+      padding: "8px 10px", borderRadius: 10,
+      background: "var(--dsw-alias-interactive-bg-hover,#8881)",
+      color: "var(--dsw-alias-label-primary,inherit)",
+      whiteSpace: "pre-wrap", overflowWrap: "anywhere",
+    },
+  },
+    h("span", { style: { fontSize: 11, fontWeight: 600, opacity: .65 } }, display.sender ? `Loop${display.sender}` : (label ?? "Loop")),
+    h("span", null, display.text));
 }
 
 const fieldStyle: CSSProperties = { display: "block", width: "100%", boxSizing: "border-box", padding: 8, margin: "6px 0 12px", font: "inherit", color: "inherit", background: "transparent", border: "1px solid #8886", borderRadius: 6 };
@@ -852,6 +981,15 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(namespace, { en, zh }), "loop-dsh: dictionaries");
   const t = ctx.locale.bind(namespace);
   ctx.effect(() => ctx.uiConversation.userText.register(loopReferenceRule), "loop-dsh: readable sent references");
+  const loopMessageEvents = ctx.uiConversation.events;
+  if (loopMessageEvents?.register) {
+    const loopMessageDefinition = createLoopMessageDefinition();
+    ctx.effect(() => loopMessageEvents.register(loopMessageDefinition), "loop-dsh: Loop message node");
+    ctx.slots.inject("conversation.chat.node", () => ctx.slots.register({
+      name: "conversation.chat.node", key: LOOP_MESSAGE_KIND,
+      inject: () => ({ label: t("loopMessage") }),
+    }, LoopMessageNodeView));
+  }
   ctx.slots.inject("conversation.user.text.node", () => ctx.slots.register({
     name: "conversation.user.text.node", key: loopReferenceRule.id, priority: 100,
     inject: (sessionId: string) => ({ openReference: (url: string) => {
