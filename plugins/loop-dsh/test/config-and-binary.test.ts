@@ -369,7 +369,10 @@ test("build-release.mjs builds both universal 6-platform and --target single-pla
     }
     const sourceMeta = { repository: "https://example.test/loop", commit: "deadbeef" };
     const manifestPath = join(stagedDir, "manifest.json");
-    writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, artifacts, source: sourceMeta }, null, 2));
+    writeFileSync(manifestPath, JSON.stringify({
+      schemaVersion: 1, source: sourceMeta,
+      artifacts: artifacts.map(artifact => ({ ...artifact, source: sourceMeta })),
+    }));
 
     // 1. Default universal build bundles all 6 platforms without os/cpu restriction.
     const universalDir = join(root, "out-universal");
@@ -382,7 +385,8 @@ test("build-release.mjs builds both universal 6-platform and --target single-pla
     assert.equal(universalPkg.cpu, undefined);
     const universalManifest = JSON.parse(readFileSync(join(universalDir, "daemon", "manifest.json"), "utf8"));
     assert.equal(universalManifest.artifacts.length, 6);
-    assert.deepEqual(universalManifest.source, sourceMeta);
+    assert.deepEqual(Object.keys(universalManifest).sort(), ["artifacts", "schemaVersion"]);
+    assert.ok(!JSON.stringify(universalManifest).includes(sourceMeta.commit));
     const universalBundle = join(universalDir, "daemon");
     assert.equal(universalManifest.schemaVersion, 2);
     assert.deepEqual(readdirSync(universalBundle).sort(), ["loop-arm64.bin.zst", "loop-x64.bin.zst", "manifest.json"]);
@@ -453,7 +457,10 @@ test("build-release.mjs builds both universal 6-platform and --target single-pla
       assert.equal(targetManifest.artifacts.length, 1);
       assert.equal(targetManifest.artifacts[0].platform, platform);
       assert.equal(targetManifest.artifacts[0].arch, arch);
-      assert.deepEqual(targetManifest.source, sourceMeta);
+      assert.deepEqual(targetManifest, {
+        schemaVersion: 1,
+        artifacts: artifacts.filter(item => item.platform === platform && item.arch === arch),
+      });
       const daemonEntries = readdirSync(join(targetDir, "daemon")).sort();
       assert.deepEqual(daemonEntries, [`loop_2.1.3_${platform}_${arch}.tar.zst`, "manifest.json"]);
       verifyArtifactHashes(targetDir);
@@ -472,7 +479,20 @@ test("build-release.mjs builds both universal 6-platform and --target single-pla
       );
     }
 
-    // 3. Invalid --target is rejected cleanly.
+    // A stripped binary can still carry a revision outside Go's build info.
+    const first = artifacts[0]!;
+    for (const content of ["build\tvcs.revision=deadbeef", `\0${"abcd".repeat(10)}\0`]) {
+      const bytes = buildTarZst([{ name: "loop", content: Buffer.from(content), mode: 0o755 }]);
+      writeFileSync(join(stagedDir, first.archive), bytes);
+      const artifact = { ...first, sha256: createHash("sha256").update(bytes).digest("hex") };
+      writeFileSync(manifestPath, JSON.stringify({ schemaVersion: 1, artifacts: [artifact] }));
+      assert.throws(() => execFileSync(process.execPath, [
+        buildReleaseScript, join(root, "out-private"), "--daemon-manifest", manifestPath, "--platform-package", "--skip-build",
+      ], { stdio: "pipe" }), /Daemon contains a source revision/);
+      assert.ok(!existsSync(join(root, "out-private")));
+    }
+
+    // Invalid --target is rejected cleanly.
     assert.throws(
       () =>
         execFileSync(

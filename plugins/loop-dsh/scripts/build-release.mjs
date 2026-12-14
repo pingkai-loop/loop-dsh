@@ -104,7 +104,15 @@ async function readTarget(artifact) {
   if (!(await lstat(path)).isFile()) throw new Error(`Daemon archive must be a regular file: ${artifact.archive}`);
   const bytes = await readFile(path);
   if (sha256(bytes) !== artifact.sha256.toLowerCase()) throw new Error(`Daemon archive SHA-256 mismatch: ${artifact.archive}`);
-  return { bytes, binary: extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform)) };
+  const binary = extractLoopBinaryFromArchive(bytes, loopBinaryFilename(artifact.platform));
+  // Go records VCS metadata in build info. A linker-injected version.Commit
+  // also survives -trimpath and stripping as a separate string.
+  const revision = rawManifest.source?.commit;
+  if (binary.includes("vcs.revision=") || /\x00[0-9a-f]{40}\x00/i.test(binary.toString("latin1")) ||
+      (typeof revision === "string" && /^[0-9a-f]{7,40}$/i.test(revision) && binary.includes(revision))) {
+    throw new Error("Daemon contains a source revision. Rebuild with -buildvcs=false and omit version.Commit.");
+  }
+  return { bytes, binary };
 }
 
 async function writeGroup(directory, arch) {
@@ -137,7 +145,11 @@ const stage = await mkdtemp(join(dirname(destination), ".loop-dsh-stage-"));
 try {
   const directory = join(stage, "daemon");
   await mkdir(directory);
-  const outputManifest = { ...rawManifest, artifacts: selectedArtifacts };
+  const outputManifest = {
+    schemaVersion: 1,
+    artifacts: selectedArtifacts.map(({ platform, arch, version, archive, sha256 }) =>
+      ({ platform, arch, version, archive, sha256 })),
+  };
   if (isPlatformScoped) {
     const [artifact] = selectedArtifacts;
     const { bytes } = await readTarget(artifact);
