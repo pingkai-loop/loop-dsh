@@ -1,7 +1,7 @@
 {
   "name": "@pingkai/loop-dsh",
   "version": "2.1.13",
-  "description": "Unified DeepSeek Harness host runtime bridge and OAuth bootstrap plugin for Loop",
+  "description": "将 DeepSeek Harness 接入 Loop：OAuth 登录、插件自管 Loop Daemon、附加运行时与会话同步",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
