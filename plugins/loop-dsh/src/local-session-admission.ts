@@ -48,6 +48,7 @@ export class LocalSessionAdmission {
   private readonly attachments = new Map<string, Attachment>();
   private readonly disposers: Array<() => void> = [];
   private readonly failures = new Map<string, string>();
+  private readonly unavailable = new Map<string, { identity: string; reason: string }>();
   private readonly failurePrompts = new Map<string, () => void>();
   private readonly fetchImpl: typeof fetch;
   private disposed = false;
@@ -134,6 +135,17 @@ export class LocalSessionAdmission {
     for (const [id, error] of this.failures) if (!this.options.bridge.getSessionContext(id)) return error;
   }
 
+  /** Why a local host session cannot use Loop credentials or models on the current connection. */
+  sessionUnavailableReason(sessionId: string): string | undefined {
+    const entry = this.unavailable.get(sessionId);
+    if (!entry) return undefined;
+    if (entry.identity !== this.identity()) {
+      this.unavailable.delete(sessionId);
+      return undefined;
+    }
+    return entry.reason;
+  }
+
   /** An automatic admission attempt is still pending, including retry backoff. */
   get connecting(): boolean {
     const identity = this.identity();
@@ -163,6 +175,7 @@ export class LocalSessionAdmission {
       // local source receiving a subscribed reply. Observing that stream does
       // not grant this local-input admission helper ownership of its release.
       this.failures.delete(sessionId);
+      this.unavailable.delete(sessionId);
       this.clearFailurePrompt(sessionId);
       return;
     }
@@ -197,9 +210,14 @@ export class LocalSessionAdmission {
         if (!isLocalSourceSession(entry.request.agentId, sessionId, bindings, this.options.bridge.getSessionContext(sessionId))) {
           if (this.attachments.get(sessionId) === entry) this.attachments.delete(sessionId);
           this.failures.delete(sessionId);
+          this.unavailable.set(sessionId, {
+            identity,
+            reason: "this session belongs to a different Loop Agent or workspace than the current Loop connection",
+          });
           this.clearFailurePrompt(sessionId);
           return;
         }
+        this.unavailable.delete(sessionId);
         entry.receipt = await this.options.resolveReceipt() ?? undefined;
         if (!entry.receipt) throw new Error("Loop daemon is unavailable");
         if (this.identity() !== identity || entry.controller.signal.aborted) return;
@@ -217,6 +235,7 @@ export class LocalSessionAdmission {
         }
         entry.ready = true;
         this.failures.delete(sessionId);
+        this.unavailable.delete(sessionId);
         this.clearFailurePrompt(sessionId);
       } catch {
         if (!entry.controller.signal.aborted && !signal?.aborted && this.identity() === identity) {
@@ -311,6 +330,7 @@ export class LocalSessionAdmission {
 
   private remove(sessionId: string): Promise<void> {
     this.clearFailurePrompt(sessionId);
+    this.unavailable.delete(sessionId);
     const entry = this.attachments.get(sessionId);
     if (!entry) return this.cleanup;
     this.attachments.delete(sessionId);
@@ -323,6 +343,7 @@ export class LocalSessionAdmission {
   reset(): Promise<void> {
     if (this.retryTimer) clearTimeout(this.retryTimer);
     this.retryTimer = undefined;
+    this.unavailable.clear();
     for (const id of [...this.attachments.keys()]) void this.remove(id);
     return this.cleanup;
   }
