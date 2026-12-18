@@ -120,8 +120,11 @@ export class LoopModelCatalog {
             supportsStore: contract.supports_store_false,
             maxTokensField: contract.output_token_field,
             requiresReasoningContentOnAssistantMessages: contract.assistant_tool_call_reasoning_replay === "required",
+            // The DeepSeek profile accepts reasoning_effort only; pi-ai's
+            // "deepseek" thinking format would also send top-level thinking,
+            // which MaaS preflight rejects for chat_completions.
             ...(contract.id === "chat_completions_deepseek_v4_thinking_v1" ? {
-              thinkingFormat: "deepseek", supportsDeveloperRole: false, supportsStrictMode: false,
+              supportsDeveloperRole: false, supportsStrictMode: false,
             } : {}),
           },
           ...(Object.keys(contract.reasoning_effort_map).length ? { reasoningEfforts: contract.reasoning_effort_map } : {}),
