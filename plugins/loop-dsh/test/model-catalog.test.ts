@@ -53,7 +53,9 @@ test("Loop model metadata uses public provider registration; requests retain exa
     assert.equal(updated.compat.supportsStore,false);
     assert.equal(updated.compat.maxTokensField,"max_tokens");
     assert.equal(updated.compat.requiresReasoningContentOnAssistantMessages,true);
-    assert.equal(updated.compat.thinkingFormat,"deepseek");
+    assert.equal(updated.compat.supportsDeveloperRole,false);
+    assert.equal(updated.compat.supportsStrictMode,false);
+    assert.equal(updated.compat.thinkingFormat,undefined);
     assert.deepEqual(updated.reasoningEfforts,{low:"high",high:"high",max:"max"});
     delete entries[0]!.chatCompletionsCompatibilityProfile;
     await catalog.refresh();
