@@ -1,6 +1,6 @@
 {
   "name": "@pingkai/loop-dsh",
-  "version": "2.1.13",
+  "version": "2.1.14",
   "description": "将 DeepSeek Harness 接入 Loop：OAuth 登录、插件自管 Loop Daemon、附加运行时与会话同步",
   "type": "module",
   "main": "./dist/index.js",
