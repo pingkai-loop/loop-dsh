@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 1,
+  "artifacts": [
+    {
+      "platform": "linux",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_linux_arm64.tar.zst",
+      "sha256": "b69041e202b10acc125246ca95bafb107d75f0a5dd05291f45161130a778c321"
+    },
+    {
+      "platform": "darwin",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_darwin_arm64.tar.zst",
+      "sha256": "a9d98979cf3f8d5abf1f117751eb87ab9cc6af6da86983bdaf9550416d6d2fed"
+    },
+    {
+      "platform": "win32",
+      "arch": "arm64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_windows_arm64.tar.zst",
+      "sha256": "e73f8e8f26b1c31f3a27ba3b0f7d8a09fdce4f4546c0f4d2c6b418cba589f794"
+    },
+    {
+      "platform": "linux",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_linux_amd64.tar.zst",
+      "sha256": "907eab060eccdfeca49186d0321a8d9e5768899dd33ef5e3834f408c57e7e243"
+    },
+    {
+      "platform": "darwin",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_darwin_amd64.tar.zst",
+      "sha256": "7f6f05c017c5ed51b79672a861d48ff0739006ae9c57ecab8a35270787946bf9"
+    },
+    {
+      "platform": "win32",
+      "arch": "x64",
+      "version": "2.1.11",
+      "archive": "loop_2.1.11_windows_amd64.tar.zst",
+      "sha256": "27f918f8a1a829065d33c73c107a2741aaf3623fa7306862d9db67caef9dd720"
+    }
+  ]
+}
