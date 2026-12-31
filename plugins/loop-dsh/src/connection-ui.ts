@@ -40,7 +40,7 @@ export class ConnectionUiController {
     return { status: await this.service.getStatus(), login: { ...this.login } };
   }
 
-  private async startLogin(serverUrl?: string): Promise<{ authorizeUrl: string }> {
+  private async startLogin(serverUrl?: string, caCert?: string): Promise<{ authorizeUrl: string }> {
     if (this.mutation) throw new Error(`Wait for the current ${this.mutation} operation to finish`);
     const requestedServer = serverUrl && normalizeLoopServerUrl(serverUrl);
     if (this.attempt) {
@@ -48,6 +48,9 @@ export class ConnectionUiController {
         throw new Error("Finish or cancel the current sign-in before changing Loop servers");
       }
       return { authorizeUrl: await this.attempt.ready };
+    }
+    if (caCert !== undefined) {
+      this.service.configure({ loopServerCaCert: caCert });
     }
     let resolveReady!: (url: string) => void;
     let rejectReady!: (error: unknown) => void;
@@ -80,9 +83,12 @@ export class ConnectionUiController {
     return { authorizeUrl: await ready };
   }
 
-  private async loginWithToken(serverUrl: string | undefined, accessToken: string, signal?: AbortSignal): Promise<ConnectionView> {
+  private async loginWithToken(serverUrl: string | undefined, accessToken: string, caCert?: string, signal?: AbortSignal): Promise<ConnectionView> {
     if (this.attempt) throw new Error("Finish or cancel the current browser sign-in first");
     if (this.tokenAttempt) throw new Error("Wait for the current login operation to finish");
+    if (caCert !== undefined) {
+      this.service.configure({ loopServerCaCert: caCert });
+    }
     const abort = new AbortController();
     const loginSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
     const done = this.mutate("login", async () => {
@@ -160,18 +166,21 @@ export class ConnectionUiController {
         }
         case "login-with-token": {
           if (input.serverUrl !== undefined && typeof input.serverUrl !== "string") throw new Error("serverUrl must be a string");
+          if (input.loopServerCaCert !== undefined && typeof input.loopServerCaCert !== "string") throw new Error("loopServerCaCert must be a string");
           if (typeof input.accessToken !== "string" || !input.accessToken.trim()) throw new Error("Access Token is required");
-          return { ok: true, value: await this.loginWithToken(input.serverUrl, input.accessToken.trim(), signal) };
+          return { ok: true, value: await this.loginWithToken(input.serverUrl, input.accessToken.trim(), input.loopServerCaCert as string | undefined, signal) };
         }
         case "login": {
           if (input.serverUrl !== undefined && typeof input.serverUrl !== "string") throw new Error("serverUrl must be a string");
-          return { ok: true, value: await this.startLogin(input.serverUrl as string | undefined) };
+          if (input.loopServerCaCert !== undefined && typeof input.loopServerCaCert !== "string") throw new Error("loopServerCaCert must be a string");
+          return { ok: true, value: await this.startLogin(input.serverUrl as string | undefined, input.loopServerCaCert as string | undefined) };
         }
         case "configure": {
           if (this.attempt) throw new Error("Finish or cancel the current login before changing servers");
           if (typeof input.serverUrl !== "string" || !input.serverUrl.trim()) throw new Error("serverUrl is required");
+          if (input.loopServerCaCert !== undefined && typeof input.loopServerCaCert !== "string") throw new Error("loopServerCaCert must be a string");
           return { ok: true, value: await this.mutate("configure", async () => {
-            this.service.configure({ loopServerUrl: input.serverUrl as string });
+            this.service.configure({ loopServerUrl: input.serverUrl as string, loopServerCaCert: input.loopServerCaCert as string | undefined });
             return await this.snapshot();
           }) };
         }

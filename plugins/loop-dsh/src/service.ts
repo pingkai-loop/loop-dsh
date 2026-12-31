@@ -39,6 +39,7 @@ import { watchFile, unwatchFile } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { LocalSessionAdmission } from "./local-session-admission.js";
 import { serializeCatalogReference, type CatalogKind, type CatalogPage } from "./catalog.js";
+import { createCaFetch } from "./ca-fetch.js";
 
 export interface LoopDshServiceOptions {
   stateDir?: string;
@@ -365,7 +366,7 @@ export class LoopDshService {
       ...params,
       configStore: this.configStore,
       daemonManager: this.daemonManager,
-      fetchImpl: this.fetchImpl,
+      fetchImpl: this.caFetchImpl(),
     });
     params.signal?.throwIfAborted();
     if (this.hasHostAdapter) await this.start();
@@ -435,6 +436,10 @@ export class LoopDshService {
     return serializeCatalogReference(value, this.catalogIdentity());
   }
 
+  private caFetchImpl(): typeof fetch {
+    return createCaFetch(this.configStore.read().loopServerCaCert, this.fetchImpl);
+  }
+
   /** Navigation metadata only. Loop's normal browser session authorizes the resource read. */
   async sessionResourceOrigin(dshSessionId: string): Promise<{ serverUrl: string; workspaceId: string }> {
     const context = this.runtimeBridge.getSessionContext(dshSessionId);
@@ -502,7 +507,7 @@ export class LoopDshService {
         token: current.oauth.refreshToken,
         client_id: current.oauth.clientId,
       });
-      const response = await this.fetchImpl(`${current.loopServerUrl}/api/v1/auth/oauth/revoke`, {
+      const response = await this.caFetchImpl()(`${current.loopServerUrl}/api/v1/auth/oauth/revoke`, {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: form.toString(),
