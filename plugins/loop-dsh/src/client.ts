@@ -24,6 +24,7 @@ export const en = {
   accessTokenHelp: "Create a token in Loop Agent Settings → Access Tokens.",
   tokenLoginFailed: "Access Token sign-in failed. Check the token and Loop server address.",
   server: "Loop server", login: "Sign in to Loop", disconnect: "Disconnect",
+  caCert: "CA certificate (optional)", caCertHelp: "PEM of the CA that signed your Loop server certificate. Fill this in for self-hosted or private CA deployments.",
   reconnect: "Reconnect", cancel: "Cancel sign-in", continue: "Open authorization in browser", loading: "Loading…",
   starting: "Preparing sign-in…", authorizing: "Waiting for authorization in your browser…", connecting: "Connecting to Loop…",
   connected: "Connected", disconnected: "Not connected", daemonReady: "Waiting for the DSH runtime",
@@ -65,6 +66,7 @@ export const zh: Record<keyof typeof en, string> = {
   accessTokenHelp: "在 Loop 的 Agent 设置 → 访问令牌中创建令牌。",
   tokenLoginFailed: "访问令牌连接失败，请检查令牌和 Loop 服务地址。",
   server: "Loop 服务地址", login: "登录 Loop", disconnect: "断开连接",
+  caCert: "CA 证书（可选）", caCertHelp: "签署 Loop 服务端证书的 CA 的 PEM 内容。自建或私有 CA 部署时填写。",
   reconnect: "重新连接", cancel: "取消登录", continue: "在浏览器中继续授权", loading: "正在加载…",
   starting: "正在准备登录…", authorizing: "等待在浏览器中完成授权…", connecting: "正在连接 Loop…",
   connected: "已连接", disconnected: "未连接", daemonReady: "正在恢复本机连接",
@@ -289,6 +291,7 @@ function AccessTokenForm({ t, disabled, open, onOpenChange, onEdit, submit }: {
 export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEntry?: boolean }) {
   const [view, setView] = useState<ConnectionView>();
   const [serverUrl, setServerUrl] = useState("");
+  const [caCert, setCaCert] = useState("");
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const cancelRequested = useRef(false);
@@ -327,6 +330,10 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
   useEffect(() => {
     if (configuredServer) setServerUrl(configuredServer);
   }, [configuredServer]);
+  const configuredCaCert = view?.status.config.loopServerCaCert;
+  useEffect(() => {
+    if (configuredCaCert !== undefined) setCaCert(configuredCaCert ?? "");
+  }, [configuredCaCert]);
 
   const run = async (operation: () => Promise<void>) => {
     setBusy(true); setError("");
@@ -338,7 +345,7 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
     cancelRequested.current = false;
     void run(async () => {
       await openBrowserAfter(async () => {
-        const { authorizeUrl } = await call<{ authorizeUrl: string }>("login", { serverUrl });
+        const { authorizeUrl } = await call<{ authorizeUrl: string }>("login", { serverUrl, loopServerCaCert: caCert.trim() || undefined });
         return cancelRequested.current ? undefined : authorizeUrl;
       });
       if (cancelRequested.current) return;
@@ -396,13 +403,17 @@ export function LoopPanel({ t, call, pageEntry = false }: PanelProps & { pageEnt
               login();
             }
           }, style: fieldStyle }),
+        h("label", { htmlFor: "loop-dsh-ca-cert" }, t("caCert")),
+        h("textarea", { id: "loop-dsh-ca-cert", value: caCert, rows: 4, placeholder: "-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----", disabled: busy || pendingLogin,
+          onChange: (event: { target: { value: string } }) => setCaCert(event.target.value), style: { ...fieldStyle, minHeight: 76, resize: "vertical", fontFamily: "monospace" } }),
+        h("p", { className: "loop-muted" }, t("caCertHelp")),
         h("div", { className: "loop-actions" },
           h("button", { type: "button", className: "loop-button primary", disabled: !view || busy || pendingLogin || !serverUrl.trim(), onClick: login }, t(editingServer ? "serverChanged" : "login")),
           editingServer ? h("button", { type: "button", className: "loop-button", disabled: busy || pendingLogin, onClick: () => { leaveServerEditor(); setServerUrl(status?.config.loopServerUrl || ""); } }, t("back")) : null),
         h(AccessTokenForm, { t, open: tokenOpen, onOpenChange: setTokenOpen, onEdit: () => setError(""),
           disabled: !view || busy || !serverUrl.trim(), submit: (accessToken) => void run(async () => {
             try {
-              const next = await call<ConnectionView>("login-with-token", { serverUrl, accessToken });
+              const next = await call<ConnectionView>("login-with-token", { serverUrl, accessToken, loopServerCaCert: caCert.trim() || undefined });
               setView(next);
               if (next.login.phase === "connected") {
                 invalidateCatalogCaches();

@@ -50,6 +50,8 @@ export interface LoopDshConfig {
   /** Fences pending authorization across CLI processes and host instances. */
   connectionGeneration?: string;
   loopServerUrl?: string;
+  /** Optional PEM CA bundle trusted for the configured Loop server's HTTPS certificate. */
+  loopServerCaCert?: string;
   loopConfigDir?: string;
   loopBinaryPath?: string;
   autoDownloadBinary: boolean;
@@ -63,6 +65,7 @@ export interface LoopDshConfig {
 
 export interface ConfigureLoopDshPatch {
   loopServerUrl?: string;
+  loopServerCaCert?: string;
   loopConfigDir?: string;
   loopBinaryPath?: string;
   autoDownloadBinary?: boolean;
@@ -110,6 +113,21 @@ export function normalizeLoopServerUrl(raw: string): string {
   }
   const cleanPath = parsed.pathname.replace(/\/+$/, "");
   return `${parsed.origin}${cleanPath}`;
+}
+
+/**
+ * Normalizes an optional PEM CA bundle. Empty input clears the setting; any
+ * non-empty input must contain at least one CERTIFICATE block.
+ */
+export function normalizeCaCert(raw: string | undefined): string | undefined {
+  const trimmed = raw?.trim() ?? "";
+  if (!trimmed) {
+    return undefined;
+  }
+  if (!trimmed.includes("-----BEGIN CERTIFICATE-----") || !trimmed.includes("-----END CERTIFICATE-----")) {
+    throw new Error("loopServerCaCert must be a PEM certificate bundle");
+  }
+  return trimmed;
 }
 
 export function normalizeSyncMode(mode: string | undefined): HostSyncMode {
@@ -219,6 +237,7 @@ export class ConfigStore {
       enabled: migrated && raw.binding ? false : raw.enabled !== false,
       connectionGeneration: raw.connectionGeneration,
       loopServerUrl: raw.loopServerUrl ? normalizeLoopServerUrl(raw.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
+      loopServerCaCert: raw.loopServerCaCert ? normalizeCaCert(raw.loopServerCaCert) : undefined,
       loopConfigDir: raw.loopConfigDir?.trim() || undefined,
       autoDownloadBinary: raw.autoDownloadBinary !== false,
       oauth: migrated ? undefined : raw.oauth,
@@ -238,6 +257,7 @@ export class ConfigStore {
       enabled: config.enabled !== false,
       connectionGeneration: config.connectionGeneration,
       loopServerUrl: config.loopServerUrl ? normalizeLoopServerUrl(config.loopServerUrl) : DEFAULT_LOOP_SERVER_URL,
+      loopServerCaCert: config.loopServerCaCert ? normalizeCaCert(config.loopServerCaCert) : undefined,
       loopConfigDir: config.loopConfigDir?.trim() || undefined,
       autoDownloadBinary: config.autoDownloadBinary !== false,
       oauth: config.oauth,
@@ -273,6 +293,9 @@ export class ConfigStore {
       if (patch.loopServerUrl !== undefined) {
         const trimmed = patch.loopServerUrl.trim();
         next.loopServerUrl = trimmed === "" ? DEFAULT_LOOP_SERVER_URL : normalizeLoopServerUrl(trimmed);
+      }
+      if (patch.loopServerCaCert !== undefined) {
+        next.loopServerCaCert = normalizeCaCert(patch.loopServerCaCert);
       }
       if (patch.loopConfigDir !== undefined) {
         const trimmed = patch.loopConfigDir.trim();

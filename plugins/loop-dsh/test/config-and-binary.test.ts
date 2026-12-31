@@ -20,6 +20,7 @@ import {
   extractLoopBinaryFromTarGz,
   installBundledHeadlessBinary,
   loopBinaryFilename,
+  normalizeCaCert,
   normalizeLoopServerUrl,
   sanitizeDaemonEnv,
   validateBundledDaemonManifest,
@@ -36,6 +37,14 @@ test("normalizeLoopServerUrl validates https and loopback http URLs", () => {
   assert.throws(() => normalizeLoopServerUrl("http://example.com"), /loopback/);
   assert.throws(() => normalizeLoopServerUrl("https://user:pass@loop.pingcap.cn"), /credentials/);
   assert.throws(() => normalizeLoopServerUrl("https://loop.pingcap.cn?foo=1"), /query/);
+});
+
+test("normalizeCaCert accepts PEM bundles and clears on empty input", () => {
+  assert.equal(normalizeCaCert(""), undefined);
+  assert.equal(normalizeCaCert("   \n"), undefined);
+  const pem = "-----BEGIN CERTIFICATE-----\nYWJj\n-----END CERTIFICATE-----";
+  assert.equal(normalizeCaCert(`  ${pem}\n`), pem);
+  assert.throws(() => normalizeCaCert("not a certificate"), /PEM certificate bundle/);
 });
 
 test("bundled daemon installs offline, preserves reuse order and fails closed on package corruption", async () => {
